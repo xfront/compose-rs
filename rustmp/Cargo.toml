@@ -1,0 +1,16 @@
+[package]
+name = "rustmp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rustmp"
+
+[features]
+default = ["macros"]
+macros = ["dep:compose_macros", "compose_core/macros"]
+
+[dependencies]
+compose_core = { package = "rustmp-core", path = "../rustmp-core", version = "0.1.9" }
+compose_macros = { package = "rustmp-macros", path = "../rustmp-macros", version = "0.1.9", optional = true }
