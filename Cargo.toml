@@ -1,6 +1,9 @@
 [workspace]
 members = [
-    "rustmp", "rustmp-core", "rustmp-macros", "rustmp-ui", "examples",
+    "rustmp-macros", "rustmp-runtime", "rustmp-ui", "rustmp-foundation",
+    "rustmp-animation", "rustmp-material3", "rustmp-platform", "rustmp-desktop",
+    "rustmp-extra", "rustmp",
+    "examples",
 ]
 resolver = "2"
 
