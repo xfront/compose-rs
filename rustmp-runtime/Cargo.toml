@@ -1,0 +1,25 @@
+[package]
+name = "rustmp-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rustmp_runtime"
+
+[features]
+default = ["macros"]
+macros = ["dep:rustmp-macros"]
+# 异步执行器接入（对齐 compose-rs async_rt）：定时器与阻塞池可二选一；
+# 同时开启时 tokio 优先。Future 本体仍在 GUI 主线程 poll（RUNTIME arena 非 Send）。
+tokio = ["dep:tokio"]
+async-std = ["dep:async-std"]
+
+[dependencies]
+rustmp-macros = {  path = "../rustmp-macros", optional = true }
+# ── 平台无关的核心运行时：不含渲染层依赖（渲染在 rustmp-desktop）──
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"], optional = true }
+async-std = { version = "1", optional = true }
+
+[dev-dependencies]
+rustmp = { path = "../rustmp" }

@@ -4,4 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "rustmp_ui"
+
 [dependencies]
+rustmp-runtime = { path = "../rustmp-runtime" }
+rustmp-foundation = { path = "../rustmp-foundation" }
+
+[dev-dependencies]
+rustmp = { path = "../rustmp" }

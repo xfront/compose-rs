@@ -1,0 +1,15 @@
+[package]
+name = "rustmp-animation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rustmp_animation"
+
+[dependencies]
+rustmp-runtime = { path = "../rustmp-runtime" }
+rustmp-foundation = { path = "../rustmp-foundation" }
+
+[dev-dependencies]
+rustmp = { path = "../rustmp" }
