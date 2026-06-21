@@ -1,0 +1,29 @@
+[package]
+name = "rustmp-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rustmp_desktop"
+
+[dependencies]
+rustmp-runtime = {  path = "../rustmp-runtime" }
+rustmp-ui = { path = "../rustmp-ui" }
+rustmp-platform = { path = "../rustmp-platform" }
+rustmp-animation = { path = "../rustmp-animation" }
+log = "0.4"
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+async-std = { version = "1", optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+
+[target.'cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd")))'.dependencies]
+tray-icon = "0.21"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[dev-dependencies]
+rustmp = { path = "../rustmp" }

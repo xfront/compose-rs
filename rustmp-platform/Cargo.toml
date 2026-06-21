@@ -1,0 +1,41 @@
+[package]
+name = "rustmp-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rustmp_platform"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+rustmp-runtime = { path = "../rustmp-runtime" }
+rustmp-animation = { path = "../rustmp-animation" }
+winit = "0.30"
+wgpu = "30"
+valo = "0.27"
+pollster = "1"
+raw-window-handle = "0.6"
+log = "0.4"
+
+[dev-dependencies]
+rustmp-ui = { path = "../rustmp-ui" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30", features = ["webgpu", "webgl", "wgsl"] }
+wasm-bindgen = "0.2"
+web-time = "1.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = "0.9"
+android-activity = { version = "0.6", features = ["native-activity"] }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios"), not(target_env = "ohos")))'.dependencies]
+arboard = "3"
+
+[features]
+default = []
+android = []
+ios = []
+ohos = []
+web = []
