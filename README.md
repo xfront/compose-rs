@@ -17,9 +17,10 @@
 | `rustmp-macros` (lib `rustmp_macros`) | `#[composable]`、`rustmp_call!`、`rustmp_call_default!`、`Compose!`、`stable!`、`#[derive(Stable)]` |
 | `rustmp-ui` (lib `rustmp_ui`) | compose/ui 基础 API（unit/geometry/graphics/text/layout/semantics/pointer/focus/window/backhandler/modifier-node）与 `InputActions` 输入事件模型 |
 | `rustmp-animation` (lib `rustmp_animation`) | 动画层：`animation.core`（easing / spec / vectorized / spring / decay / Animatable / Transition / animate*AsState）+ `AnimatedVisibility` / `Crossfade` / `AnimatedContent` / `animateContentSize` / `SharedTransition` |
-| `rustmp-material3` (lib `rustmp_material3`) | Material3 主题（ColorScheme/Typography/Shapes）与组件层（Text/Panel/TextField/Button/Card/选择控件/进度条/应用栏等） |
+| `rustmp-material3` (lib `rustmp_material3`) | Material3 主题（ColorScheme/Typography/Shapes）与组件层（Text/Button/Card/选择/进度/输入/导航/反馈/数据控件）、`charts` 统一图表层、`material2` 兼容控件 |
+| `rustmp-platform` (lib `rustmp_platform`) | 跨平台渲染 / 帧驱动 / 单 Surface 宿主（winit 适配、字体与图像缓存） |
 | `rustmp-desktop` (lib `rustmp_desktop`) | desktop 模板：winit 事件循环、多系统窗口、模态/非模态对话框、valo 渲染 |
-| `examples` | `story`（Hello world / 多窗口 / 模态对话框）、`desktop_dialog`、`stage7` |
+| `examples` | `story`：39 页 / 8 分组的 VS2022 停靠工作区示例（多窗口、模态、MVI、i18n、headless） |
 
 对外统一通过 `rustmp` 门面引用各层：`rustmp::ui`、`rustmp::material3`、`rustmp::animation`、`rustmp::desktop`
 （不再直接写 `rustmp_ui` / `rustmp_material3` / `rustmp_animation` / `rustmp_desktop`）。
@@ -37,6 +38,8 @@
 ## 宏模型（调用方不写 composer）
 
 - `#[composable]`：给组合函数注入隐藏的 `Composer` / `Changed`；`content` 必须是**最后一个参数**。
+  宏禁止多个 `impl Fn*()` 参数：多槽位控件用 `Box<dyn FnOnce()>` 表达非末尾槽位
+  （闭包捕获局部变量需 `move`）。
 - 组合函数的**调用方不需要传 composer**：
 
 ```rust
@@ -123,12 +126,12 @@ rustmp_call!(CompositionLocalProvider, local, 42, || {
 use rustmp::material3::prelude::*;
 use rustmp::material3::foundation::Offset;
 
-FilledButton(10.0, 20.0, 140.0, 44.0, "OK".to_string(), true, mutableInteractionSourceOf());
 let hover = mutableInteractionSourceOf();     // 由事件处理器注入交互事件
 hover.enterHover();
-OutlinedButton(160.0, 20.0, 140.0, 44.0, "Cancel".to_string(), true, hover);
+FilledButton(10.0, 20.0, 140.0, 44.0, "OK".to_string(), true, hover, Modifier::default());
+OutlinedButton(160.0, 20.0, 140.0, 44.0, "Cancel".to_string(), true, mutableInteractionSourceOf(), Modifier::default());
 let checked = mutableStateOf(false);          // 由外部事件处理器翻转
-Switch(320.0, 20.0, 52.0, 28.0, checked, true, mutableInteractionSourceOf());
+Switch(320.0, 20.0, 52.0, 28.0, checked, true, mutableInteractionSourceOf(), Modifier::default());
 ```
 
 - 动作按钮：`Button`（可配 `ButtonColors` / shape）、`FilledButton`、`FilledTonalButton`、
@@ -139,9 +142,31 @@ Switch(320.0, 20.0, 52.0, 28.0, checked, true, mutableInteractionSourceOf());
   `TextField` / `TextFieldHost`（输入收敛为 `InputActions`）。
 - 阶段 18 起组件层归位 material3：`rustmp::ui` 只保留 compose/ui 基础 API；
   旧参数式 `ButtonInteraction` / `ButtonStyle` / `hitTest` 已删除。
-- story 主界面已用按钮操作：控制条 `Hello / Multi / Modal / Buttons / New window / Close`
-  映射到 `StoryIntent`，模态对话框也有 `Close` 按钮；键盘快捷键仍然可用。
-- 按 `4` 可在 story 示例的按钮展示页查看所有变体与交互态。
+- story 的按钮 / 菜单点击经 `EventModifier` 自登记，业务动作通过 `postAppAction`
+  投递到 desktop 宿主；键盘走 MVI `Intent → reduce → 状态补丁 + 副作用`。
+- 按 `4` 可在 story 示例的 Buttons 页查看所有变体与交互态；`Showcase` 分组展示
+  参考 compose-rs 补齐的控件与 `material2` 控件。
+
+### 组件目录与新增控件
+
+`rustmp::material3::prelude::*` 是消费方唯一入口。除上表的基础控件外，按功能目录组织：
+
+- `basic`：`InkWell`、`Label` / `CenteredLabel`、`RichText` / `TextSpan`、`CodeBlock`、
+  `SettingsSection` / `SettingsItem`、`Chip` 族、`Avatar` 族、`Kbd`、`Link`、`SearchBar` 等。
+- `feedback` / `navigation` / `data`：`Tooltip`、`Popover`、`HoverCard`、`Spinner`、
+  `ShimmerPlaceholder`、`Carousel` / `PageIndicator`、`ExpansionTile`、`SearchableList`、
+  `DataTable`、`TreeView`、`Stepper` 等。
+- `charts`：统一图表层（`data` / `scales` / `chart` / `bar_chart`），`Chart` 支持 21 种图型，
+  轻量 `BarChart` 也归在此层。
+- `material2`：M2 有而 M3 无的控件（`SwipeableState` 家族、`BottomNavigation`、`ModalDrawer` /
+  `BottomDrawer`、`ModalBottomSheetLayout` / `BottomSheetScaffold`、`Scaffold` /
+  `BackdropScaffold`、`SwipeToDismiss`、`PullRefreshIndicator`、`BadgedBox`、`DropdownMenu` 等）。
+  **主题统一复用 material3 的 `ColorScheme` / `Typography` / `Shapes`**，不引入 M2 的
+  `Colors` / 内容强调 alpha / elevation overlay 体系。
+
+新建控件放进对应功能目录的独立文件，并在该目录 `mod.rs` 导出；根 `lib.rs` 与 `prelude`
+已扁平导出各目录。点击 / 悬停 / 拖拽等交互由控件内部经 `EventModifier` 或
+`Composer::register*` 自登记，宿主只转发原始事件。
 
 ### Composition + Recomposer
 
@@ -224,21 +249,21 @@ let mut app = DesktopApp::new();
 let page = mutableStateOf(PAGE_HELLO);
 let counter = mutableStateOf(0_u32);
 
-let main = app.openWindowWithEvents(
+// 事件路由骨架已下沉 desktop：窗口不再传 window_handler，
+// 只注册领域事件组件（实现 WindowEventComponent）。
+let main = app.openWindow(
     WindowConfig::new("rustmp story").size(880, 560),
-    move |app, _id, event| { /* 键盘事件 */ },
     move || {
         Compose! {
             StoryPage(page, counter);
         }
     },
 );
+app.registerEventComponent(main, Box::new(ShellComponent::new(ctx.clone())));
 
-// 非模态系统对话框
-app.openDialog(main, WindowConfig::dialog("dialog", main), content);
-
-// 模态系统对话框：父窗口在它存在期间不再接收输入
-app.openModalDialog(main, WindowConfig::modal("modal", main), content);
+// 系统窗口：非模态 / 模态，父窗口在模态窗口存在期间不再接收输入
+app.openWindow(WindowConfig::dialog("dialog", main).size(460, 300), content);
+app.openWindow(WindowConfig::modal("modal", main).size(460, 280), content);
 ```
 
 绘制链路：`组合 → DrawCmd → valo DisplayList → wgpu surface`。
@@ -246,16 +271,30 @@ app.openModalDialog(main, WindowConfig::modal("modal", main), content);
 ## 运行 story
 
 ```bash
-cargo run -p story --example story
-# 无头环境截图验证：
-RUSTMP_STORY_EXTRA=1 RUSTMP_STORY_MODAL=1 cargo run -p story --example story
+cargo run -p examples --example story
+# 无头环境预开附加 / 模态窗口（截图验证）：
+RUSTMP_STORY_EXTRA=1 RUSTMP_STORY_MODAL=1 cargo run -p examples --example story
+# 不需要窗口的自测：
+cargo run -p examples --bin story-headless
 ```
 
-快捷键：`1` Hello、`2` 多窗口、`3` 模态对话框、`N` 新开窗口、`M` 打开模态对话框、`Esc` 关闭。
+story 是整窗 VS2022 停靠工作区：左侧「解决方案资源管理器」按 8 个分组列出 39 页，
+中间「文档」面板展示选中页，外围工具箱 / 输出 / 错误列表 / 属性面板，顶部标题栏 /
+菜单 / ribbon、底部状态栏。`Showcase` 分组集中展示参考 compose-rs 补齐的控件与
+`material2` 控件。页面表 `PAGES` / `GROUPS` 是侧栏、View 菜单与状态栏的唯一数据源。
+
+快捷键：数字 `1`–`9` / `0` 切前 10 页 · `N` 新窗口 · `M` 模态 · `Esc` 关菜单 / 退模态 /
+取消拖拽 · 上下方向键按侧栏顺序切页；Nav 页内 `D` 推详情、`A` 推对话框。
 
 ## 验证
 
 ```bash
-cargo test --workspace --tests
-cargo check -p story --story
+cargo build --workspace                      # 必须零告警
+cargo check --workspace --all-targets        # 全目标零告警
+cargo test --workspace --tests               # 全量测试
+cargo test -p rustmp-material3 --lib         # 组件层单测
+cargo check -p examples --example story      # 示例编译
+cargo check -p examples --target aarch64-linux-android  # 移动端交叉检查
 ```
+
+更详细的工程约定（状态归属、`#[composable]` 限制、已知坑）见 `AGENTS.md`。

@@ -19,7 +19,7 @@
 | `rustmp-animation`（lib `rustmp_animation`） | 动画层：`core`（easing/spec/vector/vectorized/spring/spline/decay/animation/animatable/transition/animateAsState/infinite）+ `driver`（帧驱动）+ 组合层（EnterExitTransition / AnimatedVisibility / Crossfade / AnimatedContent / bounds / fling / shared_transition） |
 | `rustmp-material3`（lib `rustmp_material3`） | Material3：ColorScheme/Typography/Shapes 主题、Text/Button/Card/Surface/选择/进度/输入/导航/反馈/数据控件；`charts` 统一图表层；`material2` 兼容 M2 独有控件 |
 | `rustmp-platform`（lib `rustmp_platform`） | 跨平台渲染 / 帧驱动 / 单 Surface 宿主：winit 适配、字体与图像缓存、`WebBridge` / 原生入口 |
-| `rustmp-desktop`（lib `rustmp_desktop`） | desktop 模板：winit 事件循环、多系统窗口、模态/非模态对话框、valo 渲染 |
+| `rustmp-desktop`（lib `rustmp_desktop`） | desktop 模板：winit 事件循环、多系统窗口、模态/非模态对话框、系统托盘（左键打开主窗、右键菜单）、valo 渲染 |
 | `examples` | `story`：39 页 / 8 分组的 VS2022 停靠工作区示例（多窗口、模态、MVI、i18n、headless、platform_story） |
 
 对外引用统一走门面：`rustmp::ui` / `rustmp::material3` / `rustmp::animation` / `rustmp::desktop`；不要在消费方直接写
@@ -131,6 +131,10 @@
 - story 页面由 `examples/story/pages/mod.rs` 的 `PAGES` / `GROUPS` 表驱动：
   新增页要同步更新契约测试（`PAGE_COUNT` / 页名 / 分组）与 `story_i18n`；
   中文原文出现在 `ENTRIES` 时必须在 `EN_OVERRIDES` 里补英文说法。
+- story 默认打开页是「Animation」（`indexByName("Animation")`，契约测试锁定 index 37），
+  用于 CPU/RSS 基准测试；动画页帧率随显示器刷新率对齐（`driver::setFrameInterval`，
+  由 desktop 启动时读 `refresh_rate_millihertz` 设置，上限 1/90），性能优化靠每演示独立
+  restart group + Rc<DrawCmd>，不降帧率。
 
 ## 已知坑
 
@@ -139,6 +143,20 @@
 - 被跳过的 restart group（未重跑）里的 effect 仍然存活；窗口销毁时全部清理。
 - 静态 local 的 `provide` 会被忽略（保持默认值）。
 - 宏层不得改写外部 crate 的 Rust 命名（std/syn/winit/valo 的方法名保持原样）。
+- 系统托盘：GTK 后端（Linux / BSD）走 `ksni` / StatusNotifierItem，直接接收左键 `Activate`
+  与右键菜单；Windows/macOS 走 `tray-icon`。不要再用 `tray-icon` 在 GTK 后端做托盘，它不发出
+  `TrayIconEvent::Click`，左键无法直接打开主窗。托盘不可用时降级为普通窗口。
+- 托盘恢复窗口：X11 的 map 是异步的，托盘后台线程里直接 `focus_window()` 会被 WM 忽略；
+  必须 `set_visible(true)` 后延迟到下一轮事件再发送 EWMH `_NET_ACTIVE_WINDOW`（`x11rb`），
+  同时 `invalidateAll(id)` 强制整窗重组、并调用   `GpuRenderer::invalidateFrameCache()` 清掉
+  命令指纹缓存（surface 重建后缓存命中会跳过提交，显示旧帧 / 背景应用）。Wayland 仍用 winit 聚焦。
+  托盘隐藏/恢复作用于**所有**窗口：`trayHidden` 标志让隐藏期间新建的窗口也保持隐藏，恢复时全部显示；
+  只有主窗口参与置前/聚焦；模态/子窗口始终保持普通层级，不得使用 `WindowLevel::AlwaysOnTop`。
+  恢复后必须重新配置已有 surface（`surface.resize`）、清渲染帧缓存、
+  连续多帧强制提交（每个 `RedrawRequested` 都提交一次），否则 X11 下窗口虽映射在最上层但像素仍是后面的应用；
+  恢复帧结束后全部窗口回到普通层级。必要时用 wmctrl/xdotool 补一次 WM 认可的激活。
+  模态窗口在 X11 下同步 `WM_TRANSIENT_FOR` / `_NET_WM_STATE_MODAL`，父窗口暂时 `SKIP_TASKBAR`；
+  模态关闭后由 `syncModalTaskbarState()` 恢复父窗口任务栏状态。
 - 子作用域（`Composer::childScope`）的 `remember` 条目不会随该作用域离开组合而回收
   （`effects::end_pass` 只回收 effect）；这是可接受的内存增长，但不要用随机/无界 key 派生子作用域。
 - `childScope` 同时改变 `scope` 与 `site`，因此 `effects::end_pass` 必须沿 `scope_owners` 父链
@@ -157,7 +175,25 @@
   `Timeout/Occluded` 保留未渲染标记等下一次，`Lost` 需重建 surface。
 - `GpuRenderer::render` 返回 `Result<(), Refused>`，并做命令指纹缓存
   （`cmdHash` + frame cache）、段落缓存有界（`PARA_CACHE_LIMIT`）；绘制命令取放走
-  `takeDrawCommands` / `putDrawCommands` 避免每帧 clone。
+  `takeDrawCommands` / `putDrawCommands` 避免每帧 clone（现为 `Vec<Rc<DrawCmd>>`，组合 /
+  GroupCapture / 回放共享 Rc，零深拷贝）。每帧 recompose 会 `node_labels.clear()`（NodeId 保持
+  单调递增）；`GpuRenderer::invalidateFrameCache()` 在托盘恢复等场景必须调用。
+- 协程（`rustmp-runtime/src/runtime/coroutines.rs`，合并原 tasks/async_rt）：单文件承载
+  主线程任务泵（`spawnTask` / `drainTasks` / `LaunchedEffect` 底座）、执行器接入与
+  Kotlin 协程面。业务层用 `rememberCoroutineScope()` + `scope.launch(|ctx| async move { … })` /
+  `scope.asyncTask(..)`（`deferred.await`，None = 取消）/ `scope.cancel()` 结构化取消；
+  协程体内 `ctx.isActive()` 协作式检查取消、`ctx.delay(d).await` 挂起。
+  异步执行器 feature：`rustmp-runtime` feature
+  `spawnBlockingCancellable` / `CancelToken` / `wakeMain`。
+  Future 本体永远只在 GUI 主线程 poll（RUNTIME arena 非 Send）；外部执行器只负责
+  「何时就绪」：tokio 定时器在后台 worker 上运行，到期置位完成标志并经 `MainWake`
+  waker → `setMainWakeHook`（desktop 注入 `EventLoopProxy::send_event`）→
+  `onUserEvent` 泵帧 → `performFrame` 排空任务。后台回投走
+  `postMainFromThread`（Send 闭包，线程安全队列 + 唤醒钩子），由 `drainMainTasks`
+  在重组前排空。不要在主线程 poll tokio 的 `Sleep` / 不要让 tokio `Runtime` 随
+  主线程 TLS 析构 drop（TimerEntry / runtime drop 在 TLS 销毁期会 abort）；
+  tokio 句柄挂 runtime 扩展槽并 `mem::forget` runtime（进程级基础设施例外）。
+  零依赖默认路径不变：主线程任务池每帧 poll + 墙钟 `registerWake` 定点唤醒。
 - `#[composable]` 组合函数不能每帧无条件 `mutableStateOf` 或构造持有状态的
   `XxxState::new(...)`（arena 线性增长）；状态句柄用 `remember(...)` 记住。
 
