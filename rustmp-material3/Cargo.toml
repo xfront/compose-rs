@@ -1,0 +1,22 @@
+[package]
+name = "rustmp-material3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rustmp_material3"
+
+[features]
+default = ["macros"]
+macros = ["dep:rustmp-macros"]
+
+[dependencies]
+rustmp-runtime = { path = "../rustmp-runtime" }
+rustmp-foundation = { path = "../rustmp-foundation" }
+rustmp-animation = { path = "../rustmp-animation" }
+rustmp-ui = { path = "../rustmp-ui" }
+rustmp-macros = { path = "../rustmp-macros", optional = true }
+
+[dev-dependencies]
+rustmp = { path = "../rustmp" }
