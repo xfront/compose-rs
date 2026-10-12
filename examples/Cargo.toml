@@ -7,5 +7,26 @@ publish = false
 
 [lib]
 name = "examples"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[[example]]
+name = "story"
+path = "story/main.rs"
+
+[[bin]]
+name = "story-headless"
+path = "story/headless.rs"
 
 [dependencies]
+rustmp = { path = "../rustmp" }
+rustmp-extra = { path = "../rustmp-extra" }
+rustmp-runtime = { path = "../rustmp-runtime" }
+winit = "0.30"
+
+# 透传给 runtime 的异步执行器 feature：cargo run -p examples --example story --features tokio
+[features]
+tokio = ["rustmp/tokio", "rustmp-runtime/tokio"]
+async-std = ["rustmp/async-std", "rustmp-runtime/async-std"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

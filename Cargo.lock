@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "examples"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp",
  "rustmp-extra",
@@ -2583,7 +2583,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp-animation",
  "rustmp-desktop",
@@ -2598,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-animation"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp",
  "rustmp-foundation",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-desktop"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "async-std",
  "ksni",
@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-extra"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp",
  "rustmp-animation",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-foundation"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp",
  "rustmp-runtime",
@@ -2645,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-macros"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2654,7 +2654,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-material3"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp",
  "rustmp-animation",
@@ -2666,7 +2666,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-platform"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "android-activity",
  "arboard",
@@ -2686,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-runtime"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "async-std",
  "rustmp",
@@ -2696,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-ui"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "rustmp",
  "rustmp-foundation",
