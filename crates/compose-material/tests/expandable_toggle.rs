@@ -8,14 +8,14 @@ use compose::runtime::{mutableStateOf, Composition, Recomposer};
 use compose_material::widgets::layout::Expandable;
 use compose_material::Text;
 
-fn layout(root: compose::layout::NodeId) {
+fn layout(root: compose::layout::NodeRef) {
     perform_layout(root, Constraints::tight(800.0, 600.0));
 }
 
-fn build() -> (compose::layout::NodeId, compose::runtime::MutableState<bool>) {
+fn build() -> (compose::layout::NodeRef, compose::runtime::MutableState<bool>) {
     let root = create_root_node(Alignment::TopStart);
     let open = mutableStateOf(false);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = open;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -33,7 +33,7 @@ fn build() -> (compose::layout::NodeId, compose::runtime::MutableState<bool>) {
             );
         });
     });
-    layout(root);
+    layout(root.clone());
     (root, open)
 }
 
@@ -47,14 +47,14 @@ fn expandable_header_click_toggles() {
     assert!(!open.get(), "初始应为折叠态");
 
     // 首次点击 → 展开
-    let (h, lx, ly) = hit_test(root, HX, HY).expect("应命中表头");
+    let (h, lx, ly) = hit_test(root.clone(), HX, HY).expect("应命中表头");
     assert!(dispatch_click_at(h, lx, ly), "表头点击应被消费");
     Recomposer::recompose_pending();
-    layout(root);
+    layout(root.clone());
     assert!(open.get(), "首次点击应展开");
 
     // 再次点击 → 折叠
-    let (h2, lx2, ly2) = hit_test(root, HX, HY).expect("应命中表头");
+    let (h2, lx2, ly2) = hit_test(root.clone(), HX, HY).expect("应命中表头");
     assert!(dispatch_click_at(h2, lx2, ly2), "表头点击应被消费");
     Recomposer::recompose_pending();
     layout(root);

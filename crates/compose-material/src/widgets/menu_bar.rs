@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use compose::layout::{
     Alignment, Arrangement, Box as LayoutBox, Clickable, Column, CrossAxisAlignment, Modifier,
-    NodeId, Row, TextStyle, hoverable, viewport_size,
+    NodeRef, Row, TextStyle, hoverable, viewport_size,
 };
 use compose::material::theme_colors;
 use compose::runtime::{MutableState, remember};
@@ -56,7 +56,7 @@ pub fn MenuBar(
     let key = RememberOverlayKey();
     let entries = entries.to_vec();
     let callback = Rc::new(on_select);
-    let anchors: Rc<RefCell<Vec<NodeId>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
+    let anchors: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
 
     Column(
         modifier,
@@ -143,9 +143,10 @@ pub fn MenuBar(
                     .get(menu_idx)
                     .map(|e| e.items.clone())
                     .unwrap_or_default();
-                let anchor = anchors.get(menu_idx).copied();
+                let anchor = anchors.get(menu_idx).cloned();
+                let anchor_cap = anchor.clone();
                 let (_, vh) = viewport_size();
-                let top_h = anchor
+                let top_h = anchor.clone()
                     .map(|a| {
                         let (x, y, _, h) = compose::layout::node_abs_rect(a);
                         {
@@ -157,7 +158,7 @@ pub fn MenuBar(
 
                 // 与每个标签等位的交互格：hover 切换 + 点击切换/关闭。
                 for (i, entry) in entries_overlay.iter().enumerate() {
-                    let anchor_cell = anchors.get(i).copied();
+                    let anchor_cell = anchors.get(i).cloned();
                     // 布局期锚定到标签下方再上移一个栏高 = 与标签完全重合；
                     // 不能用组合期的 node_abs_rect（重组后新节点坐标尚未布局）。
                     let cell_mod = match anchor_cell {
@@ -202,21 +203,22 @@ pub fn MenuBar(
                 // 遮罩主体：点击下方区域关闭。菜单面板挂在其中按锚点定位。
                 let items_cell = items.clone();
                 let scrim_close = open_for_overlay;
-                let scrim_mod = match anchor {
+                let scrim_mod = match anchor.clone() {
                     Some(a) => Modifier::new()
                         .fill_max_width()
                         .height((vh - top_h).max(0.0))
-                        .pin_below(a, 0.0),
+                        .pin_below(a.clone(), 0.0),
                     None => Modifier::new()
                         .fill_max_width()
                         .height((vh - top_h).max(0.0))
                         .offset(0.0, top_h),
                 };
+                let anchor_panel = anchor_cap.clone();
                 Clickable(
                     scrim_mod.no_indication(),
                     move || scrim_close.set(CLOSED),
                     move || {
-                        if let Some(a) = anchor {
+                        if let Some(a) = anchor_panel.clone() {
                             let cb3 = cb2.clone();
                             set_menu_callback(key_overlay, move |i| {
                                 let cb = cb3.clone();

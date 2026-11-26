@@ -5,7 +5,7 @@ use compose::foundation::Color;
 use compose::layout::{
     create_root_node, draw_tree, hit_test, perform_layout, dispatch_scrollbar_down,
     scrollbar_end_global, scrollbar_move_global, Alignment, Arrangement, CrossAxisAlignment,
-    DrawCmd, Modifier, NodeId, TextStyle,
+    DrawCmd, Modifier, NodeRef, TextStyle,
 };
 use compose::material::{ColorScheme, MaterialTheme};
 
@@ -18,9 +18,9 @@ use compose::runtime::{Composition, Composer};
 use compose_material::{Text, VerticalScroll};
 
 /// 组装一个纵向滚动容器（指定行数与视口高度），返回 root。
-fn setup(rows: usize, viewport_h: f32) -> NodeId {
+fn setup(rows: usize, viewport_h: f32) -> NodeRef {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             VerticalScroll(Modifier::new().fill_max_width().height(viewport_h),
@@ -52,8 +52,8 @@ fn scrollbar_thumb_y(cmds: &[DrawCmd]) -> Option<f32> {
 #[test]
 fn scrollbar_shown_when_content_overflows() {
     let root = setup(20, 100.0); // 20×20=400 > 100 视口 → 溢出
-    perform_layout(root, Constraints::tight(300.0, 400.0));
-    let cmds = draw_tree(root);
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let cmds = draw_tree(root.clone());
     let (track, thumb) = expected();
     assert!(
         cmds.iter().any(|c| matches!(c, DrawCmd::FillRRect { color, .. } if *color == track)),
@@ -68,8 +68,8 @@ fn scrollbar_shown_when_content_overflows() {
 #[test]
 fn no_scrollbar_when_content_fits() {
     let root = setup(2, 400.0); // 2×20=40 < 400 视口 → 不溢出
-    perform_layout(root, Constraints::tight(300.0, 400.0));
-    let cmds = draw_tree(root);
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let cmds = draw_tree(root.clone());
     let (track, thumb) = expected();
     assert!(
         !cmds.iter().any(|c| matches!(c, DrawCmd::FillRRect { color, .. } if *color == track)),
@@ -84,20 +84,22 @@ fn no_scrollbar_when_content_fits() {
 #[test]
 fn scrollbar_drag_scrolls_content() {
     let root = setup(20, 100.0);
-    perform_layout(root, Constraints::tight(300.0, 400.0));
-    let ty0 = scrollbar_thumb_y(&draw_tree(root)).expect("溢出时应有滑块");
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let ty0 = scrollbar_thumb_y(&draw_tree(root.clone())).expect("溢出时应有滑块");
 
-    // 命中右下缘滚动条区域（视口宽 300，右缘 strip 在 [288,300]）
-    let (target, _, _) = hit_test(root, 10.0, 10.0).expect("应命中列表内节点");
+    // 命中右下缘滚动条滑块（视口宽 300，右缘 strip 在 [288,300]）。
+    // 点在轨道上现在会翻页，拖拽测试必须从滑块本身开始。
+    let (target, _, _) = hit_test(root.clone(), 10.0, 10.0).expect("应命中列表内节点");
+    let thumb_y = ty0 + 5.0;
     assert!(
-        dispatch_scrollbar_down(target, 295.0, 50.0),
-        "右缘应命中并开启滚动条拖拽"
+        dispatch_scrollbar_down(target, 295.0, thumb_y),
+        "滑块应命中并开启滚动条拖拽"
     );
     // 向下拖拽 100px：ratio = content/viewport = 400/100 = 4 → offset 400，钳到 300（最大）
-    assert!(scrollbar_move_global(295.0, 150.0), "拖拽应被消费");
+    assert!(scrollbar_move_global(295.0, thumb_y + 100.0), "拖拽应被消费");
     assert!(scrollbar_end_global(), "抬起应结束拖拽");
 
-    let ty1 = scrollbar_thumb_y(&draw_tree(root)).expect("溢出时应有滑块");
+    let ty1 = scrollbar_thumb_y(&draw_tree(root.clone())).expect("溢出时应有滑块");
     assert!(ty1 > ty0, "向下拖拽滑块应下移（ty0={ty0}, ty1={ty1}）");
 }
 
@@ -106,7 +108,7 @@ fn scrollbar_drag_scrolls_content() {
 fn scrollbar_in_nested_bounded_column() {
     use compose::layout::{Box, Column, Row};
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             Column(Modifier::new().fill_max_size(),
@@ -151,8 +153,8 @@ fn scrollbar_in_nested_bounded_column() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(600.0, 500.0));
-    let cmds = draw_tree(root);
+    perform_layout(root.clone(), Constraints::tight(600.0, 500.0));
+    let cmds = draw_tree(root.clone());
     let thumb = expected().1;
     let has = cmds.iter().any(|c| matches!(c, DrawCmd::FillRRect { color, .. } if *color == thumb));
     println!("NESTED thumb present = {}", has);

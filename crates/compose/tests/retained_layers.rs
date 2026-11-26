@@ -11,7 +11,7 @@
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
     add_node, create_root_node, draw_tree, draw_tree_retained, draw_tree_retained_into,
-    perform_layout, Alignment, Chunk, DrawBuilder, DrawCmd, FrameDraw, Modifier, NodeId, Policy,
+    perform_layout, Alignment, Chunk, DrawBuilder, DrawCmd, FrameDraw, Modifier, NodeRef, Policy,
     RetainedState,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -26,7 +26,7 @@ fn vp() -> Constraints {
 /// 两个纵向堆叠的 Leaf：`a` 恒白，`b` 的取色由状态 `v` 决定。
 /// 另有一个只被组合期读取、不参与取色的状态 `u`，用来制造「id 换代但输出不变」。
 struct Scene {
-    root: NodeId,
+    root: NodeRef,
     state: RetainedState,
     v: compose::runtime::MutableState<i32>,
     u: compose::runtime::MutableState<i32>,
@@ -34,7 +34,7 @@ struct Scene {
 
 fn build() -> Scene {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let v = mutableStateOf(0i32);
     let u = mutableStateOf(0i32);
     comp.set_content(move || {
@@ -43,13 +43,13 @@ fn build() -> Scene {
             let _ = u.get(); // 依赖它：set(u) 会重组本作用域并重建两个孩子
             let id_a = add_node(Policy::Leaf, Modifier::new().size(100.0, 40.0));
             with_rt_pub(|rt| {
-                rt.nodes[id_a.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+                id_a.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                     b.fill_rect(x, y, w, h, Color::WHITE);
                 }));
             });
             let id_b = add_node(Policy::Leaf, Modifier::new().size(100.0, 40.0));
             with_rt_pub(|rt| {
-                rt.nodes[id_b.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+                id_b.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                     let color = if n == 0 { Color::BLACK } else { Color::rgb(0.0, 0.0, 1.0) };
                     b.fill_rect(x, y, w, h, color);
                 }));
@@ -61,8 +61,8 @@ fn build() -> Scene {
 
 /// 一帧：布局 + 保留遍历。
 fn frame(s: &mut Scene, force: bool) -> FrameDraw {
-    perform_layout(s.root, vp());
-    draw_tree_retained(s.root, &mut s.state, force)
+    perform_layout(s.root.clone(), vp());
+    draw_tree_retained(s.root.clone(), &mut s.state, force)
 }
 
 /// 命令流里 `FillRect` 的 (y, 颜色)：用于数段、辨内容。
@@ -204,7 +204,7 @@ fn force_static_rerecords_even_when_content_is_stable() {
 /// 裁剪容器（前缀 `ClipPush`、后缀 `ClipPop` + 描边）套一个恒定的孩子。
 fn build_clipped() -> Scene {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let v = mutableStateOf(0i32);
     let u = mutableStateOf(0i32);
     comp.set_content(move || {
@@ -221,7 +221,7 @@ fn build_clipped() -> Scene {
                 move || {
                     let id = add_node(Policy::Leaf, Modifier::new().size(40.0, 20.0));
                     with_rt_pub(|rt| {
-                        rt.nodes[id.index()].draw =
+                        id.clone().borrow_mut().draw =
                             Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                                 b.fill_rect(x, y, w, h, Color::rgb(1.0, 0.0, 0.0));
                             }));
@@ -252,7 +252,7 @@ fn clip_ops_stay_live_and_unlock_static_runs_inside_clip() {
             );
         }
     }
-    assert_eq!(stitched(&f), draw_tree(s.root), "拼回的一帧须与平铺流逐命令一致");
+    assert_eq!(stitched(&f), draw_tree(s.root.clone()), "拼回的一帧须与平铺流逐命令一致");
 
     // 只改容器描边色：变化全在后缀的墨迹 run，被裁的孩子必须留在自己的静态块里。
     s.v.set(1);
@@ -264,7 +264,7 @@ fn clip_ops_stay_live_and_unlock_static_runs_inside_clip() {
         .find(|(_, cmds)| rects(cmds).iter().any(|&(_, col)| col == Color::rgb(1.0, 0.0, 0.0)))
         .expect("孩子红块要在计划里");
     assert!(kid.0, "容器变了不该把孩子拖出现静块");
-    assert_eq!(stitched(&f), draw_tree(s.root));
+    assert_eq!(stitched(&f), draw_tree(s.root.clone()));
 }
 
 /// 复用入口（内核跨帧持有同一个 `FrameDraw`）必须与「每帧新建」逐命令等价：
@@ -282,20 +282,20 @@ fn reused_frame_draw_equals_flat_stream_across_steps() {
             s.u.set(5); // 定向重组：节点下标换代，输出不变
             Recomposer::recompose_pending();
         }
-        perform_layout(s.root, vp());
-        draw_tree_retained_into(s.root, &mut s.state, &mut fd, false);
+        perform_layout(s.root.clone(), vp());
+        draw_tree_retained_into(s.root.clone(), &mut s.state, &mut fd, false);
         assert_eq!(
             stitched(&fd),
-            draw_tree(s.root),
+            draw_tree(s.root.clone()),
             "第 {step} 步：复用缓冲拼回的一帧须与平铺遍历逐命令一致"
         );
         assert!(fd.cmd_count >= 2, "第 {step} 步：计划不应为空");
     }
     // 内容稳定后再走一帧：现场命令必须为空（复用缓冲不能把上一帧的现场命令带过来）。
-    perform_layout(s.root, vp());
-    draw_tree_retained_into(s.root, &mut s.state, &mut fd, false);
+    perform_layout(s.root.clone(), vp());
+    draw_tree_retained_into(s.root.clone(), &mut s.state, &mut fd, false);
     assert!(fd.dynamic_cmds.is_empty(), "稳定画面不应残留现场命令");
-    assert_eq!(stitched(&fd), draw_tree(s.root));
+    assert_eq!(stitched(&fd), draw_tree(s.root.clone()));
 }
 
 /// `FrameDraw::clear` 只清内容：计划 / 现场命令 / 计数归零。
@@ -325,9 +325,9 @@ fn chunked_reassembly_equals_flat_stream() {
                 s.u.set(7); // 定向重组：换节点下标，内容不变
                 Recomposer::recompose_pending();
             }
-            perform_layout(s.root, vp());
-            let f = draw_tree_retained(s.root, &mut s.state, false);
-            let flat = draw_tree(s.root);
+            perform_layout(s.root.clone(), vp());
+            let f = draw_tree_retained(s.root.clone(), &mut s.state, false);
+            let flat = draw_tree(s.root.clone());
             assert_eq!(
                 stitched(&f),
                 flat,

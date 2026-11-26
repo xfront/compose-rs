@@ -1,4 +1,4 @@
-//! Storybook 高质量还原 —— 114 页 / 10 大分组结构（Demos / Basics / Data Display /
+//! Storybook 高质量还原 —— 115 页 / 10 大分组结构（Demos / Basics / Data Display /
 //! Layout / Navigation / Feedback / Advanced / Compose 对齐 / 多媒体 / Platform），外壳为「分组侧栏 + 标题栏/菜单栏 + 状态栏 +
 //! 页面容器按需替换」，每页用 `compose_material` 的真实控件渲染。
 //!
@@ -66,7 +66,7 @@ mod probe {
     use compose::runtime::{
         Composition, Recomposer, advance_frame, frame_driver_count, with_rt_pub,
     };
-    fn boot() -> compose::layout::NodeId {
+    fn boot() -> compose::layout::NodeRef {
         let root = create_root_node(Alignment::TopStart);
         let comp = Composition::new(root);
         comp.set_content(|| {
@@ -87,7 +87,7 @@ mod probe {
         root
     }
 
-    fn recomp(root: compose::layout::NodeId) {
+    fn recomp(root: compose::layout::NodeRef) {
         Recomposer::recompose_pending();
         perform_layout(root, Constraints::new(0.0, 1080.0, 0.0, 800.0));
     }
@@ -106,6 +106,7 @@ mod probe {
             "Subcompose & Semantics",
             "pointerInput 手势",
             "AnimatedTransition",
+            "Navigation 3",
             "Video",
         ] {
             let idx = super::pages::PAGES
@@ -178,7 +179,7 @@ mod probe {
     }
 
     /// 点击窗口坐标 (x,y)（等价 kernel.pointer_down 的命中+分发）。
-    fn click(root: compose::layout::NodeId, x: f32, y: f32) -> bool {
+    fn click(root: compose::layout::NodeRef, x: f32, y: f32) -> bool {
         let Some((target, lx, ly)) = hit_test(root, x, y) else {
             println!("[probe] click({x},{y}) 未命中任何节点");
             return false;
@@ -193,11 +194,11 @@ mod probe {
 
     /// 宿主（OverlayHost 节点）当前的孩子数（>1 即有浮层发射到树上）。
     /// 结构：root → MaterialTheme 透传节点 → OverlayHost → 内容 Box。
-    fn host_kids(root: compose::layout::NodeId) -> usize {
+    fn host_kids(root: compose::layout::NodeRef) -> usize {
         with_rt_pub(|rt| {
-            let themed = rt.nodes[root.index()].children[0];
-            let host = rt.nodes[themed.index()].children[0];
-            rt.nodes[host.index()].children.len()
+            let themed = root.clone().children[0];
+            let host = themed.clone().children[0];
+            host.clone().children.len()
         })
     }
 
@@ -661,4 +662,5 @@ mod probe {
             "输出面板应恢复到文档区下方，实际: {after:?}"
         );
     }
+
 }

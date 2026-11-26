@@ -11,7 +11,7 @@ use compose::material::IconName;
 #[test]
 fn fab_size_variants_render() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             FabEx(IconName::Add, FabSize::Small, Modifier::new(), || {});
@@ -20,7 +20,7 @@ fn fab_size_variants_render() {
             ExtendedFab(IconName::Add, "Extended", Modifier::new(), || {});
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     let cmds = draw_tree(root);
     assert!(!cmds.is_empty(), "四种 FAB 变体应产生绘制命令");
 }
@@ -30,7 +30,7 @@ fn expandable_fab_toggle_reveals_items() {
     let exp = mutableStateOf(false);
     let exp2 = exp.clone();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         let e = exp2.clone();
         MaterialTheme(ColorScheme::light(), move || {
@@ -47,15 +47,15 @@ fn expandable_fab_toggle_reveals_items() {
             );
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     assert!(!exp.get(), "初始应收起");
-    let collapsed_cmds = draw_tree(root);
+    let collapsed_cmds = draw_tree(root.clone());
 
     exp.set(true);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     assert!(exp.get(), "展开后状态应为 true");
-    let expanded_cmds = draw_tree(root);
+    let expanded_cmds = draw_tree(root.clone());
     assert_ne!(
         collapsed_cmds, expanded_cmds,
         "展开后绘制命令应变化（图标 Add→Close + 条目滑入）"
@@ -63,7 +63,7 @@ fn expandable_fab_toggle_reveals_items() {
 
     exp.set(false);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     let recollapsed_cmds = draw_tree(root);
     assert_eq!(
         recollapsed_cmds, collapsed_cmds,
@@ -77,7 +77,7 @@ fn expandable_fab_side_and_fan_render() {
         let exp = mutableStateOf(false);
         let exp2 = exp.clone();
         let root = create_root_node(Alignment::TopStart);
-        let comp = Composition::new(root);
+        let comp = Composition::new(root.clone());
         comp.set_content(move || {
             let e = exp2.clone();
             let k = kind;
@@ -94,10 +94,10 @@ fn expandable_fab_side_and_fan_render() {
                 );
             });
         });
-        perform_layout(root, Constraints::loose(800.0, 600.0));
-        let _ = draw_tree(root);
+        perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
+        let _ = draw_tree(root.clone());
         exp.set(true);
-        perform_layout(root, Constraints::loose(800.0, 600.0));
+        perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
         let cmds = draw_tree(root);
         assert!(!cmds.is_empty(), "{kind:?} 展开后应产生绘制命令");
     }
@@ -108,9 +108,9 @@ fn expandable_fab_side_and_fan_render() {
 fn config_fab(
     config: compose_material::FabConfig,
     state: compose::runtime::MutableState<bool>,
-) -> compose::layout::NodeId {
+) -> compose::layout::NodeRef {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content({
         let config = config;
         move || {
@@ -121,7 +121,7 @@ fn config_fab(
             });
         }
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     root
 }
 
@@ -150,17 +150,17 @@ fn fab_config_disabled_blocks_toggle() {
         },
         exp,
     );
-    let cmds_before = draw_tree(root);
+    let cmds_before = draw_tree(root.clone());
     // 扫描命中带 on_click 的 FAB 节点（位置由 Column/Fab 尺寸决定，不硬编码坐标）。
     let mut clicked = false;
     'outer: for y in (0..600).step_by(8) {
         for x in (0..800).step_by(8) {
-            if let Some((t, _, _)) = hit_test(root, x as f32, y as f32) {
+            if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
                 let has_click = compose::runtime::with_rt_pub(|rt| {
-                    rt.nodes[t.index()].on_click.is_some()
-                        || rt.nodes[t.index()]
-                            .parent
-                            .is_some_and(|p| rt.nodes[p.index()].on_click.is_some())
+                    t.clone().borrow().on_click.is_some()
+                        || t.clone()
+                            .parent_ref()
+                            .is_some_and(|p| rt.node(p.id()).borrow().on_click.is_some())
                 });
                 if has_click {
                     let _ = dispatch_click_at(t, x as f32, y as f32);
@@ -233,21 +233,21 @@ fn fab_action_callback_fires_and_collapses() {
     for _ in 0..30 {
         compose::runtime::advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::loose(800.0, 600.0));
+        perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     }
 
     // 展开后逐个点击所有 on_click 节点（动作项与 FAB 本体），直到回调触发。
     let mut targets = Vec::new();
     for y in (0..600).step_by(8) {
         for x in (0..800).step_by(8) {
-            if let Some((t, _, _)) = hit_test(root, x as f32, y as f32) {
+            if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
                 let clickable = compose::runtime::with_rt_pub(|rt| {
                     let mut cur = Some(t);
                     while let Some(id) = cur {
-                        if rt.nodes[id.index()].on_click.is_some() {
+                        if id.clone().borrow().on_click.is_some() {
                             return true;
                         }
-                        cur = rt.nodes[id.index()].parent;
+                        cur = id.clone().parent_ref().map(|p| p.id());
                     }
                     false
                 });
@@ -258,7 +258,7 @@ fn fab_action_callback_fires_and_collapses() {
         }
     }
     for (x, y) in targets {
-        if let Some((t, _, _)) = hit_test(root, x as f32, y as f32) {
+        if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
             let _ = dispatch_click_at(t, x as f32, y as f32);
         }
         if fired.get() {
@@ -291,8 +291,8 @@ fn fab_no_actions_click_fallback() {
     let mut clicked = false;
     'outer: for y in (0..600).step_by(8) {
         for x in (0..800).step_by(8) {
-            if let Some((t, _, _)) = hit_test(root, x as f32, y as f32) {
-                let has_click = compose::runtime::with_rt_pub(|rt| rt.nodes[t.index()].on_click.is_some());
+            if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
+                let has_click = compose::runtime::with_rt_pub(|rt| t.clone().borrow().on_click.is_some());
                 if has_click {
                     let _ = dispatch_click_at(t, x as f32, y as f32);
                     clicked = true;
@@ -347,15 +347,15 @@ fn fab_barrier_collapses_on_outside_click() {
     for _ in 0..30 {
         compose::runtime::advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(800.0, 600.0));
+        perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     }
     assert!(exp.get(), "前置：展开态");
 
     // 点击远离 FAB 的空白区域（barrier 命中区 = 全屏）。
-    let (t, _, _) = hit_test(root, 400.0, 40.0).expect("barrier 应命中空白区域");
+    let (t, _, _) = hit_test(root.clone(), 400.0, 40.0).expect("barrier 应命中空白区域");
     assert!(dispatch_click_at(t, 400.0, 40.0), "barrier 点击应被消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     assert!(!exp.get(), "点击菜单外应收起");
 
     // 收起后屏障失效：同一位置点击不再消费（barrier 变为 0 尺寸无命中区）。

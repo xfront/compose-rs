@@ -18,7 +18,7 @@ fn text_values(cmds: &[DrawCmd]) -> Vec<String> {
 #[test]
 fn data_table_renders_header_and_rows() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DataTable(&["ID".into(), "Name".into(), "Qty".into()],
@@ -32,7 +32,7 @@ fn data_table_renders_header_and_rows() {
             );
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(300.0, 200.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(300.0, 200.0));
     let vals = text_values(&draw_tree(root));
     assert!(vals.iter().any(|t| t == "ID"), "表头应含 ID: {vals:?}");
     assert!(vals.iter().any(|t| t == "Apple"), "数据应含 Apple: {vals:?}");
@@ -43,7 +43,7 @@ fn data_table_renders_header_and_rows() {
 fn data_table_numbers_right_align_no_panic() {
     // 数字列（整列可解析 f64）不应导致 panic；组合期即可验证。
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::dark(), move || {
             DataTable(&["Name".into(), "Math".into(), "Physics".into()],
@@ -57,6 +57,6 @@ fn data_table_numbers_right_align_no_panic() {
             );
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(300.0, 200.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(300.0, 200.0));
     assert!(!draw_tree(root).is_empty(), "DataTable 应产生绘制指令");
 }

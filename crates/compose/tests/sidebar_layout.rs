@@ -36,7 +36,7 @@ fn text_xs(cmds: &[DrawCmd]) -> Vec<(String, f32)> {
 #[test]
 fn offset_modifier_is_applied_at_placement() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(|| {
         Box(Modifier::new().size(400.0, 200.0), Alignment::TopStart, || {
             Box(Modifier::new().size(50.0, 20.0).offset(120.0, 30.0),
@@ -47,7 +47,7 @@ fn offset_modifier_is_applied_at_placement() {
             );
         });
     });
-    perform_layout(root, Constraints::new(0.0, 400.0, 0.0, 200.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 400.0, 0.0, 200.0));
     let cmds = draw_tree(root);
     let (_, x) = text_xs(&cmds).into_iter().find(|(t, _)| t == "X").expect("Text X");
     assert_eq!(x, 120.0, "offset 未参与落位 → 浮层永远贴最左");
@@ -57,7 +57,7 @@ fn offset_modifier_is_applied_at_placement() {
 #[test]
 fn offset_does_not_affect_measurement() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(|| {
         Box(Modifier::new().size(400.0, 200.0), Alignment::TopStart, || {
             Box(Modifier::new().size(50.0, 20.0).offset(120.0, 30.0),
@@ -79,7 +79,7 @@ fn offset_does_not_affect_measurement() {
 fn full_size_overlay_passes_click_through_when_no_hit() {
     let hit = Rc::new(Cell::new(false));
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let flag = hit.clone();
     comp.set_content(move || {
         let f = flag.clone();
@@ -95,7 +95,7 @@ fn full_size_overlay_passes_click_through_when_no_hit() {
             Canvas(Modifier::new().fill_max_size().no_hit(), |_b, _x, _y, _w, _h| {});
         });
     });
-    perform_layout(root, Constraints::new(0.0, 400.0, 0.0, 200.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 400.0, 0.0, 200.0));
 
     let (target, lx, ly) = hit_test(root, 10.0, 10.0).expect("应命中条目");
     assert!(dispatch_click_at(target, lx, ly));
@@ -107,7 +107,7 @@ fn full_size_overlay_passes_click_through_when_no_hit() {
 fn full_size_overlay_blocks_click_without_no_hit() {
     let hit = Rc::new(Cell::new(false));
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let flag = hit.clone();
     comp.set_content(move || {
         let f = flag.clone();
@@ -122,7 +122,7 @@ fn full_size_overlay_blocks_click_without_no_hit() {
             Canvas(Modifier::new().fill_max_size(), |_b, _x, _y, _w, _h| {});
         });
     });
-    perform_layout(root, Constraints::new(0.0, 400.0, 0.0, 200.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 400.0, 0.0, 200.0));
     let (target, lx, ly) = hit_test(root, 10.0, 10.0).expect("应命中覆盖层");
     let _ = dispatch_click_at(target, lx, ly);
     assert!(!hit.get(), "未标 no_hit 的覆盖层本应挡住点击");
@@ -135,7 +135,7 @@ fn click_inside_focusable_keeps_focus() {
     let clicked = Rc::new(Cell::new(false));
     let sb: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let (cf, cs) = (clicked.clone(), sb.clone());
     comp.set_content(move || {
         let f = cf.clone();
@@ -160,7 +160,7 @@ fn click_inside_focusable_keeps_focus() {
             scope_out.set(Some(sid));
         });
     });
-    perform_layout(root, Constraints::new(0.0, 400.0, 0.0, 200.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 400.0, 0.0, 200.0));
 
     let (target, lx, ly) = hit_test(root, 10.0, 10.0).expect("应命中条目");
     assert!(dispatch_click_at(target, lx, ly));
@@ -177,7 +177,7 @@ fn click_inside_focusable_keeps_focus() {
 #[test]
 fn row_places_icon_and_label_side_by_side() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(|| {
         Row(Modifier::new().size(300.0, 40.0),
             Arrangement::Start,
@@ -188,7 +188,7 @@ fn row_places_icon_and_label_side_by_side() {
             },
         );
     });
-    perform_layout(root, Constraints::new(0.0, 300.0, 0.0, 100.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 300.0, 0.0, 100.0));
     let xs = text_xs(&draw_tree(root));
     assert_eq!(xs.len(), 2);
     assert!(xs[1].1 > xs[0].1, "Row 应把标签排在图标之后，实际 {xs:?}");
@@ -197,14 +197,14 @@ fn row_places_icon_and_label_side_by_side() {
 #[test]
 fn box_children_stack_by_design() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(|| {
         Box(Modifier::new().size(200.0, 40.0), Alignment::TopStart, || {
             label("A");
             label("B");
         });
     });
-    perform_layout(root, Constraints::new(0.0, 300.0, 0.0, 100.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 300.0, 0.0, 100.0));
     let xs = text_xs(&draw_tree(root));
     assert_eq!(xs.len(), 2);
     assert_eq!(xs[0].1, xs[1].1, "Box 语义就是重叠 —— 条目内容不该用 Box");

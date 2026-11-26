@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
-    Alignment, Clickable, DrawCmd, Modifier, NodeId, TextStyle, create_root_node,
+    Alignment, Clickable, DrawCmd, Modifier, NodeRef, TextStyle, create_root_node,
     dispatch_click_at, dispatch_hover_at, dispatch_hover_left, draw_tree, hit_test, perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -74,7 +74,7 @@ impl Obs {
 }
 
 struct Harness {
-    root: NodeId,
+    root: NodeRef,
     /// 页面里控制「当前播哪个会话」的槽位（换源测试用）。
     slot: Rc<RefCell<Option<(Rc<RefCell<VideoPlayerController>>, MutableState<u64>)>>>,
     obs: Obs,
@@ -82,7 +82,7 @@ struct Harness {
 
 fn boot(auto_hide: bool, custom: bool) -> Harness {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let c0 = mock_controller();
     let obs = Obs::new();
     let slot = Rc::new(RefCell::new(None));
@@ -107,14 +107,14 @@ fn boot(auto_hide: bool, custom: bool) -> Harness {
             });
         });
     }
-    perform_layout(root, Constraints::tight(STAGE_W, 600.0));
+    perform_layout(root.clone(), Constraints::tight(STAGE_W, 600.0));
     Harness { root, slot, obs }
 }
 
 fn pump(h: &Harness, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
-        perform_layout(h.root, Constraints::tight(STAGE_W, 600.0));
+        perform_layout(h.root.clone(), Constraints::tight(STAGE_W, 600.0));
     }
 }
 
@@ -137,15 +137,15 @@ fn bar_bottom(cmds: &[DrawCmd], color: Color) -> Option<f32> {
 }
 
 /// 舞台命中点：控制条所在区域（底边往上 8px）。
-fn bar_point(h: &Harness) -> (NodeId, f32, f32) {
-    hit_test(h.root, STAGE_W * 0.5, STAGE_H - 8.0).expect("控制条区域应可命中")
+fn bar_point(h: &Harness) -> (NodeRef, f32, f32) {
+    hit_test(h.root.clone(), STAGE_W * 0.5, STAGE_H - 8.0).expect("控制条区域应可命中")
 }
 
 #[test]
 fn overlay_bar_sits_at_bottom_of_stage() {
     let h = boot(true, false);
     pump(&h, 5);
-    let cmds = draw_tree(h.root);
+    let cmds = draw_tree(h.root.clone());
     // 画面铺满整个舞台（不是「画面 + 下方控制条」的两段式）。
     assert!(
         cmds.iter().any(|c| matches!(c, DrawCmd::FillRRect { h: hh, .. } if (*hh - STAGE_H).abs() < 1.0)),
@@ -179,7 +179,7 @@ fn idle_two_seconds_hides_and_clicks_pass_through() {
     h.obs.hit_custom.set(false);
     pump(&h, 140);
     assert!(!h.obs.show.get(), "静止 2s 后控制条应自动隐藏");
-    let cmds = draw_tree(h.root);
+    let cmds = draw_tree(h.root.clone());
     assert!(
         cmds.iter().any(|c| matches!(c, DrawCmd::SaveLayer { alpha, .. } if *alpha < 0.05)),
         "隐藏应把控制条图层 alpha 拉到 0（IgnorePointer + Opacity(0)）: {cmds:?}"
@@ -198,7 +198,7 @@ fn hover_reveals_and_leaving_hides_immediately() {
     assert!(!h.obs.show.get(), "前置：静止 2s 后应已隐藏");
 
     // 移入画面 → 立刻显形，并重新起 2s 计时。
-    let (surf, _, _) = hit_test(h.root, STAGE_W * 0.5, STAGE_H * 0.4).expect("画面应可命中");
+    let (surf, _, _) = hit_test(h.root.clone(), STAGE_W * 0.5, STAGE_H * 0.4).expect("画面应可命中");
     dispatch_hover_at(surf);
     pump(&h, 10);
     assert!(h.obs.show.get(), "鼠标移入应重新显形");
@@ -208,7 +208,7 @@ fn hover_reveals_and_leaving_hides_immediately() {
 
     // 移出画面 → 不等 2s，立刻收起（参考实现的 stage_collapse）。
     // 重组会重建节点并清掉 `hovered_node`，故先按现役节点重新登记悬停目标。
-    let (cur, _, _) = hit_test(h.root, STAGE_W * 0.5, STAGE_H * 0.4).unwrap();
+    let (cur, _, _) = hit_test(h.root.clone(), STAGE_W * 0.5, STAGE_H * 0.4).unwrap();
     dispatch_hover_at(cur);
     assert!(dispatch_hover_left(), "离开事件应被消费");
     pump(&h, 5);
@@ -222,7 +222,7 @@ fn auto_hide_false_keeps_controls_visible() {
     assert!(h.obs.show.get(), "auto_hide=false 初始应显示");
     pump(&h, 300); // 5s，远超隐藏延时
     assert!(h.obs.show.get(), "auto_hide=false 时控制条应常显");
-    let cmds = draw_tree(h.root);
+    let cmds = draw_tree(h.root.clone());
     assert!(
         !cmds.iter().any(|c| matches!(c, DrawCmd::SaveLayer { alpha, .. } if *alpha < 0.05)),
         "常显时不该出现 alpha=0 的控制条图层: {cmds:?}"

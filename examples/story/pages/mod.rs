@@ -10,6 +10,7 @@ mod data;
 mod demos;
 mod feedback;
 mod layout;
+mod nav3;
 mod navigation;
 mod video;
 
@@ -20,6 +21,7 @@ use self::data::*;
 use self::demos::*;
 use self::feedback::*;
 use self::layout::*;
+use self::nav3::*;
 use self::navigation::*;
 use self::video::*;
 
@@ -163,7 +165,7 @@ pub(crate) const PAGES: &[PageInfo] = &[
     page("RichTextEditor", IconName::Settings, "富文本编辑。", page_rich_text),
     page("Settings", IconName::Settings, "设置页布局。", page_settings),
     page("AutoHideToolbar", IconName::Menu, "自动隐藏工具条。", page_auto_hide),
-    // Compose 对齐（6）
+    // Compose 对齐（7）
     page("SlotTable", IconName::Code, "gap-buffer：逻辑槽/物理槽/gap，删除回收、插入复用。", page_slot_table),
     page("Applier", IconName::Settings, "节点树变更统一经 NodeApplier，支持注入自定义实现。", page_applier),
     page("Snapshot", IconName::Cloud, "事务性状态：隔离读、延迟写、apply 提交。", page_snapshot),
@@ -172,6 +174,7 @@ pub(crate) const PAGES: &[PageInfo] = &[
     page("Subcompose & Semantics", IconName::Layers, "按需子组合 + 可查询语义树 JSON。", page_subcompose_semantics),
     page("pointerInput 手势", IconName::Star, "PointerEvent + tap/drag 检测器（slop 与超时）。", page_pointer_input),
     page("AnimatedTransition", IconName::Play, "AnimatedVisibility Enter/Exit + AnimatedContent 入场转场。", page_animated_transition),
+    page("Navigation 3", IconName::Layers, "状态驱动导航栈：NavBackStack / NavEntry / SceneStrategy / 对话框场景 / 返回键。", page_nav3),
     // 多媒体（1）
     page("Video", IconName::Video, "FFmpeg 解码 + 帧纹理上传：播放/暂停/拖动 seek/打开本地视频。", page_video),
     // Platform（1）
@@ -186,9 +189,9 @@ pub(crate) const GROUPS: &[(&str, std::ops::Range<usize>)] = &[
     ("Navigation", 58..74),
     ("Feedback", 74..90),
     ("Advanced", 90..104),
-    ("Compose 对齐", 104..112),
-    ("多媒体", 112..113),
-    ("Platform", 113..114),
+    ("Compose 对齐", 104..113),
+    ("多媒体", 113..114),
+    ("Platform", 114..115),
 ];
 
 pub(crate) fn page_blurb(idx: usize) -> &'static str {

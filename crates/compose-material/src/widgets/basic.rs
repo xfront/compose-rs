@@ -108,7 +108,7 @@ pub fn InkWell(
     modifier: Modifier,
     on_click: impl FnMut() + 'static,
     content: impl Fn() + 'static,
-) -> compose::layout::NodeId {
+) -> compose::layout::NodeRef {
     InkWellR(modifier, 8.0, on_click, content)
 }
 
@@ -118,24 +118,25 @@ pub fn InkWellR(
     radius: f32,
     on_click: impl FnMut() + 'static,
     content: impl Fn() + 'static,
-) -> compose::layout::NodeId {
+) -> compose::layout::NodeRef {
     let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
     let colors = theme_colors();
     let id = add_node(Policy::Box(Alignment::TopStart), modifier);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(on_click));
-        rt.nodes[id.index()].hover_handler = Some(Box::new(move |enter| hovered.set(enter)));
+        id.clone().clone().borrow_mut().on_click = Some(Box::new(on_click));
+        id.clone().clone().borrow_mut().hover_handler = Some(Box::new(move |enter| hovered.set(enter)));
     });
-    with_content_scope(id, move || {
+    let id_cap = id.clone();
+    with_content_scope(id.clone(), move || {
         content();
-        // 覆盖层经节点自身 draw 绘制（尺寸 = 节点最终 w/h）。不能用 fill_max_size
+        content();
         // 子节点：Box 测量取子节点最大值，松约束下覆盖层会把 InkWell 撑满可用高度。
         // 组合期读取 hovered 以订阅悬停态（变化 → 重组 → 重绘）；
         // draw 闭包内不得访问 runtime（draw 树遍历持有 runtime 借用），故捕获布尔值。
         let on = hovered.get();
         let color = tokens::state_layer(colors.on_surface, tokens::STATE_HOVER);
         with_rt_pub(|rt| {
-            rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hgt| {
+            id_cap.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hgt| {
                 if on {
                     b.fill_rrect(x, y, w, hgt, radius, color);
                 }
@@ -312,7 +313,8 @@ fn button_core(
         m,
     );
     with_rt_pub(|rt| {
-        let n = &mut rt.nodes[id.index()];
+        let mut __n_h = id.clone();
+        let mut n = __n_h.borrow_mut();
         if o.enabled {
             n.on_click = Some(Box::new(on_click));
         }
@@ -937,7 +939,7 @@ fn fab_barrier(active: bool, vw: f32, vh: f32, ex: MutableState<bool>) {
     };
     let id = add_node(Policy::Leaf, m);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(move || ex.set(false)));
+        id.clone().borrow_mut().on_click = Some(Box::new(move || ex.set(false)));
     });
 }
 
@@ -1108,7 +1110,7 @@ fn fab_action_item(
         m,
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(on_click));
+        id.clone().borrow_mut().on_click = Some(Box::new(on_click));
     });
     with_content_scope(id, move || {
         Text(
@@ -1170,7 +1172,8 @@ fn chip_core(
         m,
     );
     with_rt_pub(|rt| {
-        let n = &mut rt.nodes[id.index()];
+        let mut __n_h = id.clone();
+        let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(on_click));
         n.hover_handler = Some(Box::new(move |enter| hovered.set(enter)));
         if hov {
@@ -1311,7 +1314,7 @@ pub fn Avatar(initials: impl Into<String>, size: f32, modifier: Modifier) {
     let style = tokens::label_large(colors.on_primary_container);
     let id = add_node(Policy::Leaf, modifier.size(size, size));
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_circle(x + w * 0.5, y + h * 0.5, w * 0.5, colors.primary_container);
             CenteredText(b, x, y, w, h, &initials, &style);
         }));
@@ -1327,7 +1330,7 @@ pub fn AvatarGroup(initials: &[String], size: f32, modifier: Modifier) {
     let total = size + (count.saturating_sub(1)) as f32 * (size - overlap);
     let id = add_node(Policy::Leaf, modifier.size(total, size));
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             for i in 0..count {
                 let cxp = x + size * 0.5 + i as f32 * (size - overlap);
                 b.fill_circle(cxp, y + h * 0.5, size * 0.5, colors.Surface);
@@ -1344,7 +1347,7 @@ pub fn Badge(label: impl Into<String>, modifier: Modifier) {
     let label = label.into();
     let id = add_node(Policy::Leaf, modifier.height(16.0));
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             let tw = label.chars().count() as f32 * 6.5 + 12.0;
             let tw = tw.max(16.0);
             b.fill_rrect(x, y, tw, h, tokens::full_radius(h), colors.error);
@@ -1383,9 +1386,9 @@ pub fn Link(label: impl Into<String>, modifier: Modifier, on_click: impl FnMut()
     let label = label.into();
     let id = add_node(Policy::Leaf, modifier);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(on_click));
+        id.clone().borrow_mut().on_click = Some(Box::new(on_click));
         let style = tokens::body_medium(colors.primary);
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
             b.draw_text(x, y, &label, &style, f32::INFINITY);
             let (tw, th) = measure_text_with_measurer(&label, &style);
             let uy = y + th - 4.0;
@@ -1410,7 +1413,7 @@ pub fn Kbd(keys: &[String], modifier: Modifier) {
                 let id = add_node(Policy::Leaf, Modifier::new().height(22.0));
                 with_rt_pub(|rt| {
                     let c2 = colors;
-                    rt.nodes[id.index()].draw =
+                    id.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
                             let tw = k.chars().count() as f32 * 7.0 + 12.0;
                             b.fill_rrect(
@@ -1542,7 +1545,7 @@ pub fn ImagePlaceholder(label: impl Into<String>, modifier: Modifier) {
     let label = label.into();
     let id = add_node(Policy::Leaf, modifier.fill_max_width().height(140.0));
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rect(x, y, w, h, colors.surface_variant);
             b.stroke_rrect(x, y, w, h, 0.0, colors.outline.with_alpha(0.5), 1.0);
             let glyph = tokens::PLACEHOLDER_ICON;

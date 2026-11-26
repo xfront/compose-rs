@@ -17,7 +17,7 @@ use compose::foundation::Constraints;
 
 use compose::layout::{
     create_root_node, dispatch_char, dispatch_hover_at, dispatch_hover_left, dispatch_key,
-    dispatch_middle_click_at, dispatch_press_down, dispatch_press_up, dispatch_pull_down,
+    dispatch_middle_click_at, dispatch_press_down, dispatch_press_move, dispatch_press_up, dispatch_pull_down,
     dispatch_scroll,
     dispatch_scrollbar_down, dispatch_secondary_click_at, drag_2d_end_global,
     drag_2d_move_global, drag_end_global,
@@ -146,15 +146,15 @@ fn trace_frame(s: FrameSample) {
         acc.sum[4] += s.gpu_ms;
         acc.cmds = acc.cmds.max(s.cmds);
         acc.dyn_cmds = acc.dyn_cmds.max(s.dyn_cmds);
-        // 本轮布局实际测量/落位的节点数：接近 arena 规模即「增量布局失效」的信号。
+        // 本轮布局实际测量/落位的节点数：接近对象图规模即「增量布局失效」的信号。
         let (m, p) = compose::layout::layout_node_counts();
         acc.measured = acc.measured.max(m);
         acc.placed = acc.placed.max(p);
         if acc.n < (if trace_small() {3} else {60}) {
             return;
         }
-        // arena 规模：布局尾部的全表扫描（滚动结算）成本随它线性增长。
-        let arena = compose::runtime::with_rt_pub(|rt| rt.nodes.len());
+        // 对象节点总数：布局尾部的全表扫描（滚动结算）成本随它线性增长。
+        let nodes = compose::runtime::with_rt_pub(|rt| rt.node_count());
         let anims = compose::animation::running_animations();
         let drivers = compose::runtime::frame_driver_count();
         let secs = acc.clock.elapsed().as_secs_f32().max(1e-6);
@@ -176,7 +176,7 @@ fn trace_frame(s: FrameSample) {
             acc.dyn_cmds,
             acc.measured,
             acc.placed,
-            arena,
+            nodes,
             anims,
             drivers,
             frame_ms * (n / secs) / 10.0,
@@ -213,11 +213,11 @@ pub fn init_text_context(fc: valo::FontCollection) {
 }
 
 /// 内核方法执行期间的「当前根」守卫：让布局/绘制失效能归属到正确的窗口根
-/// （多窗口共享一个 arena，失效是按根汇总的）。`Drop` 时恢复进入前的根。
-struct RootCtx(Option<compose::layout::NodeId>);
+/// （多窗口共享一个运行时，失效是按根汇总的）。`Drop` 时恢复进入前的根。
+struct RootCtx(Option<compose::layout::NodeRef>);
 
 impl RootCtx {
-    fn enter(root: compose::layout::NodeId) -> Self {
+    fn enter(root: compose::layout::NodeRef) -> Self {
         let prev = compose::layout::current_root();
         compose::layout::set_current_root(Some(root));
         Self(prev)
@@ -226,16 +226,16 @@ impl RootCtx {
 
 impl Drop for RootCtx {
     fn drop(&mut self) {
-        compose::layout::set_current_root(self.0);
+        compose::layout::set_current_root(self.0.clone());
     }
 }
 
 /// 平台无关应用内核：持有组合根 + 主题，驱动帧管线与事件派发。
 ///
 /// 多窗口：每个窗口一个 `Kernel`（自己的根 / 组合 / 保留模式缓存 / GPU 表面），
-/// 它们共享同一线程的运行时 arena —— 节点与作用域 id 全局唯一，互不相交。
+/// 它们共享同一线程的运行时（节点对象图 + 状态/作用域 arena）—— 节点身份与作用域 id 全局唯一，互不相交。
 pub struct Kernel {
-    pub root: compose::layout::NodeId,
+    pub root: compose::layout::NodeRef,
     /// 本窗口的组合（关窗时 `dispose` 回收该根的作用域与节点）。
     composition: Composition,
     pub theme: ColorScheme,
@@ -276,13 +276,13 @@ impl Kernel {
         // 文本度量器是线程局部、无状态的：注入一次即可（旧实现每帧 `Box::new` 一次
         // 分配，空闲帧也逃不掉）。
         set_text_measurer(Box::new(ValoTextMeasurer));
-        set_viewport_for(root, width, height);
+        set_viewport_for(root.clone(), width, height);
         let prev_root = compose::layout::current_root();
-        compose::layout::set_current_root(Some(root));
-        let composition = Composition::new(root);
+        compose::layout::set_current_root(Some(root.clone()));
+        let composition = Composition::new(root.clone());
         composition.set_content(content);
         compose::layout::set_current_root(prev_root);
-        Self { root, composition, theme, last_frame: Instant::now(), has_rendered: false, retained: Default::default(), frame_draw: Default::default(), last_bg: None, cached_runs: Default::default(), used_chunks: Default::default(), last_w: 0.0, last_h: 0.0 }
+        Self { root: root.clone(), composition, theme, last_frame: Instant::now(), has_rendered: false, retained: Default::default(), frame_draw: Default::default(), last_bg: None, cached_runs: Default::default(), used_chunks: Default::default(), last_w: 0.0, last_h: 0.0 }
     }
 
     /// 渲染一帧：advance_frame → 重组 → 布局 → DisplayList → GPU。
@@ -329,10 +329,10 @@ impl Kernel {
 
         // 视口先注入：浮层（Dialog / Snackbar）在组合期就要读它做居中定位。
         // 按根记录（多窗口）：别的窗口重组时不会读到本窗口的尺寸。
-        set_viewport_for(self.root, width, height);
+        set_viewport_for(self.root.clone(), width, height);
         // `RootCtx` 在函数退出（含各快路径早返回）时恢复进入前的根：
         // 多窗口下遗留「当前根」会让别处的失效标记归属到错误窗口。
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         let t0 = Instant::now();
         // 取回解码线程投递进来的位图像素（INBOX → pending），让本帧 recompose 使 `Image`
         // 控件的 token 翻转、进而让保留模式静态块缓存失效并重绘。
@@ -344,8 +344,8 @@ impl Kernel {
         let t1 = Instant::now();
 
         // 3) 布局（物理像素坐标）；perform_layout 内含「已稳定则跳过整树」增量短路。
-        let root = self.root;
-        let _ = perform_layout(root, Constraints::new(0.0, width, 0.0, height));
+        let root = self.root.clone();
+        let _ = perform_layout(root.clone(), Constraints::new(0.0, width, 0.0, height));
         let t2 = Instant::now();
 
         let size_unchanged = self.last_w == width && self.last_h == height;
@@ -356,7 +356,7 @@ impl Kernel {
         // 与上一帧逐命令相同 → 跳过整树绘制遍历、DisplayList 重建与 GPU 上传（空闲帧近乎零成本）。
         if self.has_rendered
             && size_unchanged
-            && compose::layout::scene_is_clean(root)
+            && compose::layout::scene_is_clean(root.clone())
             && !image_cache::pending_nonempty()
         {
             let busy = busy_now();
@@ -391,7 +391,7 @@ impl Kernel {
                 force_static,
             );
         } else {
-            let (cmds, _owners) = draw_tree_tagged(root);
+            let (cmds, _owners) = draw_tree_tagged(root.clone());
             let n = cmds.len();
             frame_draw.clear();
             frame_draw.dynamic_cmds = cmds;
@@ -516,18 +516,18 @@ impl Kernel {
 
     /// 指针按下（宿主触摸/鼠标 down）。
     pub fn pointer_down(&self, x: f32, y: f32) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
-        let Some((target, _, _)) = hit_test(self.root, x, y) else { return false };
-        dispatch_hover_at(target);
+        let Some((target, _, _)) = hit_test(self.root.clone(), x, y) else { return false };
+        dispatch_hover_at(target.clone());
         // 滚动条拖拽优先（桌面，命中右侧/底部滚动条区域则接管，不再透传点击）
-        if dispatch_scrollbar_down(target, x, y) {
+        if dispatch_scrollbar_down(target.clone(), x, y) {
             return true;
         }
         // 下拉刷新：命中链上有已滚到顶的下拉容器时开启手势会话
-        dispatch_pull_down(target, y);
+        dispatch_pull_down(target.clone(), y);
         // 按下只做「按压指示 + on_press 手势」；点击在抬起时结算（对齐 Flutter onTap）。
-        dispatch_press_down(target, x, y)
+        dispatch_press_down(target.clone(), x, y)
     }
 
     /// 次要按钮（鼠标右键）按下：在命中链上派发 `on_secondary_click`（上下文菜单）。
@@ -536,9 +536,9 @@ impl Kernel {
     /// 会立刻把刚弹出的菜单关掉。右键也不进入 `dispatch_press_down` 的按压/波纹链路，
     /// 避免产生左键式 ripple 与被 `dispatch_press_up` 结算成普通点击。
     pub fn pointer_secondary_click(&self, x: f32, y: f32) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
-        let Some((target, lx, ly)) = hit_test(self.root, x, y) else {
+        let Some((target, lx, ly)) = hit_test(self.root.clone(), x, y) else {
             return false;
         };
         dispatch_secondary_click_at(target, lx, ly)
@@ -547,9 +547,9 @@ impl Kernel {
     /// 中间按钮（鼠标中键）按下：在命中链上派发 `on_middle_click`（如 VS 中键关闭标签）。
     /// 只处理按下、不进入按压/波纹链路，也不改变焦点。
     pub fn pointer_middle_click(&self, x: f32, y: f32) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
-        let Some((target, _, _)) = hit_test(self.root, x, y) else {
+        let Some((target, _, _)) = hit_test(self.root.clone(), x, y) else {
             return false;
         };
         dispatch_middle_click_at(target)
@@ -557,8 +557,15 @@ impl Kernel {
 
     /// 指针移动（宿主 touch move / mouse move；优先驱动拖拽，其次下拉手势，否则悬停态）。
     pub fn pointer_move(&self, x: f32, y: f32) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
+        dispatch_press_move(x, y);
+        let pointer_target = hit_test(self.root.clone(), x, y)
+            .map(|(target, _, _)| target)
+            .unwrap_or(self.root.clone());
+        if crate::gesture::dispatch_pointer_move(pointer_target, x, y) {
+            return true;
+        }
         if drag_move_global(x, y) {
             return true;
         }
@@ -571,7 +578,7 @@ impl Kernel {
         if scrollbar_move_global(x, y) {
             return true;
         }
-        match hit_test(self.root, x, y) {
+        match hit_test(self.root.clone(), x, y) {
             Some((target, _, _)) => dispatch_hover_at(target),
             None => dispatch_hover_left(),
         }
@@ -579,16 +586,18 @@ impl Kernel {
 
     /// 指针抬起（触摸 up / 鼠标释放；结束拖拽/下拉手势并结算按压点击）。
     pub fn pointer_up(&self, x: f32, y: f32) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
         // 一次只可能有一个手势会话，三个 `*_end` 与旧实现同样首个真即结束。
         let gesture = drag_end_global() || drag_2d_end_global() || pull_end_global()
             || scrollbar_end_global();
         // 抬起结算点击：位移在 tap slop 内且抬起链上的可点击节点与按下时同一个才触发。
         // 拖拽/下拉期间指针必然越出 slop ⇒ 这里自然取消，不会误触。
-        let hit = hit_test(self.root, x, y);
-        let clicked = dispatch_press_up(hit, x, y);
-        if gesture || clicked {
+        let hit = hit_test(self.root.clone(), x, y);
+        let pointer_target = hit.as_ref().map(|(target, _, _)| target.clone()).unwrap_or(self.root.clone());
+        let pointer_released = crate::gesture::dispatch_pointer_release(pointer_target, x, y);
+        let clicked = dispatch_press_up(hit.clone(), x, y);
+        if gesture || pointer_released || clicked {
             return true;
         }
         match hit {
@@ -600,20 +609,22 @@ impl Kernel {
     /// 指针离开窗口（移向另一个窗口 / 移出窗口）：清悬停高亮。
     /// 悬停态是全局单份（节点 id 全局唯一），不清理会在旧窗口里残留高亮。
     pub fn pointer_leave(&self) -> bool {
-        let _root = RootCtx::enter(self.root);
-        dispatch_hover_left()
+        let _root = RootCtx::enter(self.root.clone());
+        let cancelled = crate::gesture::dispatch_pointer_cancel();
+        let hovered = dispatch_hover_left();
+        cancelled || hovered
     }
 
     /// 滚轮/滚动手势（dy > 0 = 向下）。
     pub fn scroll_at(&self, x: f32, y: f32, dy: f32) -> bool {
-        let _root = RootCtx::enter(self.root);
-        let target = hit_test(self.root, x, y).map(|(t, _, _)| t);
+        let _root = RootCtx::enter(self.root.clone());
+        let target = hit_test(self.root.clone(), x, y).map(|(t, _, _)| t);
         dispatch_scroll(target, dy)
     }
 
     /// 键盘导航键（方向键/PageUp/PageDown 由平台翻译为 NavKey）。
     pub fn key(&self, key: NavKey) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         if dispatch_key(key) {
             return true;
         }
@@ -623,7 +634,7 @@ impl Kernel {
 
     /// 字符输入（路由：TextField 焦点优先 → 焦点作用域 type-ahead）。
     pub fn char(&self, ch: char) -> bool {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         if !crate::input_router::focused() && dispatch_char(ch) {
             return true;
         }
@@ -633,7 +644,7 @@ impl Kernel {
 
     /// 退格（路由到聚焦 TextField）。
     pub fn backspace(&self) {
-        let _root = RootCtx::enter(self.root);
+        let _root = RootCtx::enter(self.root.clone());
         crate::input_router::backspace();
     }
 }

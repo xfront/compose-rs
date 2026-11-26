@@ -36,16 +36,16 @@ fn two_pane_tree(a: u64, b: u64) -> DockNode {
 }
 
 /// 挂载 DockLayout 到离屏窗口，返回根节点。
-fn mount(state: DockState, w: f32, h: f32) -> compose::layout::NodeId {
+fn mount(state: DockState, w: f32, h: f32) -> compose::layout::NodeRef {
     set_viewport(w, h);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockArea(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
+    perform_layout(root.clone(), Constraints::tight(w, h));
     std::mem::forget(comp);
     root
 }
@@ -70,7 +70,7 @@ fn settings_default_tab_preference_moves_tab_bar() {
     let state = dock_state(DockModel::new(DockNode::tabs(&[body])));
     let root = mount(state, 400.0, 300.0);
 
-    let texts = text_values(&draw_tree(root));
+    let texts = text_values(&draw_tree(root.clone()));
     let top_tab = texts.iter().position(|t| t == "SETDOC").unwrap();
     let top_body = texts.iter().position(|t| t == "SET_CONTENT").unwrap();
     assert!(top_tab < top_body, "默认应为顶部标签条: {texts:?}");
@@ -80,7 +80,7 @@ fn settings_default_tab_preference_moves_tab_bar() {
         ..state.settings()
     });
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     let texts = text_values(&draw_tree(root));
     let bottom_tab = texts.iter().position(|t| t == "SETDOC").unwrap();
     let bottom_body = texts.iter().position(|t| t == "SET_CONTENT").unwrap();
@@ -171,7 +171,7 @@ fn per_panel_min_size_overrides_settings() {
     let root = mount(state, 400.0, 300.0);
 
     let (sx, sy) = (160.0, 150.0);
-    let hit = hit_test(root, sx, sy).expect("应命中分割条");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中分割条");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy));
     assert!(drag_2d_move_global(20.0, 150.0));
@@ -514,14 +514,14 @@ fn dock_area_and_dock_layout_are_equivalent() {
     let via_area = text_values(&draw_tree(root));
     set_viewport(400.0, 300.0);
     let root2 = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root2);
+    let comp = Composition::new(root2.clone());
     let st2: DockState = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st2, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root2, Constraints::tight(400.0, 300.0));
+    perform_layout(root2.clone(), Constraints::tight(400.0, 300.0));
     let via_layout = text_values(&draw_tree(root2));
     assert_eq!(via_area, via_layout, "两个入口的绘制应一致");
     std::mem::forget(comp);

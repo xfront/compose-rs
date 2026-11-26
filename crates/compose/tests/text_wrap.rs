@@ -3,13 +3,14 @@
 //! 之前 `leaf_intrinsic` 探测时闭包拿到的宽度恒为 0，`draw_text` 只能按单行量，
 //! 于是卡片/列表里的正文永远是一行高、横向溢出被裁。现在测量阶段把约束宽度喂进
 //! `DrawBuilder::probe_max_w`，绘制阶段 `Text` 又把节点宽度喂进 `max_w`，两侧口径一致。
+use std::cell::RefCell;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
-    add_node, create_root_node, perform_layout, Alignment, DrawBuilder, Modifier, NodeId, Policy,
+    add_node, create_root_node, perform_layout, Alignment, DrawBuilder, Modifier, NodeRef, Policy,
     TextStyle,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -24,10 +25,10 @@ fn style() -> TextStyle {
     TextStyle::new().size(14.0)
 }
 
-fn build(max_w: f32) -> (NodeId, NodeId) {
+fn build(max_w: f32) -> (NodeRef, NodeRef) {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
-    let leaf = Rc::new(Cell::new(None::<NodeId>));
+    let comp = Composition::new(root.clone());
+    let leaf = Rc::new(RefCell::new(None::<NodeRef>));
     let leaf_c = leaf.clone();
     comp.set_content(move || {
         let leaf_c = leaf_c.clone();
@@ -37,21 +38,22 @@ fn build(max_w: f32) -> (NodeId, NodeId) {
                 Modifier::new().width(max_w).background(Color::WHITE, 0.0),
             );
             with_rt_pub(|rt| {
-                rt.nodes[id.index()].draw = Some(Box::new(
+                id.clone().borrow_mut().draw = Some(Box::new(
                     move |b: &mut DrawBuilder, x, y, w: f32, _h: f32| {
                         b.draw_text(x, y, &long_text(), &style(), w);
                     },
                 ));
             });
-            leaf_c.set(Some(id));
+            *leaf_c.borrow_mut() = Some(id);
         });
     });
-    (root, leaf.get().unwrap())
+    (root.clone(), leaf.borrow().as_ref().unwrap().clone())
 }
 
-fn size_of(id: NodeId) -> (f32, f32) {
+fn size_of(id: NodeRef) -> (f32, f32) {
     with_rt_pub(|rt| {
-        let n = &rt.nodes[id.index()];
+        let __node_h_119_h = id.clone();
+        let n = __node_h_119_h.borrow();
         (n.width, n.height)
     })
 }

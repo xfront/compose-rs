@@ -7,12 +7,12 @@ use compose::animation::{
     LoopMode, Spring, Tween, animate_float_as_state, animate_progress_on, clock_nanos,
     ease_out_cubic, loop_phase, progress_since_nanos, remember_infinite_transition,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use compose::foundation::Color;
 use compose::layout::{
-    Alignment, Box, Canvas, DrawBuilder, Modifier, NodeId, Policy, PullPhase, ScrollInfo, add_node,
+    Alignment, Box, Canvas, DrawBuilder, Modifier, NodeRef, Policy, PullPhase, ScrollInfo, add_node,
     invalidate_draw_node, measure_text_with_measurer, next_pull_key, register_pull_target,
     with_content_scope,
 };
@@ -45,18 +45,18 @@ fn fade_mask(
     let prog = remember(|| Rc::new(Cell::new(0.0f32)));
     let start = remember(|| Rc::new(Cell::new(clock_nanos())));
     let prev = remember(|| Rc::new(Cell::new(ver())));
-    let id_cell = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+    let id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
 
     // 遮罩节点（全尺寸、无命中），绘制顺序在 content 之后（调用方需在 Box 之后调用本函数）
     let id = add_node(
         Policy::Box(Alignment::TopStart),
         Modifier::new().fill_max_size().no_hit(),
     );
-    id_cell.set(Some(id));
+    *id_cell.borrow_mut() = Some(id.clone());
     let prog_c = prog.clone();
     let paint_c = paint;
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, w, h| {
             paint_c(prog_c.get(), b, x, y, w, h);
         }));
     });
@@ -84,7 +84,7 @@ fn fade_mask(
                 prog2.set(t);
                 // 仅标遮罩节点脏（其 draw 闭包重跑读最新进度），不波及整树；
                 // 经 invalidate_draw_node 同步失效祖先，避免增量快路径停在根缓存回放里。
-                if let Some(i) = id_c.get() {
+                if let Some(i) = id_c.borrow().clone() {
                     invalidate_draw_node(i);
                 }
             }
@@ -227,7 +227,7 @@ pub fn Pulse(period: f32) -> f32 {
 /// `progress = Some(v)`（确定态）时固定为 `v`、驱动空转且不请求帧；传 `None` 时为
 /// 0..1..0 循环相位（[`LoopMode::Reverse`]）。`node` 每次组合刷新（重组会换节点句柄）。
 pub(crate) fn draw_phase(
-    node: NodeId,
+    node: NodeRef,
     progress: Option<f32>,
     period: f32,
     mode: LoopMode,
@@ -235,8 +235,8 @@ pub(crate) fn draw_phase(
     let phase = remember(|| Rc::new(Cell::new(0.0f32)));
     let active = remember(|| Rc::new(Cell::new(false)));
     let start = remember(|| Rc::new(Cell::new(clock_nanos())));
-    let slot = remember(|| Rc::new(Cell::new(Some(node))));
-    slot.set(Some(node));
+    let slot = remember(|| Rc::new(RefCell::new(Some(node.clone()))));
+    *slot.borrow_mut() = Some(node);
     active.set(progress.is_none());
     if let Some(v) = progress {
         phase.set(v);
@@ -266,7 +266,7 @@ pub(crate) fn draw_phase(
             let v = loop_phase(clock_nanos(), s.get(), period, mode);
             if (v - p.get()).abs() > f32::EPSILON {
                 p.set(v);
-                if let Some(id) = n.get() {
+                if let Some(id) = n.borrow().clone() {
                     invalidate_draw_node(id);
                 }
             }
@@ -338,7 +338,7 @@ fn pull_indicator_cells(
     dh: &Rc<Cell<f32>>,
     spin: &Rc<Cell<bool>>,
     phase: &Rc<Cell<f32>>,
-    node: &Rc<Cell<Option<NodeId>>>,
+    node: &Rc<RefCell<Option<NodeRef>>>,
     next_dh: f32,
     next_spin: bool,
     next_phase: f32,
@@ -352,7 +352,7 @@ fn pull_indicator_cells(
     dh.set(next_dh);
     spin.set(next_spin);
     phase.set(next_phase);
-    if let Some(id) = node.get() {
+    if let Some(id) = node.borrow().clone() {
         invalidate_draw_node(id);
     }
 }
@@ -400,7 +400,7 @@ pub fn PullToRefresh(
     let ind_dh = remember(|| Rc::new(Cell::new(0.0f32)));
     let ind_spin = remember(|| Rc::new(Cell::new(false)));
     let ind_phase = remember(|| Rc::new(Cell::new(0.0f32)));
-    let ind_node = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+    let ind_node = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     let key = remember(next_pull_key);
     crate::widgets::overlay::PutIndexedAction(key, move |_i: usize| {
         on_refresh();
@@ -417,27 +417,27 @@ pub fn PullToRefresh(
     // 滚动偏移跨重组保留（节点每帧重建，偏移存在节点上会随重组被清零）；
     // 用 remember 保住偏移，并注册一次性帧驱动把实时节点偏移同步回来。
     let scroll_off = remember(|| Rc::new(Cell::new(0.0f32)));
-    let id_cell = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+    let id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     let id = add_node(
         Policy::Box(Alignment::TopStart),
         modifier.fill_max_width().VerticalScroll(),
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].scroll = Some(ScrollInfo {
+        id.clone().borrow_mut().scroll = Some(ScrollInfo {
             vertical: true,
             offset: scroll_off.get(),
             content_size: 0.0,
             sticky: None,
         });
     });
-    id_cell.set(Some(id));
+    *id_cell.borrow_mut() = Some(id.clone());
     let off_c = scroll_off.clone();
     let id_c = id_cell.clone();
     let drv = remember(|| {
         add_frame_driver(move || {
-            if let Some(id) = id_c.get() {
+            if let Some(id) = id_c.borrow().clone() {
                 let v = with_rt_pub(|rt| {
-                    rt.nodes[id.index()]
+                    id.clone().borrow()
                         .scroll
                         .as_ref()
                         .map(|s| s.offset)
@@ -460,7 +460,7 @@ pub fn PullToRefresh(
     );
     register_pull_target(
         hk,
-        id,
+        id.clone(),
         Box::new(move |phase| match phase {
             PullPhase::Move(d) => {
                 let r = (d * DAMP).clamp(0.0, THRESHOLD * 1.5);
@@ -491,7 +491,7 @@ pub fn PullToRefresh(
 
     // ── content 独立子作用域（先加，置于背后）──────────────────────────────
     // 下拉/刷新动画期间不会被帧驱动调度，保持静止 —— 这是「只对变化节点重绘」的核心。
-    with_content_scope(id, content);
+    with_content_scope(id.clone(), content);
 
     // ── 指示器独立子作用域（后加，叠加在最上层）──────────────────────────
     // 只组合一次：位移 / 旋转相位由帧驱动写 `Rc<Cell>` 并仅失效本节点（draw-phase）。
@@ -520,9 +520,9 @@ pub fn PullToRefresh(
                 Policy::Leaf,
                 Modifier::new().fill_max_width().height(0.0).no_hit(),
             );
-            node_o.set(Some(nid));
+            *node_o.borrow_mut() = Some(nid.clone());
             with_rt_pub(|rt| {
-                rt.nodes[nid.index()].draw = Some(Box::new(move |b, x, y, w, _h| {
+                nid.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, w, _h| {
                     let spinning = spin_c.get();
                     // 刷新/armed 态指示器至少画在 REST 停留位（弹簧尚未到达时也可见）。
                     let dh = if spinning {
@@ -734,14 +734,14 @@ pub fn AnimatedImage(label: &str, playing: MutableState<bool>, modifier: Modifie
         let pulse_on = on;
         let dot = add_node(Policy::Leaf, Modifier::new().fill_max_size().no_hit());
         let phase = draw_phase(
-            dot,
+            dot.clone(),
             if pulse_on { None } else { Some(0.0) },
             1.0,
             LoopMode::Reverse,
         );
         let colors2 = colors;
         with_rt_pub(|rt| {
-            rt.nodes[dot.index()].draw = Some(Box::new(move |b, x, y, w, _h| {
+            dot.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, w, _h| {
                 if !pulse_on {
                     return;
                 }

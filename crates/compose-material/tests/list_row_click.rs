@@ -7,7 +7,7 @@
 
 use compose::foundation::Constraints;
 use compose::layout::{
-    Modifier, NodeId, create_root_node, dispatch_click_at, dispatch_key, hit_test, perform_layout,
+    Modifier, NodeRef, create_root_node, dispatch_click_at, dispatch_key, hit_test, perform_layout,
     set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -18,28 +18,28 @@ use compose_material::{List, ListView, OverlayHost};
 
 const N: usize = 8;
 
-fn settle(root: NodeId, w: f32, h: f32, frames: usize) {
+fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(w, h));
+        perform_layout(root.clone(), Constraints::tight(w, h));
     }
 }
 
 /// 竖向滚动容器（恰有 `n` 个带 `on_click` 的直接孩子）→ (滚动节点, 各行)。
-fn vscroll_rows(n: usize) -> (NodeId, Vec<NodeId>) {
+fn vscroll_rows(n: usize) -> (NodeRef, Vec<NodeRef>) {
     with_rt_pub(|rt| {
-        for i in 0..rt.nodes.len() {
-            let node = &rt.nodes[i];
+        for handle in rt.all_nodes() {
+            let node = handle.borrow();
             if node.scroll.as_ref().map(|s| s.vertical).unwrap_or(false) {
-                let rows: Vec<NodeId> = node
+                let rows: Vec<NodeRef> = node
                     .children
                     .iter()
-                    .copied()
-                    .filter(|c| rt.nodes[c.index()].on_click.is_some())
+                    .map(|c| c.id())
+                    .filter(|c| rt.node(c.clone()).borrow().on_click.is_some())
                     .collect();
                 if rows.len() == n {
-                    return (NodeId(i as u32), rows);
+                    return (handle.clone(), rows);
                 }
             }
         }
@@ -48,21 +48,22 @@ fn vscroll_rows(n: usize) -> (NodeId, Vec<NodeId>) {
 }
 
 /// `List`（无滚动）：focusable 容器子树内带 `on_click` 的节点即行，按文档序。
-fn list_rows(n: usize) -> Vec<NodeId> {
+fn list_rows(n: usize) -> Vec<NodeRef> {
     with_rt_pub(|rt| {
         let f = rt
-            .nodes
-            .iter()
-            .position(|x| x.key_handler.is_some())
+            .all_nodes()
+            .find(|x| x.borrow().key_handler.is_some())
+            .cloned()
             .expect("应有 focusable 容器");
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = rt.nodes[f].children.clone();
+        let mut stack: Vec<NodeRef> = f.borrow().children.iter().map(|c| c.id()).collect();
         while let Some(id) = stack.pop() {
-            let node = &rt.nodes[id.index()];
+            let __node_handle = rt.node(id.clone());
+            let node = __node_handle.borrow();
             if node.on_click.is_some() {
                 out.push(id);
             }
-            stack.extend(node.children.iter().rev().copied());
+            stack.extend(node.children.iter().rev().map(|c| c.id()));
         }
         assert_eq!(out.len(), n, "应有 {n} 个可点击的整行");
         out
@@ -70,16 +71,17 @@ fn list_rows(n: usize) -> Vec<NodeId> {
 }
 
 /// 行子树内的全部叶子节点（文字、图标等）：用来精确验证「点中中间文字所在」。
-fn leaves_under(row: NodeId) -> Vec<NodeId> {
+fn leaves_under(row: NodeRef) -> Vec<NodeRef> {
     with_rt_pub(|rt| {
         let mut out = Vec::new();
         let mut stack = vec![row];
         while let Some(id) = stack.pop() {
-            let node = &rt.nodes[id.index()];
+            let __node_handle = rt.node(id.clone());
+            let node = __node_handle.borrow();
             if node.children.is_empty() {
                 out.push(id);
             } else {
-                stack.extend(node.children.iter().rev().copied());
+                stack.extend(node.children.iter().rev().map(|c| c.id()));
             }
         }
         out
@@ -87,20 +89,21 @@ fn leaves_under(row: NodeId) -> Vec<NodeId> {
 }
 
 /// 节点的窗口绝对矩形 `(x, y, w, h)`：沿父链累加局部坐标，并减去父滚动偏移。
-fn abs_rect(id: NodeId) -> (f32, f32, f32, f32) {
+fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
     with_rt_pub(|rt| {
         let mut chain = Vec::new();
-        let mut cur = Some(id);
+        let mut cur = Some(id.clone());
         while let Some(n) = cur {
-            chain.push(n);
-            cur = rt.nodes[n.index()].parent;
+            chain.push(n.clone());
+            cur = rt.node(n).parent_ref().map(|p| p.id());
         }
         chain.reverse();
         let mut x = 0.0f32;
         let mut y = 0.0f32;
         for i in 0..chain.len() {
             if i > 0 {
-                let p = &rt.nodes[chain[i - 1].index()];
+                let __node_h_2087_h = chain[i - 1].clone();
+                let p = __node_h_2087_h.borrow();
                 if let Some(s) = p.scroll.as_ref() {
                     if s.vertical {
                         y -= s.offset;
@@ -109,16 +112,18 @@ fn abs_rect(id: NodeId) -> (f32, f32, f32, f32) {
                     }
                 }
             }
-            let n = &rt.nodes[chain[i].index()];
+            let __node_h_2096_h = chain[i].clone();
+            let n = __node_h_2096_h.borrow();
             x += n.x;
             y += n.y;
         }
-        let n = &rt.nodes[id.index()];
+        let __node_h_2100_h = id.clone();
+        let n = __node_h_2100_h.borrow();
         (x, y, n.width, n.height)
     })
 }
 
-fn click_at(root: NodeId, x: f32, y: f32) -> bool {
+fn click_at(root: NodeRef, x: f32, y: f32) -> bool {
     let Some((t, lx, ly)) = hit_test(root, x, y) else {
         return false;
     };
@@ -126,11 +131,11 @@ fn click_at(root: NodeId, x: f32, y: f32) -> bool {
 }
 
 /// 建一个所有行都可见的列表。`with_scroll=true` 用 `ListView`，否则用新的 `List`。
-fn boot(with_scroll: bool) -> (NodeId, MutableState<usize>, f32, f32) {
+fn boot(with_scroll: bool) -> (NodeRef, MutableState<usize>, f32, f32) {
     let (w, h) = (400.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let sel: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -144,14 +149,14 @@ fn boot(with_scroll: bool) -> (NodeId, MutableState<usize>, f32, f32) {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 6);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 6);
     std::mem::forget(comp);
     (root, sel, w, h)
 }
 
 /// 行内不同位置的采样点：中心（文字所在）、左/右内边距、上/下留白。
-fn sample_points(row: NodeId) -> Vec<(&'static str, f32, f32)> {
+fn sample_points(row: NodeRef) -> Vec<(&'static str, f32, f32)> {
     let (x, y, w, h) = abs_rect(row);
     vec![
         ("中心文字", x + w / 2.0, y + h / 2.0),
@@ -162,11 +167,11 @@ fn sample_points(row: NodeId) -> Vec<(&'static str, f32, f32)> {
     ]
 }
 
-fn rows_of(with_scroll: bool, n: usize, target: usize) -> NodeId {
+fn rows_of(with_scroll: bool, n: usize, target: usize) -> NodeRef {
     if with_scroll {
-        vscroll_rows(n).1[target]
+        vscroll_rows(n).1[target].clone()
     } else {
-        list_rows(n)[target]
+        list_rows(n)[target].clone()
     }
 }
 
@@ -179,7 +184,7 @@ fn check_any_point(with_scroll: bool) {
         // 每轮重置选中并重新布局，保证各采样点互相独立；重组会换节点槽位，
         // 因此坐标按当前代的同一行重新计算。
         sel.set(0);
-        settle(root, w, h, 4);
+        settle(root.clone(), w, h, 4);
         let (rx, ry, rw, rh) = abs_rect(rows_of(with_scroll, N, TARGET));
         let (px, py) = match name {
             "中心文字" => (rx + rw / 2.0, ry + rh / 2.0),
@@ -188,8 +193,8 @@ fn check_any_point(with_scroll: bool) {
             "上留白" => (rx + rw / 2.0, ry + 2.0),
             _ => (rx + rw / 2.0, ry + rh - 2.0),
         };
-        assert!(click_at(root, px, py), "整行「{name}」应命中点击链");
-        settle(root, w, h, 4);
+        assert!(click_at(root.clone(), px, py), "整行「{name}」应命中点击链");
+        settle(root.clone(), w, h, 4);
         assert_eq!(
             sel.read_unregistered(),
             TARGET,
@@ -203,13 +208,13 @@ fn check_any_point(with_scroll: bool) {
 fn list_row_covers_padding_area() {
     let (_root, _sel, w, _h) = boot(false);
     let rows = list_rows(N);
-    let (rx, _ry, rw, rh) = abs_rect(rows[0]);
+    let (rx, _ry, rw, rh) = abs_rect(rows[0].clone());
     assert!(
         rw >= w - 1.0,
         "行节点应撑满整宽（含左右 padding）：rw={rw} viewport={w}"
     );
     assert!(rh >= 50.0, "行应保留 56dp 最小高度（含上下留白）：rh={rh}");
-    let (lx, _, _, _) = abs_rect(leaves_under(rows[0])[0]);
+    let (lx, _, _, _) = abs_rect(leaves_under(rows[0].clone())[0].clone());
     assert!(lx > rx, "文字应在左 padding 之后开始：lx={lx} rx={rx}");
 }
 
@@ -228,19 +233,19 @@ fn listview_click_any_point_of_row_selects_it() {
 fn list_click_text_leaves_select_their_row() {
     let (root, sel, w, h) = boot(false);
     const TARGET: usize = 2;
-    let leaves = leaves_under(list_rows(N)[TARGET]);
+    let leaves = leaves_under(list_rows(N)[TARGET].clone());
     assert!(!leaves.is_empty(), "行内应有文字叶子节点");
 
     for li in 0..leaves.len() {
         sel.set(0);
-        settle(root, w, h, 4);
-        let leaves = leaves_under(list_rows(N)[TARGET]);
-        let (x, y, lw, lh) = abs_rect(leaves[li]);
+        settle(root.clone(), w, h, 4);
+        let leaves = leaves_under(list_rows(N)[TARGET].clone());
+        let (x, y, lw, lh) = abs_rect(leaves[li].clone());
         let (px, py) = (x + lw / 2.0, y + lh / 2.0);
-        let hit = hit_test(root, px, py);
+        let hit = hit_test(root.clone(), px, py);
         eprintln!("[textleaf] leaf#{li} rect=({x:.0},{y:.0},{lw:.0},{lh:.0}) hit={hit:?}");
-        assert!(click_at(root, px, py), "点中文字/图标叶子应命中点击链");
-        settle(root, w, h, 4);
+        assert!(click_at(root.clone(), px, py), "点中文字/图标叶子应命中点击链");
+        settle(root.clone(), w, h, 4);
         assert_eq!(
             sel.read_unregistered(),
             TARGET,
@@ -254,12 +259,12 @@ fn list_click_text_leaves_select_their_row() {
 fn list_click_each_row_selects_that_row() {
     let (root, sel, w, h) = boot(false);
     for target in 0..N {
-        let (x, y, rw, rh) = abs_rect(list_rows(N)[target]);
+        let (x, y, rw, rh) = abs_rect(list_rows(N)[target].clone());
         assert!(
-            click_at(root, x + rw / 2.0, y + rh / 2.0),
+            click_at(root.clone(), x + rw / 2.0, y + rh / 2.0),
             "第 {target} 行中心应命中"
         );
-        settle(root, w, h, 4);
+        settle(root.clone(), w, h, 4);
         assert_eq!(sel.read_unregistered(), target, "点第 {target} 行应选中它");
     }
 }
@@ -270,7 +275,7 @@ fn list_default_modifier_still_covers_full_width() {
     let (w, h) = (400.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let sel: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -280,10 +285,10 @@ fn list_default_modifier_still_covers_full_width() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
+    perform_layout(root.clone(), Constraints::tight(w, h));
     settle(root, w, h, 6);
     std::mem::forget(comp);
-    let (_, _, rw, _) = abs_rect(list_rows(N)[0]);
+    let (_, _, rw, _) = abs_rect(list_rows(N)[0].clone());
     eprintln!("[defmod] 行宽 rw={rw} viewport={w}");
     assert!(
         rw >= w - 1.0,
@@ -295,8 +300,8 @@ fn list_default_modifier_still_covers_full_width() {
 #[test]
 fn list_keyboard_switch_after_click() {
     let (root, sel, w, h) = boot(false);
-    let (x, y, rw, rh) = abs_rect(list_rows(N)[0]);
-    assert!(click_at(root, x + rw / 2.0, y + rh / 2.0));
+    let (x, y, rw, rh) = abs_rect(list_rows(N)[0].clone());
+    assert!(click_at(root.clone(), x + rw / 2.0, y + rh / 2.0));
     settle(root, w, h, 4);
     assert!(dispatch_key(NavKey::Down));
     assert_eq!(sel.read_unregistered(), 1);

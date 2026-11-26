@@ -51,7 +51,7 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 |---|---|
 | `crates/compose` | Core: runtime / foundation / layout / material / animation, plus the rendering layer `compose::render` (valo DisplayList + wgpu GpuRenderer + frame `Kernel` + fonts + per-platform `surface` entry points) and cross-platform host glue `compose::platform` (conditionally compiled `platform/{desktop,web,android,ios,ohos,services}` per target); the former `compose-render` and `compose-platform` crates have been merged into this crate's corresponding namespaces |
 | `crates/compose-material` | Composable widget set (Text/Button/Card/Checkbox/Switch/Slider/TextField/Scroll…); entry points first call `install_router()` to register input routing with the core |
-| `examples/` | Standalone example crate; `story` is a Storybook-style gallery with 114 pages (including the "Compose Alignment", "Multimedia", and "Platform" demo groups) |
+| `examples/` | Standalone example crate; `story` is a Storybook-style gallery with 115 pages (including the "Compose Alignment", "Multimedia", and "Platform" demo groups) |
 | `cpp/` | C++20 coroutine version of the Compose core (headers in `cpp/compose/include/compose/`, implementation in `cpp/compose/src/`): SlotTable / State / Snapshot / Applier / Recomposer / Modifier / Constraints–MeasurePolicy–Placeable two-phase layout / Widget / LaunchedEffect (`Task` + `EffectScope` structured cancellation); the platform layer (X11/Win32/Cocoa/Android/iOS/OHOS/Web) and Skia adapter are compiled into a single `compose` static library, with the UI demo `compose_demo` and the Storybook gallery `compose_story_runner` aligned with Rust's `examples/story` (113 pages / 9 groups, `PageInfo`/`PAGES`/`GROUPS` as the single source of truth + a headless per-page probe in `story_tests`); the widget layer includes 9 basic widgets and 18 compositional `DrawOp` widgets (Chip/Radio/RatingBar/charts/progress, etc.); see `cpp/README.md` |
 
 ## Architecture (Compose concept → implementation in this library)
@@ -60,7 +60,7 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 |---|---|---|
 | `@Composable fun` | plain `fn(..)` (no leading `&mut Composer`) + trailing closure | Content closure = trailing lambda; scope/node implicitly taken from the thread-local runtime |
 | `SlotTable` gap-buffer | `compose::slot_table::SlotTable` | Linear slot array + movable gap + group headers + Anchors; deletions recycle into the gap and insertions reuse capacity; `ScopeData.slots` is wired in |
-| `Applier` / `AbstractApplier` | `compose::applier::NodeApplier` / `ArenaApplier` | Node insert/remove/move/clear all go through a replaceable applier; hosts can inject one via `with_applier` |
+| `Applier` / `AbstractApplier` | `compose::applier::NodeApplier` / `TreeApplier` | Node insert/remove/move/clear all go through a replaceable applier; hosts can inject one via `with_applier` |
 | `MutableState` / `Snapshot` | `mutableStateOf` / `compose::snapshot::{snapshot, withMutableSnapshot, apply_snapshot}` | Reads register dependencies, writes invalidate readers; snapshot-isolated reads + batched writes + apply commit + read/write observers |
 | Targeted recomposition | `RecomposeScope` precise invalidation | State changes only rerun the scopes that read them |
 | `remember` / `keyed_remember` / `rememberUpdatedState` | same names | Position is identity; `rememberUpdatedState` updates in place without restarting effects |
@@ -81,7 +81,7 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 | `Canvas` / `DrawScope` | `Canvas(m, |b, x, y, w, h| ..)` | Emits platform-independent `DrawCmd`s |
 | Media3 / `VideoPlayer` | `compose_material::widgets::video::{Video, VideoControls, VideoPlayer}` | Decode thread + single-slot frame mailbox + main-thread texture upload; backend table / state machine / controller aligned with `rui_packages::video` |
 
-**Engineering constraints (hard rules)**: the core libraries `compose` / `compose-material` contain **zero `Rc` / `Arc` / `unsafe`**. Nodes, states, scopes, and tasks are all arena-allocated (`u32` handles); callbacks use take-put to prevent re-entrant borrows; the UI is single-threaded (no Mutex, no `Rc::as_ptr` casts). Exceptions: the cross-thread waker `MainWake` uses `Arc`; the decoder thread in `widgets/video.rs` uses `Arc/Mutex` to pass commands and frames (`Rc` is only used to share the controller handle on the main thread); FFmpeg FFI `unsafe` is confined to the corresponding Rust declarations in `csrc/ffmpeg_shim.c`; `examples/story` demo pages may use `Rc<Cell>` for non-reactive probes.
+**Engineering constraints (hard rules)**: the core libraries `compose` / `compose-material` contain **no `Arc` / `unsafe`**. Visual nodes form an `Rc<NodeCell>` object graph (`NodeRef` is the stable identity), while states, scopes, and tasks remain arena-allocated (`u32` handles); callbacks use take-put to prevent re-entrant borrows; the UI is single-threaded (no Mutex, no `Rc::as_ptr` casts). Exceptions: the cross-thread waker `MainWake` uses `Arc`; the decoder thread in `widgets/video.rs` uses `Arc/Mutex` to pass commands and frames (`Rc` is only used to share the controller handle on the main thread); FFmpeg FFI `unsafe` is confined to the corresponding Rust declarations in `csrc/ffmpeg_shim.c`; `examples/story` demo pages may use `Rc<Cell>` for non-reactive probes.
 
 **Interaction / layout conventions**:
 
@@ -95,13 +95,14 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 | Module | Responsibility | Main API |
 |---|---|---|
 | `compose::slot_table` | SlotTable gap-buffer (linear slots + gap + groups + Anchors) | `SlotTable::{insert_data, set_data, get_data, remove_data, start_group, end_group, truncate_data, anchor, resolve}` |
-| `compose::applier` | Node-tree mutation abstraction | `NodeApplier`, `ArenaApplier`, `with_applier`, `move_node`, `children_of` |
+| `compose::applier` | Node-tree mutation abstraction | `NodeApplier`, `TreeApplier`, `with_applier`, `move_node`, `children_of` |
 | `compose::snapshot` | Transactional state and observation | `snapshot`, `withMutableSnapshot`, `apply_snapshot` (runtime), `register_read/write_observer` |
 | `compose::modifier_node` | Modifier.Node lifecycle | `ModifierNodeImpl`, `update`, `detach`, `delta_modifier` |
 | `compose::gesture` | pointerInput gestures | `PointerEvent`, `PointerInput`, `detect_tap_gestures`, `detect_drag_gestures`, `dispatch_pointer_move` |
 | `compose::semantics` | Semantics tree / accessibility | `build_tree`, `SemanticsTree::{find_by_test_tag, hit_test, focus_next, perform, to_json}`, `Modifier::{semantics, content_description, test_tag, role, merge_descendants, clear_and_set_semantics, hide_from_accessibility}` |
 | `compose::subcompose` | Two-pass sub-composition request queue | `subcompose`, `pending`, `drain_requests` (used with `MeasureCtx::subcompose`) |
 | `compose-material::widgets::transition` | Visibility / content transitions | `AnimatedVisibilityEx`, `AnimatedContent`, `VisibilityTransition`, `ContentTransform` |
+| `compose-material::nav3` | State-driven navigation (AndroidX Navigation 3) | `NavKey`, `NavBackStack` / `remember_nav_back_stack`, `NavEntry`, `entry_provider`, `NavEntryDecorator` (`onPop` + wrapping), `Scene` / `SceneState` / `SceneStrategy`, `SinglePaneSceneStrategy`, `DialogSceneStrategy`, `NavDisplay` + `NavDisplayBuilder` (transitions / overlays / back registration), `dispatch_back` |
 | `compose-material::widgets::video` | Video playback (modeled after `rui_packages::video`) | `VideoSource`, `VideoDecoderBackend`, `VideoBackendCatalog`, `VideoPlayback`, `VideoPlayerController`, `Video`, `VideoControls`, `VideoPlayer`, `MockVideoBackend`; `build.rs` probes vcpkg/pkg-config for FFmpeg and enables real decoding via `cfg(compose_ffmpeg)` |
 
 > Alignment boundaries (honest notes): no `@Composable` compiler plugin (composables are hand-written closures in Rust); `AnimatedContent` does not run the old content's exit in parallel (the engine cannot compose during measure); GraphicsLayer GPU-level transforms are limited by the valo backend (alpha works, transform commands are emitted but currently degraded in rendering); platform accessibility bridging is not wired up yet (`to_json()` is the bridge data contract).
@@ -239,7 +240,7 @@ The rendering layer (`compose::render`) implements true frosted glass with valo'
 ## Running
 
 ```bash
-cargo run --example story -p examples             # desktop Storybook gallery (114 pages / 10 groups: menu bar + sidebar + page container)
+cargo run --example story -p examples             # desktop Storybook gallery (115 pages / 10 groups: menu bar + sidebar + page container)
 STORY_PAGE=<index|page name> cargo run --example story   # open a specific page directly (profiling / headless reproduction)
 cargo test  -p compose                            # headless semantics tests
 
@@ -286,7 +287,7 @@ Platform capabilities across backends are unified into a **single Rust API**, so
 | Platform channel (Rust ↔ host) | `services::channel` | in-process registry | host C ABI bridge |
 | Clipboard | `services::clipboard` | real `arboard` implementation | via channel (`clipboardSet`/`clipboardGet`) |
 | Permissions | `services::permission` | treated as granted | via channel (`requestPermission`) |
-| File dialogs | `services::file_dialog` | real `rfd` implementation | returns `None`/empty (provided by the host `channel`) |
+| Native dialogs | `platform::dialog::NativeDialog` / `services::file_dialog` | real `rfd` implementation: open/multi/save/folder/message box, typed results + main-thread callbacks | `ErrorKind::Unavailable` (host `channel` bridge pending) |
 | Network requests | `services::network` | `TcpStream` HTTP/1.1 (`http://` GET/POST, zero new dependencies) | via `channel` (`httpGet`/`httpPost`) to host fetch/OkHttp, supports HTTPS |
 | App lifecycle | `services::lifecycle` | Android event loop wired up (InitWindow→Resumed / TerminateWindow→Paused) |
 | Camera / Bluetooth | `platform/camera.rs` / `platform/bluetooth.rs` | placeholder implementations (`available()=false`), wired per platform via cfg |
@@ -317,9 +318,9 @@ if let Ok(resp) = network::get("http://example.com/ping") {
 
 > Note: iOS requires macOS + the Xcode toolchain, OHOS requires DevEco + the OHOS SDK, and the `aarch64-unknown-linux-ohos` target needs an extra `rustup target add` and is Tier 3. This environment has verified compilation on `desktop` (with real arboard/rfd backends), `aarch64-linux-android`, and `wasm32-unknown-unknown` (the `story` example). On Web, the wasm-bindgen version must match the `wasm-bindgen` crate in `Cargo.lock`.
 
-`story` is a Storybook-style gallery with 114 pages in 10 groups (Demos / Basics / Data Display / Layout / Navigation / Feedback / Advanced / Compose Alignment / Multimedia / Platform); each page is rendered with real `compose_material` widgets; the shell is a "grouped sidebar + title/menu bar + status bar + page container swapped on demand". Themes (Light/Dark) and seed palettes (`THEME_PRESETS` + `ColorScheme::from_seed`) are switched at runtime from the Theme menu (light, palette 0 by default).
+`story` is a Storybook-style gallery with 115 pages in 10 groups (Demos / Basics / Data Display / Layout / Navigation / Feedback / Advanced / Compose Alignment / Multimedia / Platform); each page is rendered with real `compose_material` widgets; the shell is a "grouped sidebar + title/menu bar + status bar + page container swapped on demand". Themes (Light/Dark) and seed palettes (`THEME_PRESETS` + `ColorScheme::from_seed`) are switched at runtime from the Theme menu (light, palette 0 by default).
 
-**"Compose Alignment" demo group (8 pages)**: `SlotTable` (gap-buffer insert/remove probe), `Applier` (custom applier interception counters), `Snapshot` (isolated reads + deferred writes), `Effects` (SideEffect / producedState / snapshotFlow / rememberUpdatedState), `Modifier.Node & GraphicsLayer` (custom measuring node + layer transforms), `Subcompose & Semantics` (on-demand sub-composition + semantics-tree JSON), `pointerInput gestures` (live tap/drag counters), `AnimatedTransition` (Enter/Exit and content enter). Every page has interactive widgets + internal state probes for direct comparison with Jetpack Compose.
+**"Compose Alignment" demo group (9 pages)**: `SlotTable` (gap-buffer insert/remove probe), `Applier` (custom applier interception counters), `Snapshot` (isolated reads + deferred writes), `Effects` (SideEffect / producedState / snapshotFlow / rememberUpdatedState), `Modifier.Node & GraphicsLayer` (custom measuring node + layer transforms), `Subcompose & Semantics` (on-demand sub-composition + semantics-tree JSON), `pointerInput gestures` (live tap/drag counters), `AnimatedTransition` (Enter/Exit and content enter), `Navigation 3` (state-driven back stack: push/pop, decorators, dialog scenes, back dispatch). Every page has interactive widgets + internal state probes for direct comparison with Jetpack Compose.
 
 **"Multimedia" demo group (1 page)**: `Video` plays the built-in `MockVideoBackend` frame source by default (no assets needed to see motion) and can open local mp4/mkv/gif files via a native dialog. Decoding runs on a separate thread producing RGBA aligned to PTS and the wall clock, hands frames back via a single-slot mailbox, and the main thread allocates a new `image_id` per frame for GPU upload; `VideoControls` provides play/pause, jump to start/end, ±5s, and click-to-seek on the progress bar, with status text showing the backend, resolution, clock, file-open failure reason, and decode errors. `build.rs` enables real decoding when vcpkg/pkg-config FFmpeg is detected (enabled on this machine), otherwise it falls back to the Mock backend. `examples/build.rs` sets `DT_RPATH` (dependency library directories) for the example binary, so `target/release/examples/story` runs directly without setting `LD_LIBRARY_PATH`. Audio streams are detected but there is no output backend — playback is silent.
 
@@ -342,7 +343,7 @@ if let Ok(resp) = network::get("http://example.com/ping") {
 ## Drawing pipeline
 
 ```text
-composition → LayoutNode arena → measure/place → draw_tree() → Vec<DrawCmd> (platform-independent, absolute coords)
+composition → LayoutNode object graph → measure/place → draw_tree() → Vec<DrawCmd> (platform-independent, absolute coords)
      → build_display_list() (valo DisplayListBuilder + Paragraph cache)
      → valo::Context::render() → surface.acquire()/present()
 ```
@@ -383,7 +384,7 @@ Three dirty signals on the rendering side (`compose::layout`):
 Three rules (must be followed when writing widgets):
 
 - Time-dependent drawing (caret blinking, progress bars) must **not** set `node.draw_invalid = true` directly — use `compose::layout::invalidate_draw_node(id)`, which invalidates the subtree and the ancestor chain; otherwise the root cache freezes it.
-- Frame drivers must **not capture literal `NodeId`/`ScopeId` values** (`remember` registers only once; after recomposition the node has a new arena index); use `compose_material::widgets::input::keep_repainted_while(id, active)` to refresh the id on every recomposition; the same applies to drivers holding their own scope handles (store them in an `Rc<Cell<_>>` and `set` on every composition).
+- Frame drivers must **not capture stale `NodeRef`/`ScopeId` values** (`remember` registers only once; after recomposition the node has a new `NodeRef`); use `compose_material::widgets::input::keep_repainted_while(id, active)` to refresh the id on every recomposition; the same applies to drivers holding their own scope handles (store them in an `Rc<Cell<_>>` and `set` on every composition).
 - Widget-level `add_frame_driver` must be paired with `disposable_effect(0).on_dispose(remove_frame_driver)`, or the driver stays forever after the widget unmounts.
 
 Regression tests: `crates/compose/tests/animation_specs.rs` (wall-clock duration / spring physics / Keyframes / Snap / replay / orphan pruning), `crates/compose/tests/animation_idle.rs` (driver stops), `crates/compose/tests/dirty_region.rs` (dirty-region gating), `crates/compose-material/tests/animation_idle.rs` (widget level: no recomposition after enter, drivers do not accumulate and unregister on unmount).
@@ -395,13 +396,13 @@ Optional `compose` features: `tokio` / `async-std` (both off by default, zero as
 - `compose::async_rt::spawn(future)`: the Future is polled in the GUI main-thread task pool (can read/write `MutableState` directly) and returns an arena-allocated `TaskId`; the waker wakes the host via `post_to_main` + a frame request (no unsafe).
 - `compose::async_rt::sleep(duration)`: tokio / async-std timers (background runtime drives the reactor); the default implementation uses the wall-clock frame clock with fixed-point wakeups, so host sleeping does not stall it.
 - `compose::async_rt::spawn_blocking(f, done)`: the corresponding runtime's blocking pool (falls back to `std::thread` by default); the result is posted back to the main thread to run `done`.
-- Structural constraint: nodes/states/scopes live in a thread-local arena (`!Send`); external executors only decide "when ready" — the Future itself must be polled on the main thread; the story Async page has a "spawn coroutine sleep(1.2s)" demo.
+- Structural constraint: the node object graph plus states/scopes live in a thread-local runtime (`!Send`); external executors only decide "when ready" — the Future itself must be polled on the main thread; the story Async page has a "spawn coroutine sleep(1.2s)" demo.
 
 Regression: `crates/compose/tests/async_rt.rs` (all three feature combinations run 29 compose test suites, all green).
 
 ## Multiple windows
 
-A multiple-window setup = **one shared thread-local runtime arena + one composition root per window** (aligned with Compose's "one Recomposer + multiple ComposeScenes"), not one runtime per window: node/scope/state ids remain globally unique, so windows can share state without collisions.
+A multiple-window setup = **one shared thread-local runtime (node object graph + handle arena) + one composition root per window** (aligned with Compose's "one Recomposer + multiple ComposeScenes"), not one runtime per window: `NodeRef` identities, scopes, and state ids remain globally unique, so windows can share state without collisions.
 
 | API | Description |
 |---|---|
@@ -427,7 +428,7 @@ Regression: `crates/compose/tests/multi_window.rs` (viewport / layout / dirty-re
 
 ## Known limitations (first phase)
 
-- **Multiple windows are supported** (see above): one `Kernel` per window sharing the same arena. Still unsupported: multiple compositions coexisting in the **same window** — Docking "floating windows" are absolutely positioned overlays inside the tree (with title-bar drag/resize/redock), not OS-level independent windows.
+- **Multiple windows are supported** (see above): one `Kernel` per window sharing the same runtime (node object graph + state/scope arena). Still unsupported: multiple compositions coexisting in the **same window** — Docking "floating windows" are absolutely positioned overlays inside the tree (with title-bar drag/resize/redock), not OS-level independent windows.
 - The docking panel registry is a thread_local global table (single-composition premise): the registry and geometry tables are refreshed per composition; coexistence across compositions / multiple instances needs additional isolation; tab drag-and-drop release relies on the core's `begin_drag_2d_with_end` up-callback.
 - Recomposition reuse is encoded by position (aligned with SlotTable semantics), so **if/else branch structure within the same scope must be stable** (same rule as Compose; use `keyed_remember` when keys are needed).
 - `TextField` is a simplified version (click to focus + char/backspace routing + mouse drag selection); no IME / complex selection; `RichTextEditor` has full cross-block drag selection + undo/redo + find.

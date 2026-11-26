@@ -11,7 +11,7 @@ pub use compose::animation::{
 
 pub use compose::layout::{
     Alignment, Arrangement, Box, Canvas, Clickable, Column, CrossAxisAlignment, DrawBuilder,
-    Modifier, Row, Spacer, TextStyle, hoverable,
+    LongClickable, Modifier, Row, Spacer, TextStyle, hoverable,
 };
 
 pub use compose::material::{
@@ -40,4 +40,4 @@ pub use compose::App;
 ))]
 pub use compose::{WindowConfig, close_window, open_window, run_app_with};
 
-// ════════════════════════════ 页面注册表（114 页） ════════════════════════════
+// ════════════════════════════ 页面注册表（115 页） ════════════════════════════

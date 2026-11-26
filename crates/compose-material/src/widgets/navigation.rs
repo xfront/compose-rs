@@ -6,14 +6,14 @@ use std::rc::Rc;
 use compose::animation::{animate_color_as_state, animate_float_as_state};
 use compose::foundation::Color;
 use compose::layout::{
-    Alignment, Arrangement, Box, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeId, Policy,
-    Row, ScrollInfo, Spacer, add_node, focusable_full, measure_text_with_measurer,
+    Alignment, Arrangement, Box, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeRef, Policy,
+    Row, ScrollInfo, Spacer, TextStyle, add_node, focusable_full, measure_text_with_measurer,
     with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
 use compose::runtime::{
     MutableState, NavKey, add_frame_driver, current_scope_id, disposable_effect, focused_scope,
-    mutableStateOf, remember, remove_frame_driver, with_rt_pub,
+    keyed_remember, mutableStateOf, remember, remove_frame_driver, with_rt_pub,
 };
 
 use crate::tokens;
@@ -67,7 +67,7 @@ pub fn NavigationBar(items: &[NavItem], selected: MutableState<usize>, modifier:
                     Modifier::new().weight(1.0, false),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(i)));
+                    id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
                     // M3：胶囊从 60% 长到满宽（Flutter `NavigationBar` 的 indicator 缩放动画），
@@ -169,7 +169,7 @@ pub fn NavigationRail(
                         .min_height(tokens::LIST_ONE_LINE),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(i)));
+                    id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
                     // 与 NavigationBar 同一套胶囊动画（缩放淡入），指示胶囊 56×32。
@@ -316,7 +316,7 @@ pub fn NavigationDrawer(
                     row_mod,
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(i)));
+                    id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
                     icon(it.icon, tokens::ICON_DEFAULT, d_tint, Modifier::new());
@@ -543,7 +543,7 @@ pub fn Sidebar(
             // 被清零 → 已滚动的项被判到视口外、被 sticky 校正误拉到底部。
             // 故用 remember 保住偏移，并注册一次性帧驱动把实时节点偏移同步回来。
             let scroll_off = remember(|| Rc::new(Cell::new(0.0f32)));
-            let scroll_id_cell = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+            let scroll_id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
             let scroll_id = add_node(
                 Policy::Column {
                     arrangement: Arrangement::Start,
@@ -555,22 +555,22 @@ pub fn Sidebar(
                     .VerticalScroll(),
             );
             with_rt_pub(|rt| {
-                rt.nodes[scroll_id.index()].scroll = Some(ScrollInfo {
+                scroll_id.clone().borrow_mut().scroll = Some(ScrollInfo {
                     vertical: true,
                     offset: scroll_off.get(),
                     content_size: 0.0,
                     sticky: None,
                 });
             });
-            scroll_id_cell.set(Some(scroll_id));
+            *scroll_id_cell.borrow_mut() = Some(scroll_id.clone());
             // 一次性注册：每帧把实时滚动节点的偏移写回 remember（手动滚动 → 重组不丢位）
             let off_c = scroll_off.clone();
             let id_c = scroll_id_cell.clone();
             let scroll_drv = remember(|| {
                 add_frame_driver(move || {
-                    if let Some(id) = id_c.get() {
+                    if let Some(id) = id_c.borrow().clone() {
                         let v = with_rt_pub(|rt| {
-                            rt.nodes[id.index()]
+                            id.clone().borrow()
                                 .scroll
                                 .as_ref()
                                 .map(|s| s.offset)
@@ -582,7 +582,7 @@ pub fn Sidebar(
             });
             // 作用域销毁时注销帧驱动，避免驱动随滚动控件消失后继续驻留
             disposable_effect(0).on_dispose(move || remove_frame_driver(scroll_drv));
-            with_content_scope(scroll_id, move || {
+            with_content_scope(scroll_id.clone(), move || {
                 let secs_h = secs.clone();
                 let eff_h = eff.clone();
                 let mut flat = 0usize;
@@ -704,7 +704,7 @@ pub fn Sidebar(
                                     tokens::SPACE_XXS,
                                 ),
                             );
-                            with_content_scope(iid, move || {
+                            with_content_scope(iid.clone(), move || {
                                 if rail_on {
                                     // 图标条：固定宽度胶囊水平居中，图标在胶囊内居中
                                     // （InkWell 内容按 TopStart 落位，若胶囊 fill_max_width
@@ -798,7 +798,7 @@ pub fn Sidebar(
                             // 选中项登记为 sticky：仅在越出视口时最小幅度滚动到刚好可见，已在视口内则不动
                             if on {
                                 with_rt_pub(|rt| {
-                                    if let Some(sc) = rt.nodes[scroll_id.index()].scroll.as_mut() {
+                                    if let Some(sc) = scroll_id.clone().borrow_mut().scroll.as_mut() {
                                         sc.sticky = Some(iid);
                                     }
                                 });
@@ -840,14 +840,21 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
     let list: Vec<String> = titles.to_vec();
     let cur = selected.get();
     // 各标签节点句柄（每次组合刷新，供帧驱动在组合外读几何）+ 溢出索引 `(右溢出, 左溢出)`。
-    let tab_ids: Rc<RefCell<Vec<NodeId>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
+    let tab_ids: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
     let overflow: MutableState<(Vec<usize>, Vec<usize>)> =
         remember(|| mutableStateOf((Vec::new(), Vec::new())));
+    // 标签少（未溢出视口）时整条按内容自然宽、不 fill；只有上一帧判定确有溢出才
+    // fill_max_width 并让滚动区 weight 占满剩余 + 挂 ⋮。否则加权子项按
+    // measure_row_col 的 share 恒占满剩余宽度，标签少时留下一大片空白。
+    let overflowing = {
+        let (r, l) = overflow.read_clone();
+        !(r.is_empty() && l.is_empty())
+    };
     // 上一次生效的选中下标：仅当选择**变化**时才把选中标签标为滚动 sticky（避免每帧
     // 重组都校正而干扰用户手动横向滚动）。
     let last_sel: Rc<Cell<usize>> = remember(|| Rc::new(Cell::new(usize::MAX)));
     // 待滚入视口的选中下标：组合期只登记，帧驱动在树稳定后用当前节点设置 sticky
-    // （组合期一次变更可能多次重建节点，直接拿 NodeId 设 sticky 会被后续重建孤立）。
+    // （组合期一次变更可能多次重建节点，直接拿 NodeRef 设 sticky 会被后续重建孤立）。
     let pending_sel: MutableState<Option<usize>> = remember(|| mutableStateOf(None));
     // 键导航：聚焦标签条后用 ↑/↓/←/→ ±1、PageUp/Down ±5、Home/End 切换选中；
     // 选中变化后既有 sticky 逻辑（下方 content 内）自动把选中标签滚入视口。
@@ -879,11 +886,16 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
             let list = list.clone();
             let tab_ids = tab_ids.clone();
             let last_sel = last_sel.clone();
+            let row_mod = Modifier::new()
+                .height(tokens::TAB_HEIGHT)
+                .background(colors.Surface, 0.0);
+            let row_mod = if overflowing {
+                row_mod.fill_max_width()
+            } else {
+                row_mod
+            };
             Row(
-                Modifier::new()
-                    .fill_max_width()
-                    .height(tokens::TAB_HEIGHT)
-                    .background(colors.Surface, 0.0),
+                row_mod,
                 Arrangement::Start,
                 CrossAxisAlignment::Center,
                 move || {
@@ -892,11 +904,14 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
             let ids_cell = tab_ids.clone();
             let last_sel_c = last_sel.clone();
             let pend_c = pending_sel;
+            let hs_mod = Modifier::new().fill_max_height().hide_scrollbar();
+            let hs_mod = if overflowing {
+                hs_mod.weight(1.0, false)
+            } else {
+                hs_mod
+            };
             HorizontalScroll(
-                Modifier::new()
-                    .weight(1.0, false)
-                    .fill_max_height()
-                    .hide_scrollbar(),
+                hs_mod,
                 Arrangement::Start,
                 CrossAxisAlignment::Center,
                 move || {
@@ -913,9 +928,9 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                                 0.0,
                             ),
                         );
-                        ids_cell.borrow_mut().push(id);
+                        ids_cell.borrow_mut().push(id.clone());
                         with_rt_pub(|rt| {
-                            rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(i)));
+                            id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                         });
                         with_content_scope(id, move || {
                             // M3：指示条从 0 长到标签宽（Flutter `PrimaryTabRowIndicator` 的
@@ -948,7 +963,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                     }
                     // 选中项始终可见：选择**变化**时登记待滚动下标，由下方帧驱动在
                     // **树稳定后**用当前 `tab_ids` 设置滚动 sticky。组合期一次变更可能
-                    // 多次重建节点，直接在此拿 NodeId 设 sticky 会被后续重建孤立，
+                    // 多次重建节点，直接在此拿 NodeRef 设 sticky 会被后续重建孤立，
                     // 导致（尤其从下拉菜单）选中的标签不滚入视口。
                     if last_sel_c.replace(cur) != cur {
                         pend_c.set(Some(cur));
@@ -966,10 +981,10 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                             return;
                         };
                         let ids = ids_drv.borrow().clone();
-                        if let Some(tid) = ids.get(i).copied() {
+                        if let Some(tid) = ids.get(i).cloned() {
                             with_rt_pub(|rt| {
-                                if let Some(sc) = rt.nodes[tid.index()].parent {
-                                    if let Some(s) = rt.nodes[sc.index()].scroll.as_mut() {
+                                if let Some(sc) = rt.node(tid.clone()).parent_ref() {
+                                    if let Some(s) = rt.node_mut(sc.id()).borrow_mut().scroll.as_mut() {
                                         s.sticky = Some(tid);
                                     }
                                 }
@@ -1008,7 +1023,14 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                     })
                 });
                 disposable_effect(0).on_dispose(move || remove_frame_driver(drv));
-                let (right, left) = overflow.read_clone();
+                // 关闭标签会让 list 当场缩短，而溢出下标由帧驱动在布局就绪后才
+                // 重算——本趟组合仍持有上一帧（标签更多时）算出的旧下标，直接
+                // list[i] 会越界 panic，且会错位 flat->tab 映射。先按当前标签数
+                // 过滤掉失效下标，再据此构建两段菜单，保证下标始终落在 list 内。
+                let (mut right, mut left) = overflow.read_clone();
+                let ntabs = list.len();
+                right.retain(|&i| i < ntabs);
+                left.retain(|&i| i < ntabs);
                 if !right.is_empty() || !left.is_empty() {
                     let more_id = add_node(
                         Policy::Box(Alignment::Center),
@@ -1017,10 +1039,10 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                             .fill_max_height(),
                     );
                     with_rt_pub(|rt| {
-                        rt.nodes[more_id.index()].on_click =
+                        more_id.clone().borrow_mut().on_click =
                             Some(Box::new(move || open.update(|v| *v = !*v)));
                     });
-                    with_content_scope(more_id, move || {
+                    with_content_scope(more_id.clone(), move || {
                         icon(
                             IconName::MoreVert,
                             tokens::ICON_DEFAULT,
@@ -1049,15 +1071,571 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
     );
 }
 
+// ══════════════════════════════ 固定标签页 ══════════════════════════════
+
+/// 一个固定标签页：key 稳定，content 是该页的完整子树。
+#[derive(Clone)]
+pub struct TabPage {
+    pub key: u64,
+    pub content: Rc<dyn Fn()>,
+}
+
+impl TabPage {
+    pub fn new(key: u64, content: impl Fn() + 'static) -> Self {
+        Self { key, content: Rc::new(content) }
+    }
+}
+
+/// `TabPageHost(pages, active_key, modifier)` — 每个 key 对应一个固定 Panel。
+///
+/// 每次重组按 `pages` 的稳定顺序重新发射节点，只有 `active_key` 可见；compose-rs
+/// 按节点 identity 自动带回滚动偏移，调用方无需自己保存跨标签的临时现场。
+pub fn TabPageHost(pages: &[TabPage], active_key: u64, modifier: Modifier) {
+    let pages = pages.to_vec();
+    let host = add_node(Policy::Box(Alignment::TopStart), modifier);
+    with_content_scope(host, move || {
+        for page in pages.clone() {
+            let node = add_node(
+                Policy::Column {
+                    arrangement: Arrangement::Start,
+                    cross: CrossAxisAlignment::Stretch,
+                },
+                Modifier::new()
+                    .fill_max_size()
+                    .visible(page.key == active_key)
+                    .key(page.key),
+            );
+            with_content_scope(node, move || (page.content)());
+        }
+    });
+}
+
+// ══════════════════════════════ 富标签条 ══════════════════════════════
+
+/// 富标签项：标题 + 可选前导图标/自定义绘制 + 可关闭。
+#[derive(Clone)]
+pub struct TabItem {
+    pub title: String,
+    pub icon: Option<IconName>,
+    pub leading: Option<Rc<dyn Fn()>>,
+    pub closable: bool,
+}
+
+impl TabItem {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            icon: None,
+            leading: None,
+            closable: true,
+        }
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self.leading = None;
+        self
+    }
+
+    pub fn leading(mut self, content: impl Fn() + 'static) -> Self {
+        self.leading = Some(Rc::new(content));
+        self.icon = None;
+        self
+    }
+
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
+}
+
+/// `更多` 按钮的显示策略。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabMoreMode {
+    /// 仅当标签溢出视口时出现，菜单只列不可见标签（与 `TabRow` 一致）。
+    Auto,
+    /// 始终出现，菜单列出全部标签（文件资源管理器风格）。
+    Always,
+    /// 不显示。
+    Never,
+}
+
+/// 富标签条的交互回调。
+#[derive(Clone, Default)]
+pub struct TabCallbacks {
+    pub on_select: Option<Rc<dyn Fn(usize)>>,
+    pub on_close: Option<Rc<dyn Fn(usize)>>,
+    pub on_middle_click: Option<Rc<dyn Fn(usize)>>,
+    pub on_secondary_click: Option<Rc<dyn Fn(usize)>>,
+    pub on_new: Option<Rc<dyn Fn()>>,
+}
+
+/// 富标签条配置：前后内容、命中区登记、新建/更多按钮、固定宽度等。
+#[derive(Clone)]
+pub struct TabStripOptions {
+    pub callbacks: TabCallbacks,
+    /// 组合期刷新本轮所有标签节点句柄（供 raw 层做拖拽命中测试）。
+    pub tab_ids: Option<Rc<RefCell<Vec<NodeRef>>>>,
+    /// 组合期登记「不可拖窗口」的节点（新建 / 更多 等由组件自行登记）。
+    pub hot_nodes: Option<Rc<RefCell<Vec<NodeRef>>>>,
+    /// 标签区之前组合的内容（如前进/后退按钮）。
+    pub leading: Option<Rc<dyn Fn()>>,
+    /// 标签区之后组合的内容（如窗口按钮）。
+    pub trailing: Option<Rc<dyn Fn()>>,
+    pub more: TabMoreMode,
+    pub more_icon: IconName,
+    pub show_new: bool,
+    /// `Some(w)` 时每个标签定宽，标题按 `w - 74` 裁剪并显示省略号。
+    pub tab_width: Option<f32>,
+    pub height: Option<f32>,
+}
+
+impl Default for TabStripOptions {
+    fn default() -> Self {
+        Self {
+            callbacks: TabCallbacks::default(),
+            tab_ids: None,
+            hot_nodes: None,
+            leading: None,
+            trailing: None,
+            more: TabMoreMode::Auto,
+            more_icon: IconName::MoreVert,
+            show_new: false,
+            tab_width: None,
+            height: None,
+        }
+    }
+}
+
+/// `TabStrip(items, selected, modifier, options)` — 可扩展的标签条。
+///
+/// 在 `TabRow` 的基础上补齐了桌面文件管理器常用的能力：前导图标或自定义绘制、
+/// 关闭按钮（活动或悬停可见）、中键关闭、右键事件、新建按钮、始终可见的全部标签
+/// 下拉、标签节点句柄暴露（拖拽排序）以及前后自定义内容。
+pub fn TabStrip(
+    items: &[TabItem],
+    selected: usize,
+    modifier: Modifier,
+    options: TabStripOptions,
+) {
+    let colors = theme_colors();
+    let list: Vec<TabItem> = items.to_vec();
+    let count = list.len();
+    let cur = if count == 0 { 0 } else { selected.min(count - 1) };
+    let owned_ids: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
+    let ids_out = options.tab_ids.clone().unwrap_or_else(|| owned_ids.clone());
+    let hot_out = options.hot_nodes.clone();
+    let overflow: MutableState<(Vec<usize>, Vec<usize>)> =
+        remember(|| mutableStateOf((Vec::new(), Vec::new())));
+    let overflowing = {
+        let (r, l) = overflow.read_clone();
+        !(r.is_empty() && l.is_empty())
+    };
+    let last_sel: Rc<Cell<usize>> = remember(|| Rc::new(Cell::new(usize::MAX)));
+    let pending_sel: MutableState<Option<usize>> = remember(|| mutableStateOf(None));
+    let sel_cb = options.callbacks.on_select.clone();
+    let height = options.height.unwrap_or(tokens::TAB_HEIGHT);
+
+    // 这里不能用 `focusable_full`：它把内容挂到 `Policy::Box` 上，所有子节点会重叠。
+    // 标签条必须是 Row，才能容纳前进/后退、滚动区、新建/更多与窗口按钮。
+    let strip_id = add_node(
+        Policy::Row {
+            arrangement: Arrangement::Start,
+            cross: CrossAxisAlignment::Center,
+        },
+        modifier.height(height).background(colors.Surface, 0.0),
+    );
+    {
+        let mut n = strip_id.borrow_mut();
+        n.on_click = Some(Box::new(|| {}));
+        n.key_handler = Some(Box::new(move |key| {
+            if count == 0 {
+                return;
+            }
+            let last = count - 1;
+            let np = match key {
+                NavKey::Up | NavKey::Left => cur.saturating_sub(1),
+                NavKey::Down | NavKey::Right => (cur + 1).min(last),
+                NavKey::PageUp => cur.saturating_sub(5),
+                NavKey::PageDown => (cur + 5).min(last),
+                NavKey::Home => 0,
+                NavKey::End => last,
+                NavKey::Delete => cur,
+            };
+            if let Some(cb) = &sel_cb {
+                cb(np);
+            }
+        }));
+    }
+    with_content_scope(strip_id, move || {
+            let list = list.clone();
+            let ids_out = ids_out.clone();
+            let owned_ids = owned_ids.clone();
+            let hot_out = hot_out.clone();
+            let last_sel = last_sel.clone();
+            let pending_sel = pending_sel;
+            let callbacks = options.callbacks.clone();
+            let cb_select = callbacks.on_select.clone();
+            let cb_close = callbacks.on_close.clone();
+            let cb_middle = callbacks.on_middle_click.clone();
+            let cb_secondary = callbacks.on_secondary_click.clone();
+            let cb_new = callbacks.on_new.clone();
+            let node_select = cb_select.clone();
+            let leading = options.leading.clone();
+            let trailing = options.trailing.clone();
+            let more = options.more;
+            let more_icon = options.more_icon;
+            let show_new = options.show_new;
+            let tab_width = options.tab_width;
+            let color = colors;
+
+            if let Some(lead) = leading {
+                lead();
+            }
+            let hs_mod = Modifier::new().fill_max_height().hide_scrollbar();
+            let hs_mod = if overflowing {
+                hs_mod.weight(1.0, false)
+            } else {
+                hs_mod
+            };
+            let scroll_list = list.clone();
+            let scroll_ids = ids_out.clone();
+            let scroll_owned = owned_ids.clone();
+            HorizontalScroll(
+                hs_mod,
+                Arrangement::Start,
+                CrossAxisAlignment::Center,
+                move || {
+                    scroll_ids.borrow_mut().clear();
+                    scroll_owned.borrow_mut().clear();
+                    for (i, item) in scroll_list.clone().into_iter().enumerate() {
+                        let on = i == cur;
+                        let hovered = keyed_remember(i as u64, || mutableStateOf(false));
+                        let bg = if on {
+                            color.Surface
+                        } else if hovered.get() {
+                            color.on_surface.with_alpha(0.08)
+                        } else {
+                            Color::TRANSPARENT
+                        };
+                        let mut tm = Modifier::new()
+                            .fill_max_height()
+                            .background(bg, 6.0)
+                            .padding_ltrb(9.0, 0.0, 5.0, 0.0);
+                        if let Some(w) = tab_width {
+                            tm = tm.width(w);
+                        }
+                        let id = add_node(
+                            Policy::Row {
+                                arrangement: Arrangement::Start,
+                                cross: CrossAxisAlignment::Center,
+                            },
+                            tm,
+                        );
+                        scroll_ids.borrow_mut().push(id.clone());
+                        scroll_owned.borrow_mut().push(id.clone());
+                        {
+                            let mut n = id.borrow_mut();
+                            if let Some(cb) = node_select.as_ref() {
+                                let cb = Rc::clone(cb);
+                                n.on_click = Some(Box::new(move || cb(i)));
+                            }
+                            let h = hovered.clone();
+                            n.hover_handler = Some(Box::new(move |e| h.set(e)));
+                            if let Some(cb) = cb_middle.as_ref() {
+                                let cb = Rc::clone(cb);
+                                n.on_middle_click = Some(Box::new(move || cb(i)));
+                            }
+                            if let Some(cb) = cb_secondary.as_ref() {
+                                let cb = Rc::clone(cb);
+                                n.on_secondary_click = Some(Box::new(move || cb(i)));
+                            }
+                            if let Some(w) = tab_width {
+                                let ind = (w - 20.0).max(12.0) * {
+                                    let spec = tokens::state_spec();
+                                    animate_float_as_state(if on { 1.0 } else { 0.0 }, spec)
+                                };
+                                let accent = color.primary;
+                                n.draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+                                    let iw = ind.min(w - 20.0).max(0.0);
+                                    if iw > 0.0 {
+                                        b.fill_rrect(
+                                            x + (w - iw) * 0.5,
+                                            y + h - 3.0,
+                                            iw,
+                                            tokens::TAB_INDICATOR,
+                                            1.5,
+                                            accent,
+                                        );
+                                    }
+                                }));
+                            }
+                        }
+                        let close_cb = cb_close.clone();
+                        with_content_scope(id, move || {
+                            let spec = tokens::state_spec();
+                            let fg = animate_color_as_state(
+                                if on {
+                                    color.on_surface
+                                } else {
+                                    color.on_surface_variant
+                                },
+                                spec,
+                            );
+                            let style = tokens::label_large(fg);
+                            let raw_tw = measure_text_with_measurer(&item.title, &style).0;
+                            let avail = tab_width
+                                .map(|w| (w - 74.0).max(24.0))
+                                .unwrap_or(raw_tw);
+                            // 定宽标签：图标 + 文字整体居中，右侧给关闭键留固定槽位。
+                            if let Some(w) = tab_width {
+                                let lead_pad = (w - 14.0 - 20.0 - 20.0 - (avail + 7.0)) * 0.5;
+                                Spacer(Modifier::new().width(lead_pad.max(0.0)));
+                            }
+                            let icon_host = add_node(
+                                Policy::Box(Alignment::Center),
+                                Modifier::new().size(20.0, 20.0),
+                            );
+                            if let Some(lead) = item.leading.clone() {
+                                with_content_scope(icon_host, move || lead());
+                            } else if let Some(ic) = item.icon {
+                                let tint = if on { color.on_surface } else { color.on_surface_variant };
+                                with_content_scope(icon_host, move || {
+                                    icon(ic, tokens::ICON_DEFAULT, tint, Modifier::new());
+                                });
+                            }
+                            let label = item.title.clone();
+                            let label_id = add_node(
+                                Policy::Leaf,
+                                Modifier::new()
+                                    .width(avail)
+                                    .height(tokens::CONTROL_HEIGHT)
+                                    .padding_ltrb(7.0, 0.0, 0.0, 0.0),
+                            );
+                            label_id.borrow_mut().draw = Some(Box::new(
+                                move |b: &mut DrawBuilder, x, y, w, h| {
+                                    let shown = clip_tab_text(&label, &style, w);
+                                    b.draw_text(
+                                        x,
+                                        y + (h - style.size) * 0.5,
+                                        &shown,
+                                        &style,
+                                        w,
+                                    );
+                                },
+                            ));
+                            let show_close = item.closable && (on || hovered.get());
+                            if show_close {
+                                let close_id = add_node(
+                                    Policy::Box(Alignment::Center),
+                                    Modifier::new().size(20.0, 20.0),
+                                );
+                                if let Some(cb) = close_cb.as_ref() {
+                                    let cb = Rc::clone(cb);
+                                    close_id.borrow_mut().on_click =
+                                        Some(Box::new(move || cb(i)));
+                                }
+                                with_content_scope(close_id, move || {
+                                    icon(
+                                        IconName::Close,
+                                        11.0,
+                                        color.on_surface_variant,
+                                        Modifier::new(),
+                                    );
+                                });
+                            } else if item.closable {
+                                // 关闭键槽位常驻，显示/隐藏不会让图标文字左右跳动。
+                                Spacer(Modifier::new().width(20.0));
+                            }
+                            if tab_width.is_none() {
+                                let spec2 = tokens::state_spec();
+                                let ind = raw_tw
+                                    * animate_float_as_state(if on { 1.0 } else { 0.0 }, spec2);
+                                let accent = color.primary;
+                                add_node(
+                                    Policy::Leaf,
+                                    Modifier::new()
+                                        .align(Alignment::BottomCenter)
+                                        .width(ind)
+                                        .height(tokens::TAB_INDICATOR)
+                                        .background(
+                                            accent,
+                                            tokens::full_radius(tokens::TAB_INDICATOR),
+                                        ),
+                                );
+                            }
+                        });
+                    }
+                    if last_sel.replace(cur) != cur {
+                        pending_sel.set(Some(cur));
+                        compose::animation::request_anim_frames();
+                    }
+                },
+            );
+
+            let pend_drv = {
+                let ids_drv = owned_ids.clone();
+                let pend = pending_sel;
+                remember(|| {
+                    add_frame_driver(move || {
+                        let Some(i) = pend.peek_mut(|p| *p) else { return };
+                        let ids = ids_drv.borrow().clone();
+                        if let Some(tid) = ids.get(i).cloned() {
+                            with_rt_pub(|rt| {
+                                if let Some(sc) = rt.node(tid.clone()).parent_ref() {
+                                    if let Some(s) =
+                                        rt.node_mut(sc.id()).borrow_mut().scroll.as_mut()
+                                    {
+                                        s.sticky = Some(tid);
+                                    }
+                                }
+                            });
+                        }
+                        pend.set(None);
+                        compose::animation::request_anim_frames();
+                    })
+                })
+            };
+            disposable_effect(0).on_dispose(move || remove_frame_driver(pend_drv));
+
+            let ov_ids = owned_ids.clone();
+            let ov_state = overflow;
+            let drv = remember(|| {
+                add_frame_driver(move || {
+                    let ids = ov_ids.borrow().clone();
+                    if ids.is_empty() {
+                        return;
+                    }
+                    match tab_overflow(&ids) {
+                        None => compose::animation::request_anim_frames(),
+                        Some(nv) => {
+                            if ov_state.peek_mut(|c| *c != nv) {
+                                ov_state.set(nv);
+                                compose::animation::request_anim_frames();
+                            }
+                        }
+                    }
+                })
+            });
+            disposable_effect(0).on_dispose(move || remove_frame_driver(drv));
+
+            if show_new {
+                let new_id = add_node(
+                    Policy::Box(Alignment::Center),
+                    Modifier::new().width(28.0).fill_max_height(),
+                );
+                if let Some(cb) = cb_new.as_ref() {
+                    let cb = Rc::clone(cb);
+                    new_id.borrow_mut().on_click = Some(Box::new(move || cb()));
+                }
+                if let Some(hot) = &hot_out {
+                    hot.borrow_mut().push(new_id.clone());
+                }
+                with_content_scope(new_id, move || {
+                    icon(
+                        IconName::Add,
+                        tokens::ICON_DEFAULT,
+                        color.on_surface_variant,
+                        Modifier::new(),
+                    );
+                });
+            }
+
+            if more != TabMoreMode::Never && (more == TabMoreMode::Always || overflowing) {
+                let key = RememberOverlayKey();
+                let open = remember(|| mutableStateOf(false));
+                let more_id = add_node(
+                    Policy::Box(Alignment::Center),
+                    Modifier::new().width(tokens::CONTROL_HEIGHT).fill_max_height(),
+                );
+                let open_click = open.clone();
+                more_id.borrow_mut().on_click =
+                    Some(Box::new(move || open_click.update(|v| *v = !*v)));
+                if let Some(hot) = &hot_out {
+                    hot.borrow_mut().push(more_id.clone());
+                }
+                with_content_scope(more_id.clone(), move || {
+                    icon(
+                        more_icon,
+                        tokens::ICON_DEFAULT,
+                        color.on_surface_variant,
+                        Modifier::new(),
+                    );
+                });
+                let (mut right, mut left) = overflow.read_clone();
+                right.retain(|&i| i < count);
+                left.retain(|&i| i < count);
+                let (sections, map): (Vec<Vec<String>>, Vec<usize>) = if more == TabMoreMode::Always {
+                    let mut sec = vec![list
+                        .iter()
+                        .enumerate()
+                        .map(|(i, it)| {
+                            if i == cur { format!("✓ {}", it.title) } else { it.title.clone() }
+                        })
+                        .collect::<Vec<_>>()];
+                    let mut map = (0..count).collect::<Vec<_>>();
+                    if show_new {
+                        sec.push(vec!["新建标签页".to_string()]);
+                        map.push(usize::MAX);
+                    }
+                    (sec, map)
+                } else {
+                    let mut sec = vec![
+                        right.iter().map(|&i| list[i].title.clone()).collect::<Vec<_>>(),
+                        left.iter().map(|&i| list[i].title.clone()).collect::<Vec<_>>(),
+                    ];
+                    let map = right.into_iter().chain(left).collect::<Vec<_>>();
+                    if sec.iter().all(|s| s.is_empty()) {
+                        sec.clear();
+                    }
+                    (sec, map)
+                };
+                let sel = cb_select.clone();
+                let new_cb = cb_new.clone();
+                dropdown_menu_sections(more_id, key, &sections, open, move |flat| {
+                    let Some(&idx) = map.get(flat) else { return };
+                    if idx == usize::MAX {
+                        if let Some(cb) = &new_cb {
+                            cb();
+                        }
+                    } else if let Some(cb) = &sel {
+                        cb(idx);
+                    }
+                });
+            }
+            Spacer(Modifier::new().weight(1.0, false));
+            if let Some(t) = trailing {
+                t();
+            }
+    });
+}
+
+/// 按可用宽度裁剪标签标题（过宽时尾部省略号）。
+fn clip_tab_text(text: &str, style: &TextStyle, max_w: f32) -> String {
+    if measure_text_with_measurer(text, style).0 <= max_w {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate: String = chars.iter().collect::<String>() + "…";
+        if measure_text_with_measurer(&candidate, style).0 <= max_w {
+            return candidate;
+        }
+    }
+    "…".to_string()
+}
+
 /// 读各标签几何算出溢出当前视口的标签索引 `(右溢出升序, 左溢出降序)`。
 ///
 /// 判定以滚动容器的视口 `[offset, offset+viewport]` 为准：完全位于右界之外为「右溢出」，
 /// 完全位于左界之前为「左溢出」（反向，使靠内的左溢出紧邻分隔条），与视口有交叠者视为
 /// 可见、不入菜单。返回 `None` = 布局尚未就绪（视口或标签尺寸还没测出），调用方据此再要一帧。
-fn tab_overflow(ids: &[NodeId]) -> Option<(Vec<usize>, Vec<usize>)> {
+fn tab_overflow(ids: &[NodeRef]) -> Option<(Vec<usize>, Vec<usize>)> {
     with_rt_pub(|rt| {
-        let sc = rt.nodes[ids[0].index()].parent?;
-        let sn = &rt.nodes[sc.index()];
+        let sc = rt.node(ids[0].clone()).parent_ref()?;
+        let __sn_handle = rt.node(sc.id());
+        let sn = __sn_handle.borrow();
         let viewport = sn.width;
         let offset = sn.scroll.as_ref().map(|s| s.offset).unwrap_or(0.0);
         if viewport <= 1.0 {
@@ -1068,8 +1646,9 @@ fn tab_overflow(ids: &[NodeId]) -> Option<(Vec<usize>, Vec<usize>)> {
         let mut right = Vec::new();
         let mut left = Vec::new();
         let mut measured = false;
-        for (i, &id) in ids.iter().enumerate() {
-            let t = &rt.nodes[id.index()];
+        for (i, id) in ids.iter().enumerate() {
+            let __t_h = id.clone();
+            let t = __t_h.borrow();
             if t.width <= 0.0 {
                 continue;
             }
@@ -1125,8 +1704,8 @@ pub fn Carousel(
                         let st = page;
                         let id = add_node(Policy::Leaf, Modifier::new().size(16.0, 16.0));
                         with_rt_pub(|rt| {
-                            rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(i)));
-                            rt.nodes[id.index()].draw =
+                            id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
+                            id.clone().borrow_mut().draw =
                                 Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                                     b.fill_circle(
                                         x + 8.0,
@@ -1183,11 +1762,11 @@ pub fn Breadcrumb(items: &[String], modifier: Modifier, on_navigate: Option<Box<
                     ),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || {
+                    id.clone().borrow_mut().on_click = Some(Box::new(move || {
                         crate::widgets::overlay::RunIndexedAction(key, i)
                     }));
                     let s = it.clone();
-                    rt.nodes[id.index()].draw =
+                    id.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                             b.draw_text(
                                 x,
@@ -1221,7 +1800,7 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
             with_rt_pub(|rt| {
-                rt.nodes[prev.index()].on_click =
+                prev.clone().borrow_mut().on_click =
                     Some(Box::new(move || page.update(|v| *v = v.saturating_sub(1))));
             });
             with_content_scope(prev, move || {
@@ -1248,9 +1827,9 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
                         ),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || page.set(i)));
+                    id.clone().borrow_mut().on_click = Some(Box::new(move || page.set(i)));
                     let s = format!("{}", i + 1);
-                    rt.nodes[id.index()].draw =
+                    id.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                             crate::widgets::basic::CenteredText(
                                 b,
@@ -1273,7 +1852,7 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
             with_rt_pub(|rt| {
-                rt.nodes[next.index()].on_click = Some(Box::new(move || {
+                next.clone().borrow_mut().on_click = Some(Box::new(move || {
                     page.update(|v| *v = (*v + 1).min(page_count - 1))
                 }));
             });
@@ -1289,16 +1868,22 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
     );
 }
 
-/// `Toolbar(actions)` — 工具条（动作所有权移入，回调经索引动作表派发）。
+/// `Toolbar(actions)` — 工具条；动作可带下拉菜单（见 [`crate::AppBarAction::with_menu`]）。
 pub fn Toolbar(actions: Vec<crate::widgets::layout::AppBarAction>, modifier: Modifier) {
+    ToolbarEx(actions, modifier, || {});
+}
+
+/// `ToolbarEx(actions, modifier, content)` — 在动作之后追加任意子控件。
+///
+/// `content` 可放 TextField / Switch / Divider / Button / 自定义 Canvas 等；
+/// 需要完全自定义顺序时用 [`crate::widgets::app_bar::ToolbarActions`] 在自建 `Row` 里混排。
+pub fn ToolbarEx(
+    actions: Vec<crate::widgets::layout::AppBarAction>,
+    modifier: Modifier,
+    content: impl Fn() + 'static,
+) {
     let colors = theme_colors();
-    let tk = crate::widgets::overlay::RememberOverlayKey();
-    let icons: Vec<IconName> = actions.iter().map(|a| a.icon).collect();
-    crate::widgets::overlay::PutIndexedAction(tk, move |i: usize| {
-        if let Some(a) = actions.get(i) {
-            (a.on_click)();
-        }
-    });
+    let content = std::rc::Rc::new(content);
     Row(
         modifier
             .fill_max_width()
@@ -1308,25 +1893,9 @@ pub fn Toolbar(actions: Vec<crate::widgets::layout::AppBarAction>, modifier: Mod
         Arrangement::Start,
         CrossAxisAlignment::Center,
         move || {
-            for (i, ic) in icons.clone().into_iter().enumerate() {
-                let id = add_node(
-                    Policy::Box(Alignment::Center),
-                    Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
-                );
-                with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || {
-                        crate::widgets::overlay::RunIndexedAction(tk, i)
-                    }));
-                });
-                with_content_scope(id, move || {
-                    icon(
-                        ic,
-                        tokens::ICON_DEFAULT,
-                        colors.on_surface_variant,
-                        Modifier::new(),
-                    );
-                });
-            }
+            crate::widgets::app_bar::ToolbarActions(actions.clone());
+            let c = content.clone();
+            c();
         },
     );
 }
@@ -1581,7 +2150,7 @@ pub fn PageView(
                                 ),
                             );
                             with_rt_pub(|rt| {
-                                rt.nodes[id.index()].on_click = Some(Box::new(move || s.set(di)));
+                                id.clone().borrow_mut().on_click = Some(Box::new(move || s.set(di)));
                             });
                             Spacer(Modifier::new().width(tokens::SPACE_SM));
                         }
@@ -1640,7 +2209,7 @@ pub fn Ribbon(
                             ),
                         );
                         with_rt_pub(|rt| {
-                            rt.nodes[id.index()].on_click = Some(Box::new(move || s.set(idx)));
+                            id.clone().borrow_mut().on_click = Some(Box::new(move || s.set(idx)));
                         });
                         with_content_scope(id, move || {
                             Text(
@@ -1700,7 +2269,7 @@ pub fn SidebarHeader(
         m,
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(on_toggle));
+        id.clone().borrow_mut().on_click = Some(Box::new(on_toggle));
     });
     with_content_scope(id, move || {
         Text(

@@ -7,16 +7,15 @@
 //!
 //! 本实现适配工程 arena 模型（零 `Rc`/`unsafe`、状态为 `StateId` 句柄）：
 //! - 线程局部快照栈 `CURRENT`：嵌套快照后进先出；无快照时读写与改造前完全一致；
-//! - 快照数据存 arena `SNAPSHOTS`：`read_cache`（时间点读快照）+ `writes`（待提交写）；
-//! - snapshot 内的读先查写集合，再查读缓存，最后回落全局并缓存（隔离后续写）；
+//! - 快照数据存 arena `SNAPSHOTS`：`version`（创建时刻全局版本）+ `writes`（待提交写）；
+//! - snapshot 内的读先查写集合，再按创建版本读取 runtime 的 StateRecord 历史；
 //! - snapshot 内的写只进写集合，`apply()` 时逐条写回全局并触发失效。
 //!
-//! 注意：Compose 用版本化 StateRecord 链实现无锁 MVCC；本工程单线程主线程模型下，
-//! 以「读时缓存值」达到同样的隔离语义，且无需为每个 StateSlot 维护版本历史。
+//! 状态历史由 runtime 的版本化 StateRecord 保存；旧值在全局提交时移动进历史，不要求 `T: Clone`。
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::runtime::StateId;
 
@@ -25,7 +24,9 @@ use crate::runtime::StateId;
 pub struct SnapshotId(pub u32);
 
 struct SnapshotData {
-    /// 读缓存：StateId → 快照创建后首次读到的值（隔离后续全局写）。
+    /// 创建时刻的全局状态版本。
+    version: u64,
+    /// 读缓存：仅供直接使用 read_or 的调用方；runtime 状态走 StateRecord 历史。
     read_cache: HashMap<u32, Box<dyn Any>>,
     /// 写集合：StateId → 新值（apply 时提交）。
     writes: HashMap<u32, Box<dyn Any>>,
@@ -36,8 +37,9 @@ struct SnapshotData {
 }
 
 impl SnapshotData {
-    fn new(read_only: bool) -> Self {
+    fn new(read_only: bool, version: u64) -> Self {
         Self {
+            version,
             read_cache: HashMap::new(),
             writes: HashMap::new(),
             applied: false,
@@ -46,15 +48,21 @@ impl SnapshotData {
     }
 }
 
+type Observer = Box<dyn Fn(StateId)>;
+type ObserverList = RefCell<Vec<Option<Observer>>>;
+
 thread_local! {
     /// 快照 arena（槽位永不回收，句柄稳定）。
     static SNAPSHOTS: RefCell<Vec<Option<SnapshotData>>> = const { RefCell::new(Vec::new()) };
     /// 当前快照栈（嵌套 snapshot 时后进先出）。
     static CURRENT: RefCell<Vec<SnapshotId>> = const { RefCell::new(Vec::new()) };
+    /// 回调执行期间保持活动；回调自注销后不得被 take-put 恢复。
+    static READ_OBSERVERS_ACTIVE: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    static WRITE_OBSERVERS_ACTIVE: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     /// 全局读观察者（组合外）：每次状态读触发；Option 槽支持 take-put 借用外调用。
-    static READ_OBSERVERS: RefCell<Vec<Option<Box<dyn Fn(StateId)>>>> = const { RefCell::new(Vec::new()) };
+    static READ_OBSERVERS: ObserverList = const { RefCell::new(Vec::new()) };
     /// 全局写观察者：每次状态写（apply 提交也算）触发。
-    static WRITE_OBSERVERS: RefCell<Vec<Option<Box<dyn Fn(StateId)>>>> = const { RefCell::new(Vec::new()) };
+    static WRITE_OBSERVERS: ObserverList = const { RefCell::new(Vec::new()) };
 }
 
 /// 当前是否处于快照上下文。
@@ -67,6 +75,52 @@ fn current_id() -> Option<SnapshotId> {
     CURRENT.with(|c| c.borrow().last().copied())
 }
 
+pub(crate) fn current_version() -> Option<u64> {
+    let id = current_id()?;
+    SNAPSHOTS.with(|snapshots| {
+        snapshots
+            .borrow()
+            .get(id.0 as usize)
+            .and_then(|slot| slot.as_ref())
+            .filter(|data| !data.applied)
+            .map(|data| data.version)
+    })
+}
+
+pub(crate) fn oldest_active_version() -> Option<u64> {
+    SNAPSHOTS.with(|snapshots| {
+        snapshots
+            .borrow()
+            .iter()
+            .flatten()
+            .filter(|data| !data.applied)
+            .map(|data| data.version)
+            .min()
+    })
+}
+
+/// 在当前快照内读取已缓存/写入的值；没有缓存时以 `None` 调用 `f`，由 runtime 按版本读历史。
+pub(crate) fn with_snapshot_value<T: 'static, R>(
+    key: u32,
+    f: impl FnOnce(Option<&T>) -> R,
+) -> Option<R> {
+    let id = current_id()?;
+    let result = SNAPSHOTS.with(|snapshots| {
+        let snapshots = snapshots.borrow();
+        let Some(data) = snapshots.get(id.0 as usize).and_then(|slot| slot.as_ref()) else {
+            return None;
+        };
+        if data.applied {
+            return None;
+        }
+        let value = data.writes.get(&key).or_else(|| data.read_cache.get(&key));
+        let cached = value.and_then(|value| value.downcast_ref::<T>());
+        Some(f(cached))
+    })?;
+    notify_read(StateId(key));
+    Some(result)
+}
+
 fn alloc(data: SnapshotData) -> SnapshotId {
     SNAPSHOTS.with(|s| {
         let mut s = s.borrow_mut();
@@ -76,14 +130,14 @@ fn alloc(data: SnapshotData) -> SnapshotId {
     })
 }
 
-/// 创建一个只读快照：读固定首次读到的值，不受后续全局写影响；不可写。
+/// 创建一个只读快照：读固定创建时刻的值，不受之后全局写影响；不可写。
 pub fn take_snapshot() -> SnapshotId {
-    alloc(SnapshotData::new(true))
+    alloc(SnapshotData::new(true, crate::runtime::snapshot_version()))
 }
 
 /// 创建一个可变快照：写进隔离集合，`apply()` 后提交。
 pub fn mutable_snapshot() -> SnapshotId {
-    alloc(SnapshotData::new(false))
+    alloc(SnapshotData::new(false, crate::runtime::snapshot_version()))
 }
 
 /// 在只读快照中执行 `f`；退出后快照仍可 `get` 读，但需手动 `release`。
@@ -100,13 +154,18 @@ pub fn withMutableSnapshot<R>(f: impl FnOnce() -> R) -> (SnapshotId, R) {
     (id, result)
 }
 
+struct SnapshotContextGuard;
+
+impl Drop for SnapshotContextGuard {
+    fn drop(&mut self) {
+        CURRENT.with(|c| c.borrow_mut().pop());
+    }
+}
+
 fn enter<R>(id: SnapshotId, f: impl FnOnce() -> R) -> R {
     CURRENT.with(|c| c.borrow_mut().push(id));
-    let result = f();
-    CURRENT.with(|c| {
-        c.borrow_mut().pop();
-    });
-    result
+    let _guard = SnapshotContextGuard;
+    f()
 }
 
 /// 进入已存在的快照上下文执行 `f`（供测试/宿主控制边界）。
@@ -123,7 +182,9 @@ where
 {
     let writes = SNAPSHOTS.with(|s| {
         let mut s = s.borrow_mut();
-        let Some(Some(data)) = s.get_mut(id.0 as usize) else { return Vec::new() };
+        let Some(Some(data)) = s.get_mut(id.0 as usize) else {
+            return Vec::new();
+        };
         if data.applied || data.read_only {
             return Vec::new();
         }
@@ -156,13 +217,17 @@ where
     R: Clone + 'static,
 {
     let Some(id) = current_id() else {
+        notify_read(StateId(key));
         return f();
     };
     // 先查写集合 / 读缓存；命中则 downcast clone 返回。
     let hit: Option<R> = SNAPSHOTS.with(|s| -> Option<R> {
         let s = s.borrow();
         let data = s.get(id.0 as usize).and_then(|d| d.as_ref())?;
-        let value = data.writes.get(&key).or_else(|| data.read_cache.get(&key))?;
+        let value = data
+            .writes
+            .get(&key)
+            .or_else(|| data.read_cache.get(&key))?;
         value.downcast_ref::<R>().cloned()
     });
     if let Some(v) = hit {
@@ -193,7 +258,9 @@ pub fn write_capture(key: u32, value: Box<dyn Any>) -> bool {
     };
     let captured = SNAPSHOTS.with(|s| {
         let mut s = s.borrow_mut();
-        let Some(Some(data)) = s.get_mut(id.0 as usize) else { return false };
+        let Some(Some(data)) = s.get_mut(id.0 as usize) else {
+            return false;
+        };
         if data.applied || data.read_only {
             return false;
         }
@@ -212,6 +279,7 @@ pub fn register_read_observer(f: impl Fn(StateId) + 'static) -> usize {
         let mut o = o.borrow_mut();
         let id = o.len();
         o.push(Some(Box::new(f)));
+        READ_OBSERVERS_ACTIVE.with(|active| active.borrow_mut().insert(id));
         id
     })
 }
@@ -222,12 +290,14 @@ pub fn register_write_observer(f: impl Fn(StateId) + 'static) -> usize {
         let mut o = o.borrow_mut();
         let id = o.len();
         o.push(Some(Box::new(f)));
+        WRITE_OBSERVERS_ACTIVE.with(|active| active.borrow_mut().insert(id));
         id
     })
 }
 
 /// 注销观察者（take 出槽置 None）。
 pub fn unregister_read_observer(id: usize) {
+    READ_OBSERVERS_ACTIVE.with(|active| active.borrow_mut().remove(&id));
     READ_OBSERVERS.with(|o| {
         if let Some(slot) = o.borrow_mut().get_mut(id) {
             *slot = None;
@@ -235,6 +305,7 @@ pub fn unregister_read_observer(id: usize) {
     });
 }
 pub fn unregister_write_observer(id: usize) {
+    WRITE_OBSERVERS_ACTIVE.with(|active| active.borrow_mut().remove(&id));
     WRITE_OBSERVERS.with(|o| {
         if let Some(slot) = o.borrow_mut().get_mut(id) {
             *slot = None;
@@ -243,23 +314,31 @@ pub fn unregister_write_observer(id: usize) {
 }
 
 /// take-put 调用观察者：取出闭包（借用外执行），允许回调重入 runtime。
-fn notify(list: &'static std::thread::LocalKey<RefCell<Vec<Option<Box<dyn Fn(StateId)>>>>>, id: StateId) {
+fn notify(
+    list: &'static std::thread::LocalKey<ObserverList>,
+    active: &'static std::thread::LocalKey<RefCell<HashSet<usize>>>,
+    id: StateId,
+) {
     let n = list.with(|o| o.borrow().len());
     for i in 0..n {
         let f = list.with(|o| o.borrow_mut()[i].take());
         if let Some(f) = f {
             f(id);
-            list.with(|o| o.borrow_mut()[i] = Some(f));
+            let restore =
+                active.with(|a| a.borrow().contains(&i)) && list.with(|o| o.borrow()[i].is_none());
+            if restore {
+                list.with(|o| o.borrow_mut()[i] = Some(f));
+            }
         }
     }
 }
 
 fn notify_read(id: StateId) {
-    notify(&READ_OBSERVERS, id);
+    notify(&READ_OBSERVERS, &READ_OBSERVERS_ACTIVE, id);
 }
 
-fn notify_write(id: StateId) {
-    notify(&WRITE_OBSERVERS, id);
+pub(crate) fn notify_write(id: StateId) {
+    notify(&WRITE_OBSERVERS, &WRITE_OBSERVERS_ACTIVE, id);
 }
 
 #[cfg(test)]
@@ -282,7 +361,11 @@ mod tests {
         let id = test_state_id();
         let (snap, _) = withMutableSnapshot(|| {
             assert!(write_capture(id.0, Box::new(5i32)));
-            assert_eq!(crate::snapshot::read_or(id.0, || 1i32), 5, "快照内读自己的写");
+            assert_eq!(
+                crate::snapshot::read_or(id.0, || 1i32),
+                5,
+                "快照内读自己的写"
+            );
         });
         // 全局值仍是 1（未提交）。
         assert_eq!(crate::snapshot::read_or(id.0, || 1i32), 1);

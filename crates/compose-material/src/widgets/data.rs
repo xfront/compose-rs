@@ -3,7 +3,7 @@
 use compose::animation::animate_float_as_state;
 use compose::foundation::Color;
 use compose::layout::{
-    Alignment, Arrangement, Box, Canvas, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeId,
+    Alignment, Arrangement, Box, Canvas, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeRef,
     Policy, Row, Spacer, add_node, focusable_full, measure_text_with_measurer, with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
@@ -28,7 +28,7 @@ pub fn ListItem(
     ListItemR(headline, supporting, leading, trailing, modifier, on_click);
 }
 
-/// [`ListItem`] 的带句柄版本（先例：`InkWell` / `InkWellR`）：返回行节点 `NodeId`，
+/// [`ListItem`] 的带句柄版本（先例：`InkWell` / `InkWellR`）：返回行节点 `NodeRef`，
 /// 供列表容器把它登记为滚动 sticky 目标（选中项自动滚入视口）。
 pub fn ListItemR(
     headline: &str,
@@ -37,7 +37,7 @@ pub fn ListItemR(
     trailing: Option<&str>,
     modifier: Modifier,
     on_click: Option<Box<dyn Fn()>>,
-) -> NodeId {
+) -> NodeRef {
     let colors = theme_colors();
     let head = headline.to_string();
     let sup = supporting.map(|s| s.to_string());
@@ -61,10 +61,10 @@ pub fn ListItemR(
     );
     if let Some(f) = on_click {
         with_rt_pub(|rt| {
-            rt.nodes[id.index()].on_click = Some(f);
+            id.clone().borrow_mut().on_click = Some(f);
         });
     }
-    with_content_scope(id, move || {
+    with_content_scope(id.clone(), move || {
         let h2 = head.clone();
         let sp2 = sup.clone();
         if let Some(n) = leading {
@@ -181,7 +181,7 @@ pub fn List(items: &[String], selected: MutableState<usize>, modifier: Modifier)
 ///
 /// `on_click` 挂在**行节点**而非内容子节点上；`dispatch_click_at` 沿祖先链找最近的
 /// `on_click`，所以点击中间文字、左右 padding、上下留白都归属同一行。
-fn list_row(index: usize, selected: MutableState<usize>, content: impl Fn() + 'static) -> NodeId {
+fn list_row(index: usize, selected: MutableState<usize>, content: impl Fn() + 'static) -> NodeRef {
     let on = index == selected.get();
     let st = selected;
     let idx = index;
@@ -198,9 +198,9 @@ fn list_row(index: usize, selected: MutableState<usize>, content: impl Fn() + 's
         ),
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(idx)));
+        id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(idx)));
     });
-    with_content_scope(id, content);
+    with_content_scope(id.clone(), content);
     id
 }
 
@@ -378,7 +378,7 @@ pub fn DataTable(
                         with_rt_pub(|rt| {
                             if sortable {
                                 let s2 = sort1;
-                                rt.nodes[id.index()].on_click = Some(Box::new(move || {
+                                id.clone().borrow_mut().on_click = Some(Box::new(move || {
                                     s2.update(|s| {
                                         if s.0 == i {
                                             s.1 = !s.1;
@@ -390,7 +390,7 @@ pub fn DataTable(
                             }
                             let t = txt;
                             let end = right;
-                            rt.nodes[id.index()].draw =
+                            id.clone().borrow_mut().draw =
                                 Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hgt| {
                                     let style = tokens::label_medium(colors.on_surface_variant);
                                     let (tw, th) = measure_text_with_measurer(&t, &style);
@@ -1026,13 +1026,13 @@ pub fn LinearProgress(progress: Option<f32>, modifier: Modifier) {
     );
     // 相位走 draw 阶段：不确定态每帧只重绘本节点，不再让调用方作用域整页重组
     let p = crate::widgets::animation::draw_phase(
-        id,
+        id.clone(),
         progress,
         1.4,
         compose::animation::LoopMode::Reverse,
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let full = tokens::full_radius(h);
             b.fill_rrect(x, y, w, h, full, colors.surface_variant);
             let fw = (w * p.get().clamp(0.0, 1.0)).max(h);
@@ -1046,13 +1046,13 @@ pub fn CircularProgress(progress: Option<f32>, size: f32, modifier: Modifier) {
     let colors = theme_colors();
     let id = add_node(Policy::Leaf, modifier.size(size, size));
     let p = crate::widgets::animation::draw_phase(
-        id,
+        id.clone(),
         progress,
         1.6,
         compose::animation::LoopMode::Reverse,
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let cx = x + w * 0.5;
             let cy = y + h * 0.5;
             let r = w.min(h) * 0.40;
@@ -1101,13 +1101,13 @@ pub fn Stepper(steps: &[String], current: MutableState<usize>, modifier: Modifie
                     Modifier::new(),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].on_click = Some(Box::new(move || st.set(i)));
+                    id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
                     // 24dp 圆点：完成 = primary + onPrimary 数字，未到 = 描边环
                     let cid = add_node(Policy::Leaf, Modifier::new().size(24.0, 24.0));
                     with_rt_pub(|rt| {
-                        rt.nodes[cid.index()].draw =
+                        cid.clone().borrow_mut().draw =
                             Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                                 if done {
                                     b.fill_circle(x + 12.0, y + 12.0, 12.0, colors.primary);
@@ -1220,7 +1220,7 @@ pub fn DiffView(lines: &[(char, String)], modifier: Modifier) {
                         .padding_ltrb(tokens::SPACE_MD, tokens::SPACE_XXS, tokens::SPACE_MD, 0.0),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[id.index()].draw =
+                    id.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                             b.draw_text(x, y, &text_str, &tokens::body_small(fg), f32::INFINITY);
                         }));
@@ -1347,7 +1347,7 @@ fn md_code_block(code: String) {
             ),
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             b.draw_text(
                 x,
                 y,
@@ -1377,7 +1377,7 @@ pub fn ListView(items: &[String], selected: MutableState<usize>, modifier: Modif
     let sel = selected;
     let n = items.len();
     // 各行程节点句柄（每次组合清空重登记，供 sticky 在组合外读父链）+ 上次生效选中。
-    let ids: Rc<RefCell<Vec<NodeId>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
+    let ids: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
     let last_sel: Rc<Cell<usize>> = remember(|| Rc::new(Cell::new(usize::MAX)));
     let nav_sel = sel;
     focusable_full(
@@ -1431,11 +1431,11 @@ pub fn ListView(items: &[String], selected: MutableState<usize>, modifier: Modif
             // 选中变化才标 sticky（每帧重组都校正会把手动滚动位顶回）：取行程节点
             // 的父（=滚动容器）写 sticky，`update_scroll_content` 一次性校正后自清。
             if last_sel.replace(cur) != cur {
-                let target = ids.borrow().get(cur).copied();
+                let target = ids.borrow().get(cur).cloned();
                 if let Some(i) = target {
                     with_rt_pub(|rt| {
-                        if let Some(sc) = rt.nodes[i.index()].parent {
-                            if let Some(s) = rt.nodes[sc.index()].scroll.as_mut() {
+                        if let Some(sc) = rt.node(i.clone()).parent_ref() {
+                            if let Some(s) = rt.node_mut(sc.id()).borrow_mut().scroll.as_mut() {
                                 s.sticky = Some(i);
                             }
                         }
@@ -1462,7 +1462,7 @@ pub fn ListViewCustom(
     let sel = selected;
     let nav_sel = sel;
     // 各行程节点句柄（每次组合清空重登记，供 sticky 在组合外读父链）+ 上次生效选中。
-    let ids: Rc<RefCell<Vec<NodeId>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
+    let ids: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
     let last_sel: Rc<Cell<usize>> = remember(|| Rc::new(Cell::new(usize::MAX)));
     // `item_content` 是 `Fn`（可多次调用），但 `list_row` 的 content 参数要求 `'static`；
     // 在函数体（而非 Fn 闭包）里用 `Rc` 包裹，闭包内只 clone 共享引用即可。
@@ -1500,11 +1500,11 @@ pub fn ListViewCustom(
             // 选中变化才标 sticky（每帧重组都校正会把手动滚动位顶回）：取行程节点
             // 的父（=滚动容器）写 sticky，`update_scroll_content` 一次性校正后自清。
             if last_sel.replace(cur_v) != cur_v {
-                let target = ids.borrow().get(cur_v).copied();
+                let target = ids.borrow().get(cur_v).cloned();
                 if let Some(i) = target {
                     with_rt_pub(|rt| {
-                        if let Some(sc) = rt.nodes[i.index()].parent {
-                            if let Some(s) = rt.nodes[sc.index()].scroll.as_mut() {
+                        if let Some(sc) = rt.node(i.clone()).parent_ref() {
+                            if let Some(s) = rt.node_mut(sc.id()).borrow_mut().scroll.as_mut() {
                                 s.sticky = Some(i);
                             }
                         }
@@ -1600,9 +1600,9 @@ pub fn GridView(items: &[String], cols: usize, selected: MutableState<usize>, mo
                                             ),
                                     );
                                     with_rt_pub(|rt| {
-                                        rt.nodes[id.index()].on_click =
+                                        id.clone().borrow_mut().on_click =
                                             Some(Box::new(move || s.set(idx)));
-                                        rt.nodes[id.index()].draw =
+                                        id.clone().borrow_mut().draw =
                                             Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                                                 crate::widgets::basic::CenteredText(
                                                     b,

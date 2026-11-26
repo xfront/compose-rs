@@ -12,12 +12,12 @@ use compose_material::{
 };
 
 fn setup() -> (
-    compose::layout::NodeId,
+    compose::layout::NodeRef,
     MutableState<Option<(usize, usize)>>,
 ) {
     let selected = mutableStateOf(None::<(usize, usize)>);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let sel = selected;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -59,7 +59,7 @@ fn setup() -> (
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 400.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
     (root, selected)
 }
 

@@ -16,12 +16,12 @@
 //! item 内部 `remember` 会重建（keyed 语义：视口外即 dispose），与 Jetpack Compose
 //! `LazyColumn` 的「离开视口释放」一致。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use compose::foundation::Color;
 use compose::layout::{
-    Arrangement, CrossAxisAlignment, Modifier, NodeId, Policy, Spacer, add_node,
+    Arrangement, CrossAxisAlignment, Modifier, NodeRef, Policy, Spacer, add_node,
     with_content_scope,
 };
 use compose::material::theme_colors;
@@ -47,7 +47,7 @@ pub fn LazyColumn(
     selected: MutableState<usize>,
     item_extent: f32,
     item: impl Fn(usize) + 'static,
-) -> NodeId {
+) -> NodeRef {
     lazy_list(true, modifier, count, selected, item_extent, item)
 }
 
@@ -58,7 +58,7 @@ pub fn LazyRow(
     selected: MutableState<usize>,
     item_extent: f32,
     item: impl Fn(usize) + 'static,
-) -> NodeId {
+) -> NodeRef {
     lazy_list(false, modifier, count, selected, item_extent, item)
 }
 
@@ -69,10 +69,18 @@ fn lazy_list(
     selected: MutableState<usize>,
     item_extent: f32,
     item: impl Fn(usize) + 'static,
-) -> NodeId {
+) -> NodeRef {
     let extent = item_extent.max(1.0);
+    // item_extent 会在重组之间改变（列表 ↔ 网格视图切换）：帧驱动被 remember 固定、只建
+    // 一次，若按值捕获 extent 就会永远用旧值算 first / 视口行数，导致切换视图后占位高度
+    // 用新 extent、起始行用旧 extent 计算，顶部出现空白带。用共享 cell 每轮刷新供驱动读取。
+    let extent_cell = remember(|| Rc::new(Cell::new(extent)));
+    extent_cell.set(extent);
     let first_state = remember(|| mutableStateOf(0usize));
-    let id_cell = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+    // 视口内 item 行数：可观察状态。首帧组合期读到节点高度为 0，只能兜底组合少量行；
+    // 帧驱动测出真实高度后回填本状态，触发重组补足行数。
+    let vp_state = remember(|| mutableStateOf(0usize));
+    let id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     // content 会被重组反复调用（Fn），item 是一次性移入的闭包；用 Rc 共享以克隆。
     let item: Rc<dyn Fn(usize)> = Rc::new(item);
     let id_cell_for_content = id_cell.clone();
@@ -80,15 +88,22 @@ fn lazy_list(
     let content = move || {
         let first = first_state.get();
         let start = first.saturating_sub(OVERSCAN);
-        // viewport 项数：从真实滚动节点读容器尺寸（组合期已建节点，可安全 with_rt_pub）。
-        let viewport_items = if let Some(id) = id_cell_for_content.get() {
-            with_rt_pub(|rt| {
-                let n = &rt.nodes[id.index()];
-                let vp = if vertical { n.height } else { n.width };
-                (vp / extent).ceil() as usize
-            })
-        } else {
-            8 // 首帧节点尚未落位，先组合一批兜底
+        // viewport 项数：优先用帧驱动回填的可观察值（测得真实尺寸后即可靠）；
+        // 尚未回填时组合期直接读一次节点尺寸兜底；节点还没建好则给保守初值。
+        let viewport_items = {
+            let from_state = vp_state.get();
+            if from_state > 0 {
+                from_state
+            } else if let Some(id) = id_cell_for_content.borrow().clone() {
+                with_rt_pub(|rt| {
+                    let __n_h = id.clone();
+                    let n = __n_h.borrow();
+                    let vp = if vertical { n.height } else { n.width };
+                    (vp / extent).ceil() as usize
+                })
+            } else {
+                8 // 首帧节点尚未落位，先组合一批兜底
+            }
         };
         let visible = viewport_items.max(1) + OVERSCAN * 2;
         let end = (start + visible).min(count);
@@ -127,7 +142,7 @@ fn lazy_list(
                     ),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[row.index()].on_click = Some(Box::new(move || sel_c.set(i)));
+                    row.clone().borrow_mut().on_click = Some(Box::new(move || sel_c.set(i)));
                 });
                 with_content_scope(row, move || inner(i));
             });
@@ -142,23 +157,33 @@ fn lazy_list(
     } else {
         HorizontalScroll(modifier, Arrangement::Start, CrossAxisAlignment::Center, content)
     };
-    id_cell.set(Some(id));
+    *id_cell.borrow_mut() = Some(id.clone());
 
     // 帧驱动：从真实滚动节点同步 offset → 计算 first，仅在变化时 set（相同值 state 会跳过重组）。
     let first_c = first_state;
+    let vp_c = vp_state;
     let id_c = id_cell.clone();
+    let extent_c = extent_cell.clone();
     let drv = remember(|| {
         add_frame_driver(move || {
-            let Some(id) = id_c.get() else { return };
-            let offset = with_rt_pub(|rt| {
-                rt.nodes[id.index()]
-                    .scroll
-                    .as_ref()
-                    .map(|s| s.offset)
-                    .unwrap_or(0.0)
+            let Some(id) = id_c.borrow().clone() else { return };
+            // 每帧读最新 extent：视图切换改变 item_extent 后，first / 视口行数随之更新。
+            let extent = extent_c.get();
+            let (offset, vp) = with_rt_pub(|rt| {
+                let __n_h = id.clone();
+                let n = __n_h.borrow();
+                let off = n.scroll.as_ref().map(|s| s.offset).unwrap_or(0.0);
+                let size = if vertical { n.height } else { n.width };
+                (off, size)
             });
             let first = (offset / extent) as usize;
             first_c.set(first);
+            // 回填真实视口行数：0→真实 的跳变触发 content 重组，补足首帧漏组合的行；
+            // 相同值 set 会跳过重组，故测好后不再抖动。
+            let vp_items = (vp / extent).ceil() as usize;
+            if vp_items > 0 {
+                vp_c.set(vp_items);
+            }
         })
     });
     disposable_effect(0).on_dispose(move || remove_frame_driver(drv));

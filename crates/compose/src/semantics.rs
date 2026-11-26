@@ -5,20 +5,20 @@
 //! 边界(bounds)、动作(click/scroll/focus…)，并支持 `mergeDescendants` 合并叶子文本、
 //! `clearAndSetSemantics` 覆盖子语义。
 //!
-//! 本实现适配工程 arena 模型（零 `Rc`/`unsafe`）：
+//! 本实现适配工程对象图模型（视觉节点为 `NodeRef`，语义树自身为轻量句柄）：
 //! - [`SemanticsPropertyKey<T>`]：类型化属性键（对齐 Compose `SemanticsPropertyKey`）；
 //! - [`SemanticsConfig`]：节点语义配置（属性 + 动作 + 合并策略）；
-//! - [`SemanticsNode`]/[`SemanticsNodeId`]：语义树节点与 arena 句柄；
+//! - [`SemanticsNode`]/[`SemanticsNodeId`]：语义树节点与轻量句柄；
 //! - [`SemanticsTree`]：构建好的语义树，支持查询 / 坐标命中 / 执行动作 / 焦点 / JSON 导出。
 //!
 //! 属性用 `HashMap<&'static str, Box<dyn Any>>` 存类型擦除值，键即 Compose 的
 //! `SemanticsProperties.Name` 等标准名；读写经类型化 `get/set` 保证类型安全。
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use crate::layout::NodeId;
+use crate::layout::NodeRef;
 
 /// 类型化语义属性键（对齐 Compose `SemanticsPropertyKey<T>`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -119,11 +119,7 @@ pub struct SemanticsConfig {
 
 impl Clone for SemanticsConfig {
     fn clone(&self) -> Self {
-        let props = self
-            .props
-            .iter()
-            .map(|(k, v)| (*k, clone_any(v)))
-            .collect();
+        let props = self.props.iter().map(|(k, v)| (*k, clone_any(v))).collect();
         Self {
             props,
             actions: self.actions.clone(),
@@ -244,10 +240,7 @@ pub struct SemanticsBounds {
 
 impl SemanticsBounds {
     pub fn contains(&self, px: f32, py: f32) -> bool {
-        px >= self.x
-            && px <= self.x + self.width
-            && py >= self.y
-            && py <= self.y + self.height
+        px >= self.x && px <= self.x + self.width && py >= self.y && py <= self.y + self.height
     }
 }
 
@@ -256,8 +249,9 @@ impl SemanticsBounds {
 pub struct SemanticsNode {
     pub id: SemanticsNodeId,
     /// 对应的视觉节点（用于 perform 动作与焦点）。
-    pub source: Option<NodeId>,
+    pub source: Option<NodeRef>,
     pub config: SemanticsConfig,
+    action_sources: HashMap<SemanticsAction, NodeRef>,
     pub bounds: SemanticsBounds,
     pub children: Vec<SemanticsNodeId>,
     pub parent: Option<SemanticsNodeId>,
@@ -283,7 +277,7 @@ impl SemanticsNode {
 pub struct SemanticsTree {
     nodes: Vec<SemanticsNode>,
     roots: Vec<SemanticsNodeId>,
-    focused: Option<SemanticsNodeId>,
+    focused: Cell<Option<SemanticsNodeId>>,
 }
 
 impl SemanticsTree {
@@ -314,7 +308,10 @@ impl SemanticsTree {
     }
 
     pub fn len(&self) -> usize {
-        self.nodes.iter().filter(|n| n.source.is_some() || !n.children.is_empty()).count()
+        self.nodes
+            .iter()
+            .filter(|n| n.source.is_some() || !n.children.is_empty())
+            .count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -350,13 +347,18 @@ impl SemanticsTree {
             id: SemanticsNodeId,
             px: f32,
             py: f32,
+            blocked: bool,
         ) -> Option<SemanticsNodeId> {
             let n = tree.get(id)?;
-            if !n.bounds.contains(px, py) {
+            let blocked = blocked
+                || n.source.clone().is_some_and(|source| {
+                    crate::runtime::with_rt_pub(|rt| rt.node(source).borrow().modifier.is_no_hit())
+                });
+            if blocked || !n.bounds.contains(px, py) {
                 return None;
             }
-            for c in &n.children {
-                if let Some(hit) = dfs(tree, *c, px, py) {
+            for c in n.children.iter().rev() {
+                if let Some(hit) = dfs(tree, *c, px, py, blocked) {
                     return Some(hit);
                 }
             }
@@ -364,7 +366,8 @@ impl SemanticsTree {
         }
         self.roots
             .iter()
-            .find_map(|r| dfs(self, *r, px, py))
+            .rev()
+            .find_map(|r| dfs(self, *r, px, py, false))
     }
 
     /// 深度优先遍历所有节点。
@@ -383,20 +386,28 @@ impl SemanticsTree {
     }
 
     /// 无障碍焦点管理（语义节点级，对齐 Compose `Focusable` semantics）。
-    pub fn set_focus(&mut self, id: SemanticsNodeId) {
-        self.focused = Some(id);
+    pub fn set_focus(&self, id: SemanticsNodeId) {
+        self.focused.set(Some(id));
     }
     pub fn focused(&self) -> Option<SemanticsNodeId> {
-        self.focused
+        self.focused.get()
     }
-    pub fn clear_focus(&mut self) {
-        self.focused = None;
+    pub fn clear_focus(&self) {
+        self.focused.set(None);
+    }
+
+    fn focus_source(&self) -> Option<NodeRef> {
+        self.focused().and_then(|id| self.get(id))?.source.clone()
     }
 
     /// 按焦点顺序移动（DFS 顺序，对齐无障碍线性导航）。
     pub fn focus_next(&mut self) -> Option<SemanticsNodeId> {
         let order = self.linear_order();
-        let next = match self.focused {
+        if order.is_empty() {
+            self.focused.set(None);
+            return None;
+        }
+        let next = match self.focused() {
             Some(cur) => order
                 .iter()
                 .position(|id| *id == cur)
@@ -404,7 +415,8 @@ impl SemanticsTree {
             None => Some(0),
         }?;
         let id = order[next];
-        self.focused = Some(id);
+        self.set_focus(id);
+        let _ = self.perform(id, SemanticsAction::Focus);
         Some(id)
     }
 
@@ -429,17 +441,90 @@ impl SemanticsTree {
         if !node.config.actions().contains(&action) {
             return Err(SemanticsError::ActionNotAvailable);
         }
+        let source = node
+            .action_sources
+            .get(&action)
+            .or(node.source.as_ref())
+            .ok_or(SemanticsError::NoSource)?;
         match action {
             SemanticsAction::Click => {
-                if let Some(src) = node.source {
-                    crate::layout::dispatch_click(src);
-                    return Ok(());
+                if crate::layout::dispatch_click(source.clone()) {
+                    Ok(())
+                } else {
+                    Err(SemanticsError::ActionFailed)
                 }
-                Err(SemanticsError::NoSource)
             }
-            SemanticsAction::Focus => Ok(()),
-            _ => Err(SemanticsError::ActionNotAvailable),
+            SemanticsAction::Focus => {
+                let owner = crate::runtime::with_rt_pub(|rt| rt.node(source.clone()).borrow().owner_scope);
+                self.focused.set(Some(id));
+                TREE.with(|tree| tree.borrow().focused.set(Some(id)));
+                if let Some(scope) = owner {
+                    crate::runtime::set_focus(scope);
+                } else {
+                    crate::runtime::clear_focus();
+                }
+                Ok(())
+            }
+            SemanticsAction::Scroll => {
+                let viewport = crate::runtime::with_rt_pub(|rt| {
+                    let __node_handle = rt.node(source.clone());
+                    let node = __node_handle.borrow();
+                    let scroll = node.scroll.as_ref()?;
+                    Some(if scroll.vertical {
+                        node.height
+                    } else {
+                        node.width
+                    })
+                });
+                let Some(viewport) = viewport else {
+                    return Err(SemanticsError::ActionFailed);
+                };
+                self.perform_scroll(id, viewport * 0.8)
+            }
+            SemanticsAction::SetText => Err(SemanticsError::MissingActionArgument),
+            SemanticsAction::LongClick => {
+                if crate::layout::dispatch_long_click(source.clone()) {
+                    Ok(())
+                } else {
+                    Err(SemanticsError::ActionFailed)
+                }
+            }
         }
+    }
+
+    /// 执行带参数的滚动动作（Compose `SemanticsActions.ScrollBy`）。
+    pub fn perform_scroll(&self, id: SemanticsNodeId, delta: f32) -> Result<(), SemanticsError> {
+        let node = self.get(id).ok_or(SemanticsError::NotFound)?;
+        if !node.config.actions().contains(&SemanticsAction::Scroll) {
+            return Err(SemanticsError::ActionNotAvailable);
+        }
+        let source = node
+            .action_sources
+            .get(&SemanticsAction::Scroll)
+            .or(node.source.as_ref())
+            .ok_or(SemanticsError::NoSource)?;
+        if crate::layout::dispatch_scroll(Some(source.clone()), delta) {
+            Ok(())
+        } else {
+            Err(SemanticsError::ActionFailed)
+        }
+    }
+
+    /// 执行文本替换动作（Compose `SemanticsActions.SetText`）。
+    pub fn perform_set_text(&self, id: SemanticsNodeId, text: &str) -> Result<(), SemanticsError> {
+        let node = self.get(id).ok_or(SemanticsError::NotFound)?;
+        if !node.config.actions().contains(&SemanticsAction::SetText) {
+            return Err(SemanticsError::ActionNotAvailable);
+        }
+        let source = node
+            .action_sources
+            .get(&SemanticsAction::SetText)
+            .or(node.source.as_ref())
+            .ok_or(SemanticsError::NoSource)?;
+        let state = crate::runtime::with_rt_pub(|rt| rt.node(source.clone()).borrow().text_value)
+            .ok_or(SemanticsError::ActionFailed)?;
+        state.set(text.to_string());
+        Ok(())
     }
 
     /// 导出 JSON 快照（供平台无障碍桥接消费，对齐 Compose SemanticsNode 序列化）。
@@ -469,7 +554,17 @@ impl SemanticsTree {
         out.push_str(&n.bounds.height.to_string());
         out.push_str("],\"props\":{");
         let mut first = true;
-        for name in ["contentDescription", "text", "testTag", "role", "selected", "checked", "disabled", "progress", "value"] {
+        for name in [
+            "contentDescription",
+            "text",
+            "testTag",
+            "role",
+            "selected",
+            "checked",
+            "disabled",
+            "progress",
+            "value",
+        ] {
             if let Some(v) = n.config.prop_debug(name) {
                 if !first {
                     out.push(',');
@@ -513,7 +608,9 @@ fn action_name(a: SemanticsAction) -> &'static str {
 }
 
 fn escape_json(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 fn placeholder_node(id: SemanticsNodeId) -> SemanticsNode {
@@ -521,6 +618,7 @@ fn placeholder_node(id: SemanticsNodeId) -> SemanticsNode {
         id,
         source: None,
         config: SemanticsConfig::new(),
+        action_sources: HashMap::new(),
         bounds: SemanticsBounds::default(),
         children: Vec::new(),
         parent: None,
@@ -532,6 +630,8 @@ pub enum SemanticsError {
     NotFound,
     ActionNotAvailable,
     NoSource,
+    ActionFailed,
+    MissingActionArgument,
 }
 
 /// 从视觉节点树构建语义树（对齐 Compose `SemanticsNode` 树的生成）。
@@ -539,19 +639,25 @@ pub enum SemanticsError {
 /// 属性来源优先级：显式 `Modifier.semantics` > 派生（clickable/scrollable/editable）> 绘制文本。
 /// 合并规则：`mergeDescendants` 把后代文本并入父 TEXT；`clearAndSetSemantics` 切断子树；
 /// `hidden` 节点及其子树不进入语义树。
-pub fn build_tree(root: NodeId) -> SemanticsTree {
+pub fn build_tree(root: NodeRef) -> SemanticsTree {
     // 先收集绘制文本（按 owner 节点归属），作为语义文本兜底来源。
-    let mut texts: HashMap<u32, String> = HashMap::new();
-    let (cmds, owners) = crate::layout::draw_tree_tagged(root);
+    let mut texts: HashMap<NodeRef, String> = HashMap::new();
+    let (cmds, owners) = crate::layout::draw_tree_tagged(root.clone());
     for (cmd, owner) in cmds.iter().zip(owners.iter()) {
         if let crate::layout::DrawCmd::Text { text, .. } = cmd {
-            texts.entry(*owner).or_default().push_str(text);
+            texts.entry(owner.clone()).or_default().push_str(text);
         }
     }
 
     let mut tree = SemanticsTree::new();
     let root_id = build_node(root, &texts, &mut tree, None);
     tree.set_roots(root_id.into_iter().collect());
+    let focused_source = TREE.with(|tree| tree.borrow().focus_source());
+    if let Some(source) = focused_source {
+        if let Some(node) = tree.nodes.iter().find(|node| node.source == Some(source.clone())) {
+            tree.set_focus(node.id);
+        }
+    }
     // 写入线程局部，供 `with_tree` / 平台桥接读取（对齐 Compose SemanticsOwner 持有当前树）。
     TREE.with(|t| *t.borrow_mut() = tree);
     with_tree(|t| clone_tree(t))
@@ -566,14 +672,29 @@ fn clone_tree(src: &SemanticsTree) -> SemanticsTree {
         }
     }
     dst.set_roots(src.roots().to_vec());
-    dst.focused = src.focused;
+    dst.focused.set(src.focused());
     dst
+}
+
+fn append_descendant_text(tree: &SemanticsTree, id: SemanticsNodeId, merged: &mut String) {
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    if let Some(text) = node.config.get(TEXT) {
+        if !merged.is_empty() && !text.is_empty() {
+            merged.push(' ');
+        }
+        merged.push_str(&text);
+    }
+    for child in &node.children {
+        append_descendant_text(tree, *child, merged);
+    }
 }
 
 /// 递归构建一个语义节点，返回其 id（None 表示该节点被隐藏）。
 fn build_node(
-    id: NodeId,
-    texts: &HashMap<u32, String>,
+    id: NodeRef,
+    texts: &HashMap<NodeRef, String>,
     tree: &mut SemanticsTree,
     parent: Option<SemanticsNodeId>,
 ) -> Option<SemanticsNodeId> {
@@ -582,20 +703,22 @@ fn build_node(
     tree.push(placeholder_node(sid));
 
     // 读视觉节点字段（组合期已完成布局）。
-    let (mod_elems, has_click, has_press, has_scroll, has_text_value, children_ids) =
+    let (mod_elems, has_click, has_long_click, has_scroll, has_text_value, has_focus, children_ids) =
         crate::runtime::with_rt_pub(|rt| {
-            let n = &rt.nodes[id.index()];
+            let __node_handle = rt.node(&id);
+            let n = __node_handle.borrow();
             (
                 n.modifier.elems.clone(),
                 n.on_click.is_some(),
-                n.on_press.is_some(),
+                n.on_long_click.is_some(),
                 n.scroll.is_some(),
                 n.text_value.is_some() || n.char_handler.is_some(),
+                n.key_handler.is_some(),
                 n.children.clone(),
             )
         });
     // 绝对边界单独取（node_absolute_bounds 内部也借 RUNTIME，不能嵌套）。
-    let bounds = crate::layout::node_absolute_bounds(id);
+    let bounds = crate::layout::node_absolute_bounds(id.clone());
 
     let mut config = SemanticsConfig::new();
     let mut hidden = false;
@@ -632,11 +755,14 @@ fn build_node(
     if has_click {
         config.add_action(SemanticsAction::Click);
     }
-    if has_press {
+    if has_long_click {
         config.add_action(SemanticsAction::LongClick);
     }
     if has_scroll {
         config.add_action(SemanticsAction::Scroll);
+    }
+    if has_focus {
+        config.add_action(SemanticsAction::Focus);
     }
     if has_text_value && !config.has("role") {
         config.set(ROLE, Role::TextField);
@@ -645,7 +771,7 @@ fn build_node(
     }
     // 绘制文本兜底（显式 contentDescription/text 优先）。
     if !config.has("contentDescription") && !config.has("text") {
-        if let Some(t) = texts.get(&(id.index() as u32)) {
+        if let Some(t) = texts.get(&id) {
             if !t.is_empty() {
                 config.set(TEXT, t.clone());
             }
@@ -656,29 +782,34 @@ fn build_node(
     let mut children = Vec::new();
     if !clear {
         for c in &children_ids {
-            if let Some(cid) = build_node(*c, texts, tree, Some(sid)) {
+            if let Some(cid) = build_node(c.id(), texts, tree, Some(sid)) {
                 children.push(cid);
             }
         }
     }
 
-    // mergeDescendants：把后代文本合并进父 TEXT（Compose 语义合并规则）。
+    // mergeDescendants：合并属性、文本和动作；动作仍路由到最初声明的视觉节点。
+    let mut action_sources = HashMap::new();
     if merge {
         let mut merged = config.get(TEXT).unwrap_or_default();
         for c in &children {
-            if let Some(child) = tree.get(*c) {
-                if let Some(t) = child.config.get(TEXT) {
-                    if !merged.is_empty() {
-                        merged.push(' ');
+            let (child_config, child_sources) = {
+                let child = &tree.nodes[c.0 as usize];
+                (child.config.clone(), child.action_sources.clone())
+            };
+            append_descendant_text(tree, *c, &mut merged);
+            for action in child_config.actions() {
+                if !config.actions().contains(action) {
+                    if let Some(source) = child_sources.get(action) {
+                        action_sources.insert(*action, source.clone());
                     }
-                    merged.push_str(&t);
                 }
             }
+            config.merge_from(&child_config);
         }
         if !merged.is_empty() {
             config.set(TEXT, merged);
         }
-        // 合并后后代不再单独出现在语义树（对齐 Compose merge）：清掉其 source 与子树。
         for c in &children {
             if let Some(child) = tree.nodes.get_mut(c.0 as usize) {
                 child.source = None;
@@ -689,11 +820,16 @@ fn build_node(
         children.clear();
     }
 
+    for action in config.actions() {
+        action_sources.entry(*action).or_insert(id.clone());
+    }
+
     // 写回节点。
     let node = SemanticsNode {
         id: sid,
         source: Some(id),
         config,
+        action_sources,
         bounds,
         children,
         parent,

@@ -18,14 +18,14 @@ fn text_names(cmds: &[DrawCmd]) -> Vec<String> {
 #[test]
 fn bar_chart_labels_values() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let labels = vec!["A".into(), "B".into(), "C".into(), "D".into(), "E".into()];
             BarChart(&[12.0, 28.0, 18.0, 34.0, 22.0], &labels, Modifier::new());
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(300.0, 220.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(300.0, 220.0));
     let names = text_names(&draw_tree(root));
     assert!(names.iter().any(|t| t == "34"), "柱顶应标最大值 34: {names:?}");
     assert!(names.iter().any(|t| t == "A"), "x 轴应含标签 A: {names:?}");
@@ -34,13 +34,13 @@ fn bar_chart_labels_values() {
 #[test]
 fn line_chart_composes() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             LineChart(&[4.0, 9.0, 6.0, 14.0, 11.0, 18.0], Modifier::new());
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(300.0, 220.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(300.0, 220.0));
     let cmds = draw_tree(root);
     assert!(!cmds.is_empty(), "折线图应产生绘制指令");
     // 面积填充 → FillPath 指令存在
@@ -53,7 +53,7 @@ fn line_chart_composes() {
 #[test]
 fn pie_chart_percent_and_legend() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let pal = vec![
@@ -70,7 +70,7 @@ fn pie_chart_percent_and_legend() {
             );
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(200.0, 260.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(200.0, 260.0));
     let names = text_names(&draw_tree(root));
     assert!(names.iter().any(|t| t == "35%"), "饼图应标最大占比 35%: {names:?}");
     assert!(names.iter().any(|t| t == "Alpha"), "饼图应含图例 Alpha: {names:?}");

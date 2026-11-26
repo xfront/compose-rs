@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use compose::animation::{animate_float_as_state, request_anim_frames, Tween};
 use compose::foundation::Color;
-use compose::gesture::{detect_tap_gestures, register, tap_config, unregister};
+use compose::gesture::{detect_tap_gestures, register, tap_config, unregister_key};
+use compose::layout::{node_key_of, resolve_node_key_of};
 use compose::layout::{
     add_node, node_abs_rect, Alignment, Arrangement, Box, Canvas, Clickable, Column,
     CrossAxisAlignment, DrawBuilder, Modifier, Policy, Row, TextStyle, hoverable,
@@ -1356,7 +1357,7 @@ fn VideoProgress(controller: VideoPlayerController, modifier: Modifier) {
     let draw_cmds = controller.cmds.clone();
     let draw_info = controller.info.clone();
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let pos = draw_cmds.position_us.load(Ordering::Relaxed);
             let dur = draw_info.lock().unwrap().as_ref().map(|i| i.duration_us).unwrap_or(0);
             let r = h * 0.5;
@@ -1372,11 +1373,13 @@ fn VideoProgress(controller: VideoPlayerController, modifier: Modifier) {
         }));
     });
     let c_tap = controller.clone();
+    let key = node_key_of(id.clone());
     register(
-        id.index() as u32,
+        id,
         Box::new(detect_tap_gestures(tap_config(
             move |gx, _| {
-                let (nx, _, nw, _) = node_abs_rect(id);
+                let Some(live) = resolve_node_key_of(key) else { return };
+                let (nx, _, nw, _) = node_abs_rect(live);
                 let ratio = ((gx - nx) / nw.max(1.0)).clamp(0.0, 1.0);
                 let dur = c_tap.duration_us();
                 if dur > 0 {
@@ -1387,8 +1390,7 @@ fn VideoProgress(controller: VideoPlayerController, modifier: Modifier) {
             |_, _| {},
         ))),
     );
-    let node_key = id.index() as u64;
-    disposable_effect(node_key).on_dispose(move || unregister(node_key as u32));
+    disposable_effect(key.as_u64()).on_dispose(move || unregister_key(key));
 }
 
 /// 传输控制条：播放/暂停、首尾、±5 秒、进度条、状态文本。

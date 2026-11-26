@@ -15,18 +15,18 @@ use compose::runtime::{Composer, Composition, Recomposer, mutableStateOf};
 use compose_material::{InputBackspace, InputChar, OtpInput};
 
 fn setup() -> (
-    compose::layout::NodeId,
+    compose::layout::NodeRef,
     compose::runtime::MutableState<String>,
 ) {
     let root = create_root_node(Alignment::TopStart);
     let code = mutableStateOf(String::new());
     let c2 = code;
-    Composition::new(root).set_content(move || {
+    Composition::new(root.clone()).set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OtpInput(c2, 4, Modifier::new());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 200.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 200.0));
     (root, code)
 }
 
@@ -36,7 +36,7 @@ fn cell_center(i: usize) -> f32 {
 }
 
 /// 通过主色边框（line≈2）判定聚焦格下标。
-fn focused_box(root: compose::layout::NodeId, primary: compose::foundation::Color) -> usize {
+fn focused_box(root: compose::layout::NodeRef, primary: compose::foundation::Color) -> usize {
     for c in draw_tree(root) {
         if let DrawCmd::StrokeRRect { x, color, line, .. } = c {
             if color == primary && (line - 2.0).abs() < 0.5 {
@@ -47,15 +47,15 @@ fn focused_box(root: compose::layout::NodeId, primary: compose::foundation::Colo
     panic!("应存在主色边框的聚焦格");
 }
 
-fn click_cell(root: compose::layout::NodeId, i: usize) {
+fn click_cell(root: compose::layout::NodeRef, i: usize) {
     let x = cell_center(i);
-    let (target, _, _) = hit_test(root, x, 30.0).expect("应命中格子");
+    let (target, _, _) = hit_test(root.clone(), x, 30.0).expect("应命中格子");
     assert!(dispatch_click_at(target, x, 30.0), "点击应被消费");
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 200.0));
 }
 
-fn recomp(root: compose::layout::NodeId) {
+fn recomp(root: compose::layout::NodeRef) {
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 200.0));
 }
@@ -65,26 +65,26 @@ fn otp_caret_advances_and_supports_positional_edit() {
     let (root, code) = setup();
     let primary = ColorScheme::light().primary;
 
-    click_cell(root, 0);
-    assert_eq!(focused_box(root, primary), 0);
+    click_cell(root.clone(), 0);
+    assert_eq!(focused_box(root.clone(), primary), 0);
 
     // 输入一位 → 光标自动前移到第二格
     InputChar('7');
-    recomp(root);
+    recomp(root.clone());
     assert_eq!(code.read_clone(), "7");
-    assert_eq!(focused_box(root, primary), 1);
+    assert_eq!(focused_box(root.clone(), primary), 1);
 
     // 再输两位，共 3 位
     InputChar('8');
     InputChar('9');
-    recomp(root);
+    recomp(root.clone());
     assert_eq!(code.read_clone(), "789");
 
     // 点击第 1 格（已有 '7'）→ 定位改写
-    click_cell(root, 0);
-    assert_eq!(focused_box(root, primary), 0);
+    click_cell(root.clone(), 0);
+    assert_eq!(focused_box(root.clone(), primary), 0);
     InputChar('1');
-    recomp(root);
+    recomp(root.clone());
     assert_eq!(code.read_clone(), "189", "应改写第 1 位而非追加");
 
     // 退格：删除选中位（此时焦点已前移到第 1 格 '8'）

@@ -496,14 +496,14 @@ fn dock_layout_composes_and_renders_tree() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let cmds = draw_tree(root);
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let cmds = draw_tree(root.clone());
     let vals = text_values(&cmds);
     assert!(!cmds.is_empty(), "应产生绘制命令");
     assert!(vals.iter().any(|t| t.contains("Alpha")), "左标签应渲染: {vals:?}");
@@ -532,18 +532,18 @@ fn dock_layout_recomposes_after_docking() {
     let state = dock_state(DockModel::new(DockNode::tabs(&[a])));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     // 组合外改状态 → 重组 → 新面板应出现在绘制树里。
     state.dock(b, Some(a), DockDirection::Center, 0.5);
     compose::runtime::Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let vals = text_values(&draw_tree(root));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let vals = text_values(&draw_tree(root.clone()));
     assert!(vals.iter().any(|t| t.contains("One")), "原标签应保留: {vals:?}");
     assert!(vals.iter().any(|t| t.contains("Two")), "合并后的新标签应出现: {vals:?}");
     std::mem::forget(comp);
@@ -567,29 +567,29 @@ fn dragging_tab_to_panel_center_merges_group() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // 右半区标签头（根 400 宽、0.5 分割 → 右侧从 ~202 开始）。
     let (sx, sy) = (225.0, 15.0);
-    let hit = hit_test(root, sx, sy).expect("应命中右侧标签头");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中右侧标签头");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
     // 拖到左半区中心（中心区 → 合并成标签组）。
     let (dx, dy) = (90.0, 150.0);
     assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global(), "抬起应提交拖放");
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     let r = state.model().root.expect("树不应为空");
     assert_eq!(
@@ -599,7 +599,7 @@ fn dragging_tab_to_panel_center_merges_group() {
         r
     );
     assert_eq!(r.collect_ids().len(), 2, "面板不能丢失或重复");
-    let vals = text_values(&draw_tree(root));
+    let vals = text_values(&draw_tree(root.clone()));
     assert!(vals.iter().any(|t| t == "Left"), "合并后仍显示 Left 标签: {vals:?}");
     assert!(vals.iter().any(|t| t == "Right"), "合并后应显示 Right 标签: {vals:?}");
     std::mem::forget(comp);
@@ -621,17 +621,17 @@ fn dragging_to_container_edge_docks_at_root() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // 右半区标签头（复用已验证能命中的坐标）。
     let (sx, sy) = (225.0, 15.0);
-    let hit = hit_test(root, sx, sy).expect("应命中右侧标签头");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中右侧标签头");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
 
@@ -641,10 +641,10 @@ fn dragging_to_container_edge_docks_at_root() {
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
     assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // 外层边格必须真的画在容器边缘（组合期若读未 place 的 ROOT_NODE 会整组漏画）。
-    let cmds = draw_tree(root);
+    let cmds = draw_tree(root.clone());
     let west_drawn = cmds.iter().any(|c| match c {
         DrawCmd::FillRRect { x, y, w, h, radius, .. } => {
             (x - west.0).abs() < 1.0
@@ -659,7 +659,7 @@ fn dragging_to_container_edge_docks_at_root() {
 
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global(), "抬起应提交拖放");
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
 
@@ -699,13 +699,13 @@ fn outer_edge_guide_hugs_container_and_docks_east() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     let edges = dock_outer_guides((0.0, 0.0, 400.0, 300.0));
     let east = edges.iter().find(|(d, _)| *d == DockDirection::East).unwrap().1;
@@ -716,16 +716,16 @@ fn outer_edge_guide_hugs_container_and_docks_east() {
     );
 
     let (sx, sy) = (225.0, 15.0); // 复用已验证能命中的右侧标签头，源为右半组 b
-    let hit = hit_test(root, sx, sy).expect("应命中右侧标签头");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中右侧标签头");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
     let (dx, dy) = (east.0 + east.2 / 2.0, east.1 + east.3 / 2.0);
     assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global(), "抬起应提交拖放");
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
 
@@ -761,13 +761,13 @@ fn outer_edge_guides_use_container_rect_not_viewport() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size().offset(0.0, 60.0));
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // DockLayout 下移 60：内容区 = (0,60,400,300)；其外层西格中心 y = 60+150 = 210，
     // 而视口西格中心 y = 150 —— 两者可区分。
@@ -783,16 +783,16 @@ fn outer_edge_guides_use_container_rect_not_viewport() {
 
     // 右半标签头随 DockLayout 下移：原 (225,15) → (225,75)。
     let (sx, sy) = (225.0, 75.0);
-    let hit = hit_test(root, sx, sy).expect("应命中右侧标签头");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中右侧标签头");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
     assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // 绘制出的外层西格应位于内容区中线（≈west），而不是视口中线（≈viewport_west）。
-    let cmds = draw_tree(root);
+    let cmds = draw_tree(root.clone());
     let drawn = cmds.iter().any(|c| match c {
         DrawCmd::FillRRect { x, y, w, h, radius, .. } => {
             (x - west.0).abs() < 1.0 && (y - west.1).abs() < 1.0
@@ -995,14 +995,14 @@ fn bottom_tab_preference_renders_tabs_below_content() {
     let state = dock_state(DockModel::new(DockNode::tabs(&[body])));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let texts = text_values(&draw_tree(root));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let texts = text_values(&draw_tree(root.clone()));
     let content_at = texts.iter().position(|t| t == "BODY_CONTENT");
     let tab_at = texts.iter().position(|t| t == "BODY");
     assert!(content_at.is_some() && tab_at.is_some(), "内容与标签都应绘制: {texts:?}");
@@ -1024,14 +1024,14 @@ fn top_tab_preference_renders_tabs_above_content() {
     let state = dock_state(DockModel::new(DockNode::tabs(&[body])));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let texts = text_values(&draw_tree(root));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let texts = text_values(&draw_tree(root.clone()));
     let content_at = texts.iter().position(|t| t == "TOP_CONTENT");
     let tab_at = texts.iter().position(|t| t == "TOPDOC");
     assert!(content_at.is_some() && tab_at.is_some(), "内容与标签都应绘制: {texts:?}");
@@ -1058,14 +1058,14 @@ fn tab_dropdown_lists_all_group_panels_and_switches() {
     let state = dock_state(DockModel::new(DockNode::tabs(&ids)));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // 初始无下拉
     assert_eq!(state.tab_dropdown(), None);
@@ -1073,8 +1073,8 @@ fn tab_dropdown_lists_all_group_panels_and_switches() {
     state.open_tab_dropdown(ids[0], 40.0, 40.0);
     assert_eq!(state.tab_dropdown(), Some((ids[0], 40.0, 40.0)));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let texts = text_values(&draw_tree(root));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let texts = text_values(&draw_tree(root.clone()));
     for i in 0..3 {
         assert!(
             texts.iter().any(|t| t.contains(&format!("Tab{i}"))),
@@ -1087,9 +1087,9 @@ fn tab_dropdown_lists_all_group_panels_and_switches() {
     state.switch_tab(ids[2]);
     state.close_tab_dropdown();
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     assert_eq!(state.tab_dropdown(), None);
-    let texts2 = text_values(&draw_tree(root));
+    let texts2 = text_values(&draw_tree(root.clone()));
     assert!(!texts2.iter().any(|t| t.starts_with('✓')), "关闭后浮层应消失: {texts2:?}");
     assert_eq!(state.model().root.as_ref().unwrap().active_panel(), Some(ids[2]));
 
@@ -1164,7 +1164,7 @@ fn tab_dropdown_anchors_at_global_pointer_not_layout_center() {
     let state = dock_state(DockModel::new(DockNode::tabs(&ids)));
     set_viewport(1000.0, 600.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -1176,8 +1176,8 @@ fn tab_dropdown_anchors_at_global_pointer_not_layout_center() {
     let open_at = |st: DockState, lead: u64, x: f32, y: f32| {
         st.open_tab_dropdown(lead, x, y);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(1000.0, 600.0));
-        dropdown_panel_rect(&draw_tree(root))
+        perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
+        dropdown_panel_rect(&draw_tree(root.clone()))
     };
 
     // 右上角标签组点「▼」：浮层宽 200，右缘贴视口右侧 → x = 1000-4-200 = 796。
@@ -1228,7 +1228,7 @@ fn dock_surfaces_follow_liquid_glass_toggle() {
     )));
     set_viewport(1000.0, 600.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -1237,8 +1237,8 @@ fn dock_surfaces_follow_liquid_glass_toggle() {
     });
     let settle = || {
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(1000.0, 600.0));
-        draw_tree(root)
+        perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
+        draw_tree(root.clone())
     };
 
     // 关闭态：不透明底色，无玻璃命令。
@@ -1293,7 +1293,7 @@ fn dock_surfaces_follow_liquid_glass_toggle() {
     state.close_tab_dropdown();
     let _ = settle();
     set_last_pointer_global(50.0, 15.0);
-    let hit = hit_test(root, 50.0, 15.0).expect("应命中左侧标签头");
+    let hit = hit_test(root.clone(), 50.0, 15.0).expect("应命中左侧标签头");
     assert!(
         dispatch_secondary_click_at(hit.0, 50.0, 15.0),
         "右键应被 dock 标签头消费"
@@ -1336,7 +1336,7 @@ fn dock_glass_covers_floating_window_edge_strips_and_peek() {
     )));
     set_viewport(1000.0, 600.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -1345,8 +1345,8 @@ fn dock_glass_covers_floating_window_edge_strips_and_peek() {
     });
     let settle = || {
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(1000.0, 600.0));
-        draw_tree(root)
+        perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
+        draw_tree(root.clone())
     };
 
     // 先组合一次让 GROUP_RECTS 有几何（nearest_edge_for 需要）。
@@ -1360,8 +1360,8 @@ fn dock_glass_covers_floating_window_edge_strips_and_peek() {
     let mut cmds = settle();
     for _ in 0..24 {
         compose::runtime::advance_frame(1.0 / 60.0);
-        perform_layout(root, Constraints::tight(1000.0, 600.0));
-        cmds = draw_tree(root);
+        perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
+        cmds = draw_tree(root.clone());
     }
     let panels = glass_panels(&cmds);
     assert!(
@@ -1424,16 +1424,16 @@ fn middle_click_closes_tab() {
     let state = dock_state(DockModel::new(two_pane_tree(a, b)));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     // 右半区标签头。
     let (sx, sy) = (225.0, 15.0);
-    let hit = hit_test(root, sx, sy).expect("应命中右侧标签头");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中右侧标签头");
     set_last_pointer_global(sx, sy);
     assert!(
         compose::layout::dispatch_middle_click_at(hit.0),
@@ -1457,16 +1457,16 @@ fn esc_cancels_splitter_drag_and_restores_ratio() {
     let state = dock_state(DockModel::new(two_pane_tree(a, b)));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(state, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     // 根分割条（垂直缝；0.4 比例 → x≈158.4..162.4）。
     let (sx, sy) = (160.0, 150.0);
-    let hit = hit_test(root, sx, sy).expect("应命中分割条");
+    let hit = hit_test(root.clone(), sx, sy).expect("应命中分割条");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起分割拖拽");
     assert_eq!(
@@ -1477,7 +1477,7 @@ fn esc_cancels_splitter_drag_and_restores_ratio() {
     // 拖到 x=300 → 比例 ~0.75。
     assert!(drag_2d_move_global(300.0, 150.0));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     let dragged = match state.model().root.unwrap() {
         DockNode::Split { proportion, .. } => proportion,
         _ => panic!("根应为 Split"),
@@ -1519,7 +1519,7 @@ fn bottom_panel_auto_hide_uses_bottom_edge() {
     )));
     set_viewport(800.0, 600.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -1527,7 +1527,7 @@ fn bottom_panel_auto_hide_uses_bottom_edge() {
         });
     });
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     // GROUP_RECTS 已由上面这帧组合填充；与真实点击回调处于同一上下文。
     state.toggle_auto_hide(ids[1]);
     let hidden = state.model().hidden;
@@ -1539,8 +1539,8 @@ fn bottom_panel_auto_hide_uses_bottom_edge() {
         hidden[0].edge
     );
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(800.0, 600.0));
-    let strips: Vec<(f32, f32, f32, f32)> = draw_tree(root)
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
+    let strips: Vec<(f32, f32, f32, f32)> = draw_tree(root.clone())
         .iter()
         .filter_map(|c| match c {
             DrawCmd::FillRect { x, y, w, h, .. } if *w > 700.0 && *h < 60.0 => {
@@ -1614,15 +1614,15 @@ fn side_strip_full_height_and_content_shrinks() {
 
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let cmds = draw_tree(root);
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let cmds = draw_tree(root.clone());
 
     // 1) 边条全高（30×300，不因底部停靠面板而缩短）。
     let strips: Vec<(f32, f32, f32, f32)> = cmds
@@ -1691,7 +1691,7 @@ fn tab_position_follows_current_dock_edge() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -1700,8 +1700,8 @@ fn tab_position_follows_current_dock_edge() {
     });
     let settle = || {
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(400.0, 300.0));
-        text_values(&draw_tree(root))
+        perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+        text_values(&draw_tree(root.clone()))
     };
     let tab_is_below = |texts: &[String], title: &str, body: &str| {
         let t = texts.iter().position(|s| s == title).expect("标签文本应绘制");
@@ -1754,22 +1754,22 @@ fn bottom_tab_drag_to_left_edge_docks_full_height_panel() {
     ));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let (tx, ty) = draw_tree(root)
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let (tx, ty) = draw_tree(root.clone())
         .iter()
         .find_map(|c| match c {
             DrawCmd::Text { text, x, y, .. } if text == "P1" => Some((x + 8.0, y + 8.0)),
             _ => None,
         })
         .expect("底部标签应绘制");
-    let (target, lx, ly) = hit_test(root, tx, ty).expect("底部标签应可命中");
+    let (target, lx, ly) = hit_test(root.clone(), tx, ty).expect("底部标签应可命中");
     set_last_pointer_global(tx, ty);
     assert!(dispatch_press_down(target, lx, ly), "按下底部标签应起手势");
 
@@ -1777,10 +1777,10 @@ fn bottom_tab_drag_to_left_edge_docks_full_height_panel() {
     let (dx, dy) = (4.0, ty);
     assert!(drag_2d_move_global(dx, dy), "移动应被拖拽会话消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global(), "抬起应提交");
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
 
@@ -1842,14 +1842,14 @@ fn bottom_tabs_split_side_by_side_with_tabs_on_top() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     // 文档组几何 = 根的上 70%；其内层 West 指南在上半区。
     let inner = compose_material::dock_inner_guides((0.0, 0.0, 400.0, 210.0));
     let west = inner
@@ -1860,7 +1860,7 @@ fn bottom_tabs_split_side_by_side_with_tabs_on_top() {
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
 
     // 源标签「P1」在底边条上（BottomAlways）。
-    let (tx, ty) = draw_tree(root)
+    let (tx, ty) = draw_tree(root.clone())
         .iter()
         .find_map(|c| match c {
             DrawCmd::Text { text, x, y, .. } if text == "P1" => Some((x + 8.0, y + 8.0)),
@@ -1868,17 +1868,17 @@ fn bottom_tabs_split_side_by_side_with_tabs_on_top() {
         })
         .expect("P1 标签应绘制在底边");
     assert!(ty > 210.0, "P1 标签应在底边: {ty}");
-    let (target, lx, ly) = hit_test(root, tx, ty).expect("标签应可命中");
+    let (target, lx, ly) = hit_test(root.clone(), tx, ty).expect("标签应可命中");
     set_last_pointer_global(tx, ty);
     assert!(dispatch_press_down(target, lx, ly));
     assert!(drag_2d_move_global(dx, dy));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global());
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     let tree = state.model().root.expect("布局应存在");
     // 根仍为上/下；上半区应变成左右两个面板。
@@ -1896,7 +1896,7 @@ fn bottom_tabs_split_side_by_side_with_tabs_on_top() {
     assert!(left_ids.contains(&p1), "P1 应拖到左侧: {tree:?}");
     assert!(right_ids.contains(&doc), "DOC 应仍在右侧: {tree:?}");
     // P2 留在底边；被拖出的 P1 标签应回到上方。
-    let cmds = draw_tree(root);
+    let cmds = draw_tree(root.clone());
     let texts = text_values(&cmds);
     assert!(texts.iter().any(|t| t == "P2"), "底边组应保留 P2");
     let p1_y = cmds.iter().find_map(|c| match c {
@@ -1940,17 +1940,17 @@ fn dragging_tab_bar_blank_area_moves_whole_group() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     // 空白区：底边标签条上、标签右侧（避开箭头/图钉按钮）。
     let (tx, ty) = (240.0, 285.0);
-    let (target, lx, ly) = hit_test(root, tx, ty).expect("标签条空白区应可命中");
+    let (target, lx, ly) = hit_test(root.clone(), tx, ty).expect("标签条空白区应可命中");
     set_last_pointer_global(tx, ty);
     assert!(dispatch_press_down(target, lx, ly), "空白区按下应起整组拖拽");
 
@@ -1963,10 +1963,10 @@ fn dragging_tab_bar_blank_area_moves_whole_group() {
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
     assert!(drag_2d_move_global(dx, dy));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global());
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
 
@@ -2019,18 +2019,18 @@ fn dragging_panel_body_does_not_start_drag() {
     )));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     // 底部面板主体内容区空白（标签条在底边，内容区在其上方）。
     let (tx, ty) = (240.0, 250.0);
-    let (target, lx, ly) = hit_test(root, tx, ty).expect("面板主体空白应可命中");
+    let (target, lx, ly) = hit_test(root.clone(), tx, ty).expect("面板主体空白应可命中");
     set_last_pointer_global(tx, ty);
     // 内容区没有 on_click/on_press：dispatch 不会登记为可拖拽按压。
     let pressed = dispatch_press_down(target, lx, ly);
@@ -2080,22 +2080,22 @@ fn same_group_tab_drag_to_bar_end_splits_side_by_side() {
     let state = dock_state(DockModel::new(DockNode::tabs(&[a, b])));
     set_viewport(400.0, 300.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    let (sx, sy) = draw_tree(root)
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    let (sx, sy) = draw_tree(root.clone())
         .iter()
         .find_map(|c| match c {
             DrawCmd::Text { text, x, y, .. } if text == "P1" => Some((x + 8.0, y + 8.0)),
             _ => None,
         })
         .expect("P1 标签应绘制");
-    let (target, lx, ly) = hit_test(root, sx, sy).expect("标签应可命中");
+    let (target, lx, ly) = hit_test(root.clone(), sx, sy).expect("标签应可命中");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(target, lx, ly));
 
@@ -2103,7 +2103,7 @@ fn same_group_tab_drag_to_bar_end_splits_side_by_side() {
     let (dx, dy) = (350.0, sy);
     assert!(drag_2d_move_global(dx, dy));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     let guide = state.drag().guide;
     assert!(
         matches!(guide, Some(compose_material::DockGuide::Inner { dir: DockDirection::East, .. })),
@@ -2111,9 +2111,9 @@ fn same_group_tab_drag_to_bar_end_splits_side_by_side() {
     );
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global());
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     let tree = state.model().root.expect("布局应存在");
     let (l, r) = match &tree {
@@ -2127,7 +2127,7 @@ fn same_group_tab_drag_to_bar_end_splits_side_by_side() {
     assert_eq!(r.len(), 1);
     assert!(l.contains(&b) && r.contains(&a), "P1 应拆到右侧、P2 留左侧: {tree:?}");
     // 拆开后两组都离开底边 ⇒ 标签回到上方。
-    let cmds = draw_tree(root);
+    let cmds = draw_tree(root.clone());
     let p1_y = cmds.iter().find_map(|c| match c {
         DrawCmd::Text { text, y, .. } if text == "P1" => Some(*y),
         _ => None,
@@ -2173,28 +2173,28 @@ fn nested_bottom_group_tab_splits_in_place() {
     )));
     set_viewport(1000.0, 600.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let st = state;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             DockLayout(st, Modifier::new().fill_max_size());
         });
     });
-    perform_layout(root, Constraints::tight(1000.0, 600.0));
-    let (sx, sy) = draw_tree(root)
+    perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
+    let (sx, sy) = draw_tree(root.clone())
         .iter()
         .find_map(|c| match c {
             DrawCmd::Text { text, x, y, .. } if text == "P1" => Some((x + 8.0, y + 8.0)),
             _ => None,
         })
         .expect("P1 标签应绘制");
-    let (target, lx, ly) = hit_test(root, sx, sy).expect("标签应可命中");
+    let (target, lx, ly) = hit_test(root.clone(), sx, sy).expect("标签应可命中");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(target, lx, ly));
     let (dx, dy) = (900.0, sy);
     assert!(drag_2d_move_global(dx, dy));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(1000.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
     let guide = state.drag().guide;
     assert!(
         matches!(guide, Some(compose_material::DockGuide::Inner { dir: DockDirection::East, .. })),
@@ -2203,11 +2203,11 @@ fn nested_bottom_group_tab_splits_in_place() {
 
     set_last_pointer_global(dx, dy);
     assert!(drag_2d_end_global());
-    dispatch_press_up(hit_test(root, dx, dy), dx, dy);
+    dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(1000.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
 
-    let p1_y = draw_tree(root)
+    let p1_y = draw_tree(root.clone())
         .iter()
         .find_map(|c| match c {
             DrawCmd::Text { text, y, .. } if text == "P1" => Some(*y),

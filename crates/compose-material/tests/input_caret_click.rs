@@ -14,19 +14,19 @@ use compose_material::{InputBackspace, InputChar, TextField};
 fn setup(
     text: &str,
 ) -> (
-    compose::layout::NodeId,
+    compose::layout::NodeRef,
     compose::runtime::MutableState<String>,
 ) {
     let root = create_root_node(Alignment::TopStart);
     let value = mutableStateOf(text.to_string());
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let v2 = value;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             TextField(v2, "type…", Modifier::new().fill_max_width());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 200.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 200.0));
     (root, value)
 }
 
@@ -35,13 +35,13 @@ fn setup(
 /// 每轮先 `advance_frame` 泵帧驱动：聚焦字段的 `caret_blink_driver` 会把该节点连同祖先链
 /// 标为绘制失效，绘制闭包才会重跑并重新采样闪烁相位——与生产帧循环同一通路。无头测试若
 /// 不泵帧，增量绘制缓存会把首帧采到的相位冻结（亮/灭全看第一次采样撞到哪一半）。
-fn caret_x(root: compose::layout::NodeId, primary: Color) -> Option<f32> {
+fn caret_x(root: compose::layout::NodeRef, primary: Color) -> Option<f32> {
     let deadline = Instant::now() + Duration::from_millis(1300);
     loop {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(400.0, 200.0));
-        for c in draw_tree(root) {
+        perform_layout(root.clone(), Constraints::tight(400.0, 200.0));
+        for c in draw_tree(root.clone()) {
             if let DrawCmd::FillRect { x, w, h, color, .. } = c {
                 if (w - 2.0).abs() < 0.01 && h > 5.0 && color == primary {
                     return Some(x);
@@ -55,8 +55,10 @@ fn caret_x(root: compose::layout::NodeId, primary: Color) -> Option<f32> {
     }
 }
 
-fn click_at(root: compose::layout::NodeId, x: f32) {
-    let (t, _, _) = hit_test(root, x, 22.0).expect("应命中输入框");
+fn click_at(root: compose::layout::NodeRef, x: f32) {
+    // TextField 将 400ms 内的连续点击视为双击；光标定位用例必须排除全选替换。
+    std::thread::sleep(Duration::from_millis(410));
+    let (t, _, _) = hit_test(root.clone(), x, 22.0).expect("应命中输入框");
     assert!(dispatch_click_at(t, x, 22.0), "点击应被消费");
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 200.0));
@@ -68,11 +70,11 @@ fn click_positions_caret_between_chars() {
     let primary = ColorScheme::light().primary;
 
     // 点击最左（'a' 之前）→ 光标索引 0
-    click_at(root, 14.0);
-    let at0 = caret_x(root, primary);
+    click_at(root.clone(), 14.0);
+    let at0 = caret_x(root.clone(), primary);
     // 点击靠右（末尾）→ 光标索引 4
-    click_at(root, 200.0);
-    let at_end = caret_x(root, primary);
+    click_at(root.clone(), 200.0);
+    let at_end = caret_x(root.clone(), primary);
     println!("caret@0={at0:?} caret@end={at_end:?}");
     assert!(at0.is_some() && at_end.is_some(), "两处都应显示光标");
     assert!(

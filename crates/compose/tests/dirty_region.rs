@@ -6,6 +6,7 @@
 //!
 //! 计数口径：Leaf 的绘制闭包既在测量期被 probe 执行一次，也在绘制期执行一次，
 //! 故 `hits` 同时反映「布局是否递归」与「绘制是否重跑」。
+use std::cell::RefCell;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,7 +14,7 @@ use std::rc::Rc;
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
     add_node, create_root_node, draw_tree_tagged, invalidate_draw_node, perform_layout,
-    scene_changed, scene_is_clean, Alignment, DrawBuilder, Modifier, NodeId, Policy,
+    scene_changed, scene_is_clean, Alignment, DrawBuilder, Modifier, NodeRef, Policy,
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{mutableStateOf, with_rt_pub, Composition, Recomposer};
@@ -27,16 +28,16 @@ fn vp() -> Constraints {
 
 /// 场景：一个 Leaf 节点，填充色由状态 `v` 决定（0 白 / 1 黑）。
 struct Scene {
-    root: NodeId,
-    leaf: Rc<Cell<Option<NodeId>>>,
+    root: NodeRef,
+    leaf: Rc<RefCell<Option<NodeRef>>>,
     hits: Rc<Cell<u32>>,
     v: compose::runtime::MutableState<i32>,
 }
 
 fn build() -> Scene {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
-    let leaf = Rc::new(Cell::new(None::<NodeId>));
+    let comp = Composition::new(root.clone());
+    let leaf = Rc::new(RefCell::new(None::<NodeRef>));
     let hits = Rc::new(Cell::new(0u32));
     let v = mutableStateOf(0i32);
     let (leaf_c, hits_c) = (leaf.clone(), hits.clone());
@@ -47,10 +48,10 @@ fn build() -> Scene {
         MaterialTheme(ColorScheme::light(), move || {
             let n = v.get(); // 组合期读取 → 建立依赖，set 时定向重组本作用域
             let id = add_node(Policy::Leaf, Modifier::new().size(200.0, 100.0));
-            leaf_c.set(Some(id));
+            *leaf_c.borrow_mut() = Some(id.clone());
             let h = hits_c.clone();
             with_rt_pub(|rt| {
-                rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hh| {
+                id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hh| {
                     h.set(h.get() + 1);
                     let color = if n == 0 { Color::WHITE } else { Color::BLACK };
                     b.fill_rect(x, y, w, hh, color);
@@ -66,12 +67,12 @@ fn build() -> Scene {
 /// 需两轮是因为首帧 `last_geo` 为空，`place_node` 会把全树判为「几何变化」并重新标脏，
 /// 第二轮才因几何相等而清脏；此后空闲帧的 `perform_layout` 才走根不脏的早返回。
 fn settle(s: &Scene) {
-    perform_layout(s.root, vp());
-    let _ = draw_tree_tagged(s.root);
+    perform_layout(s.root.clone(), vp());
+    let _ = draw_tree_tagged(s.root.clone());
     // 首绘的输出对缓存而言是「新增」，会向上传播失效 → 再绘一轮排空绘制标记。
-    let _ = draw_tree_tagged(s.root);
-    perform_layout(s.root, vp());
-    let _ = draw_tree_tagged(s.root);
+    let _ = draw_tree_tagged(s.root.clone());
+    perform_layout(s.root.clone(), vp());
+    let _ = draw_tree_tagged(s.root.clone());
 }
 
 #[test]
@@ -82,10 +83,10 @@ fn settled_scene_replays_cache_without_rerunning_draw() {
     assert!(after_settle >= 2, "至少测量 + 绘制各执行一次：{after_settle}");
 
     // 再绘一轮：子树未脏 → 回放缓存，闭包不重跑，且无内容变化信号。
-    let (cmds, _owners) = draw_tree_tagged(s.root);
+    let (cmds, _owners) = draw_tree_tagged(s.root.clone());
     assert_eq!(s.hits.get(), after_settle, "稳定画面不应重跑绘制闭包");
     assert!(!scene_changed(), "回放缓存 ⇒ 输出与上一帧逐命令相同");
-    assert!(scene_is_clean(s.root), "稳定后根应无失效标记（脏区为空）");
+    assert!(scene_is_clean(s.root.clone()), "稳定后根应无失效标记（脏区为空）");
     assert!(!cmds.is_empty(), "缓存回放仍须产出命令流");
 }
 
@@ -95,11 +96,12 @@ fn settled_layout_short_circuits_before_tree_walk() {
     settle(&s);
     let before = s.hits.get();
     // 约束未变 + 根不脏 → 早返回：不递归 measure（Leaf probe 不再执行）、不 place。
-    let size = perform_layout(s.root, vp());
+    let size = perform_layout(s.root.clone(), vp());
     assert_eq!(s.hits.get(), before, "已稳定的布局不应再遍历整树");
     // 早返回必须回报上一轮完整布局的产物尺寸（否则调用方拿到零尺寸）。
     let (rw, rh) = with_rt_pub(|rt| {
-        let n = &rt.nodes[s.root.index()];
+        let __node_h_319_h = s.root.clone();
+        let n = __node_h_319_h.borrow();
         (n.width, n.height)
     });
     assert_eq!((size.width, size.height), (rw, rh), "早返回须回报既有尺寸");
@@ -110,15 +112,15 @@ fn settled_layout_short_circuits_before_tree_walk() {
 fn content_change_propagates_dirty_to_root() {
     let s = build();
     settle(&s);
-    assert!(scene_is_clean(s.root));
+    assert!(scene_is_clean(s.root.clone()));
 
     // 状态变化 → 定向重组 → 子树 + 祖先链失效（含根）。
     s.v.set(1);
     Recomposer::recompose_pending();
-    assert!(!scene_is_clean(s.root), "重组后脏区信号必须传到根，否则会被缓存吞掉");
+    assert!(!scene_is_clean(s.root.clone()), "重组后脏区信号必须传到根，否则会被缓存吞掉");
 
-    perform_layout(s.root, vp());
-    let (cmds, _) = draw_tree_tagged(s.root);
+    perform_layout(s.root.clone(), vp());
+    let (cmds, _) = draw_tree_tagged(s.root.clone());
     assert!(scene_changed(), "填充色变了 ⇒ 本轮存在真实脏区");
     assert!(
         cmds.iter().any(|c| matches!(c, compose::layout::DrawCmd::FillRect { color, .. }
@@ -131,14 +133,15 @@ fn content_change_propagates_dirty_to_root() {
 fn direct_node_invalidation_reaches_root() {
     let s = build();
     settle(&s);
-    let id = s.leaf.get().expect("leaf 已组合");
+    let leaf_ref = s.leaf.borrow();
+    let id = leaf_ref.as_ref().expect("leaf 已组合").clone();
     let before = s.hits.get();
 
     // 时间相关绘制（光标闪烁等）不走重组，只失效自身 + 祖先链。
-    invalidate_draw_node(id);
-    assert!(!scene_is_clean(s.root), "单节点失效须同步失效祖先");
+    invalidate_draw_node(id.clone());
+    assert!(!scene_is_clean(s.root.clone()), "单节点失效须同步失效祖先");
 
-    let _ = draw_tree_tagged(s.root);
+    let _ = draw_tree_tagged(s.root.clone());
     assert_eq!(s.hits.get(), before + 1, "被失效的节点应重跑绘制闭包");
     // 输出与上一帧相同（颜色未变）→ 无需重建 DisplayList / 上传 GPU。
     assert!(!scene_changed(), "重绘但输出等价时不应触发重建/上传");

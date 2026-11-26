@@ -7,9 +7,9 @@ use compose::runtime::{Composer, Composition, with_rt_pub};
 use compose_material::{Button, Text};
 
 /// 组装单个按钮，返回按钮节点 id。
-fn setup() -> compose::layout::NodeId {
+fn setup() -> compose::layout::NodeRef {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             Button(
@@ -21,7 +21,7 @@ fn setup() -> compose::layout::NodeId {
             );
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     root
 }
 
@@ -30,10 +30,10 @@ fn button_content_is_centered() {
     let root = setup();
     let (bx, by, bw, bh, cx, cy, cw, chh) = with_rt_pub(|rt| {
         // 沿唯一孩子链下探到叶子（文本节点），其父即按钮节点
-        let mut cur = root;
+        let mut cur = root.clone();
         let mut parent = root;
-        while let Some(&next) = rt.nodes[cur.index()].children.first() {
-            if rt.nodes[next.index()].children.is_empty() {
+        while let Some(next) = rt.node(cur.clone()).borrow().children.first().map(|c| c.id()) {
+            if next.clone().borrow().children.is_empty() {
                 parent = cur;
                 cur = next;
                 break;
@@ -41,8 +41,10 @@ fn button_content_is_centered() {
             parent = cur;
             cur = next;
         }
-        let b = &rt.nodes[parent.index()];
-        let t = &rt.nodes[cur.index()];
+        let __node_h_2898_h = parent.clone();
+        let b = __node_h_2898_h.borrow();
+        let __node_h_2899_h = cur.clone();
+        let t = __node_h_2899_h.borrow();
         (b.x, b.y, b.width, b.height, t.x, t.y, t.width, t.height)
     });
     assert!(

@@ -18,7 +18,7 @@ fn text_values(cmds: &[DrawCmd]) -> Vec<String> {
 #[test]
 fn tab_row_renders_titles_and_overflow_dropdown() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let many: Vec<String> = (0..12).map(|i| format!("Tab {}", i + 1)).collect();
@@ -26,8 +26,8 @@ fn tab_row_renders_titles_and_overflow_dropdown() {
             TabRow(&many, tab, Modifier::new());
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(360.0, 80.0));
-    let vals = text_values(&draw_tree(root));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(360.0, 80.0));
+    let vals = text_values(&draw_tree(root.clone()));
     assert!(vals.iter().any(|t| t == "Tab 1"), "应渲染首个标签: {vals:?}");
     // 溢出下拉按钮（▾）不 panic 即视为接线正确
     assert!(!draw_tree(root).is_empty(), "TabRow 应产生绘制指令");
@@ -36,7 +36,7 @@ fn tab_row_renders_titles_and_overflow_dropdown() {
 #[test]
 fn tabs_renders_selected_page() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::dark(), move || {
             let titles = vec!["A".into(), "B".into(), "C".into()];
@@ -50,7 +50,7 @@ fn tabs_renders_selected_page() {
             );
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(360.0, 200.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(360.0, 200.0));
     let vals = text_values(&draw_tree(root));
     assert!(vals.iter().any(|t| t == "page 1"), "应渲染选中页 B: {vals:?}");
 }

@@ -35,6 +35,9 @@ pub mod semantics;
 pub mod slot_table;
 pub mod snapshot;
 pub mod subcompose;
+pub mod ui;
+
+pub use ui::*;
 
 // ── 根级便利重导出（原 compose-platform 的对外门面；业务侧 `use compose::{App, run_app, …}`）──
 pub use render::{
@@ -51,6 +54,23 @@ pub use render::{
     close_window, current_window, open_window, run_app, run_app_with, window_count, WindowConfig,
     WindowHandle,
 };
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_env = "ohos"),
+    not(target_os = "ios")
+))]
+pub use render::{
+    on_maximized_changed, set_fullscreen, set_maximized, set_minimized, start_window_drag,
+    start_window_resize, ResizeEdge,
+};
+
+/// 原始窗口输入分流钩子（远程桌面转发用；仅桌面 / Web）。
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_env = "ohos"),
+    not(target_os = "ios")
+))]
+pub mod raw_input;
 #[cfg(target_os = "android")]
 pub use platform::android::{AndroidApp, android_entry, run_app_with_android};
 
@@ -67,11 +87,13 @@ pub mod prelude {
     pub use crate::foundation::{Color, Constraints, Density, Dp, Offset, Rect, Size, dp, sp};
     pub use crate::layout::{
         Alignment, Arrangement, Box, Canvas, Clickable, Column, CrossAxisAlignment, DrawBuilder,
-        DrawCmd, GlassSpec, MeasureCtx, MeasurePolicy, MeasureResult, Modifier, NodeId, PullPhase,
-        Row, Spacer, TextStyle, dispatch_char, dispatch_click_at, dispatch_hover_at,
-        dispatch_hover_left, dispatch_key, dispatch_pull_down, dispatch_scrollbar_down, focusable,
-        focusable_full, hit_test, hoverable, is_mobile, layout, next_pull_key, pull_end_global,
-        pull_move_global, register_pull_target, scrollbar_end_global, scrollbar_move_global,
+        DrawCmd, GlassSpec, LONG_PRESS_MS, LongClickable, MeasureCtx, MeasurePolicy, MeasureResult,
+        Modifier, NodeRef, PullPhase, Row, Spacer, TextStyle, dispatch_char, dispatch_click_at,
+        dispatch_hover_at, dispatch_hover_left, dispatch_key, dispatch_long_click, dispatch_press_down,
+        dispatch_press_move, dispatch_press_up, dispatch_pull_down,
+        dispatch_scrollbar_down, focusable, focusable_full, hit_test, hoverable, is_mobile, layout,
+        next_pull_key, pull_end_global, pull_move_global, register_pull_target, scrollbar_end_global,
+        scrollbar_move_global,
     };
     pub use crate::material::{
         ColorScheme, IconName, LocalContentColor, MaterialTheme, SetLiquidGlass, ToggleLiquidGlass,
@@ -80,8 +102,9 @@ pub mod prelude {
     pub use crate::runtime::NavKey;
     pub use crate::runtime::{
         Composer, Composition, CompositionLocal, MutableState, Recomposer, SideEffect, TaskId,
-        advance_frame, clear_focus, derivedStateOf, disposable_effect, focused_scope,
-        keyed_remember, launched_effect, mutableStateOf, producedState, remember,
+        advance_frame, clear_focus, composable_group, derivedStateOf, disposable_effect, focused_scope,
+        key, keyed_remember, launched_effect, mutableStateOf, producedState, remember,
         rememberUpdatedState, set_focus, side_effect, snapshotFlow, spawn_task,
     };
+    pub use crate::ui::*;
 }

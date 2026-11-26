@@ -10,7 +10,7 @@
 //! * 布局与完整状态可序列化/恢复；每次操作派发 [`DockingEvent`]。
 //!
 //! **架构约束**：状态全部是 arena 里的 [`MutableState`] 句柄（`Copy`），面板内容闭包
-//! 存在线程局部表中按 [`PanelId`] 转发，节点/几何全部通过 `NodeId` 查询，零 `Rc`/`Arc`。
+//! 存在线程局部表中按 [`PanelId`] 转发，节点/几何全部通过 `NodeRef` 查询，零 `Rc`/`Arc`。
 //! 拖拽提交点依赖核心引擎的 `begin_drag_2d_with_end`（抬起时给出最终全局坐标）。
 
 use std::cell::{Cell, RefCell};
@@ -23,7 +23,7 @@ use compose::cursor::{Cursor, set_cursor};
 use compose::foundation::Color;
 use compose::layout::{
     Alignment, Arrangement, Box, Canvas, Clickable, Column, CrossAxisAlignment, DrawBuilder,
-    GlassSpec, Modifier, NodeId, Policy, Row, Spacer, add_node, begin_drag_2d_full,
+    GlassSpec, Modifier, NodeRef, Policy, Row, Spacer, add_node, begin_drag_2d_full,
     drag_2d_cancel_global, hoverable, invalidate_draw_node,
     last_pointer_global, node_abs_rect, scroll_by, scroll_metrics, viewport_size,
     with_content_scope,
@@ -1967,26 +1967,26 @@ struct PanelEntry {
 thread_local! {
     static PANEL_SEED: Cell<u64> = const { Cell::new(0xD0C0_0000) };
     static PANELS: RefCell<HashMap<PanelId, PanelEntry>> = RefCell::new(HashMap::new());
-    /// 本趟组合登记的标签组矩形（NodeId 每趟刷新，拖拽释放时按真实几何查询）。
+    /// 本趟组合登记的标签组矩形（NodeRef 每趟刷新，拖拽释放时按真实几何查询）。
     static GROUP_RECTS: RefCell<Vec<GroupRect>> = const { RefCell::new(Vec::new()) };
     /// 本趟组合登记的每个标签头节点（用于标签重排插入点判定）。
     static TAB_RECTS: RefCell<Vec<TabRect>> = const { RefCell::new(Vec::new()) };
     /// 本趟组合登记的标签条节点（VS：拖到标签条 = 插入为标签）。
     static TAB_BARS: RefCell<Vec<TabBarRect>> = const { RefCell::new(Vec::new()) };
     /// DockLayout 根节点（窗口绝对矩形）。
-    static ROOT_NODE: Cell<Option<NodeId>> = const { Cell::new(None) };
+    static ROOT_NODE: RefCell<Option<NodeRef>> = const { RefCell::new(None) };
     /// 当前 hover 的分割条路径散列（0 = 无）。
     static HOVER_SPLIT: Cell<u64> = const { Cell::new(0) };
     /// 当前 hover 的标签头（绘制闭包只读此 Cell，禁止在绘制里读 MutableState）。
     static HOVER_TAB: Cell<PanelId> = const { Cell::new(0) };
     /// 当前 hover 的自动隐藏边条标签。
     static HOVER_STRIP: Cell<PanelId> = const { Cell::new(0) };
-    /// 当前 hover 的浮动窗缩放热区（NodeId 散列）。
+    /// 当前 hover 的浮动窗缩放热区（NodeRef 散列）。
     static HOVER_FLOAT_EDGE: Cell<u64> = const { Cell::new(0) };
     /// 浮动窗正在被拖动/缩放（整窗ghosting 半透明反馈）。
     static FLOAT_GHOST: Cell<bool> = const { Cell::new(false) };
     /// 浮动窗 ghosting 覆盖层节点（每次组合刷新；改 FLOAT_GHOST 时失效它而非重组）。
-    static FLOAT_GHOST_NODE: Cell<Option<NodeId>> = const { Cell::new(None) };
+    static FLOAT_GHOST_NODE: RefCell<Option<NodeRef>> = const { RefCell::new(None) };
     /// 当前组合中的停靠状态句柄（Esc 等全局快捷键关闭浮层用）。
     static ACTIVE_DOCK: Cell<Option<DockState>> = const { Cell::new(None) };
     /// 双击检测：上次按压的面板与时间（ns）。
@@ -1999,20 +1999,20 @@ thread_local! {
 struct GroupRect {
     ids: Vec<PanelId>,
     active: PanelId,
-    node: NodeId,
+    node: NodeRef,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct TabRect {
     id: PanelId,
-    node: NodeId,
+    node: NodeRef,
 }
 
 #[derive(Clone)]
 struct TabBarRect {
     ids: Vec<PanelId>,
     active: PanelId,
-    node: NodeId,
+    node: NodeRef,
 }
 
 /// 注册一个可停靠面板，返回稳定的 [`PanelId`]。同一 id 重复注册会覆盖内容与描述。
@@ -3945,7 +3945,7 @@ pub fn remember_auto_persist(
     min_interval_ms: u64,
 ) {
     let key = std::rc::Rc::new(key.into());
-    let interval_ns = min_interval_ms.max(1) as f64 * 1_000_000_000.0;
+    let interval_ns = min_interval_ms.max(1) as f64 * 1_000_000.0;
 
     #[derive(Default)]
     struct Slot {
@@ -4487,7 +4487,7 @@ fn nearest_edge_for(id: PanelId, tree: Option<&DockNode>) -> DockEdge {
         .iter()
         .find(|g| g.ids.contains(&id))
         .and_then(|g| {
-            let (x, y, w, h) = node_abs_rect(g.node);
+            let (x, y, w, h) = node_abs_rect(g.node.clone());
             // 陈旧或未落位的组几何（宽高为 0）会把中心算到原点，
             // 相对有效 root 就判成 Top —— 左侧面板也会「跑到顶部」。
             if w > 1.0 && h > 1.0 {
@@ -4542,7 +4542,7 @@ fn nearest_edge_for(id: PanelId, tree: Option<&DockNode>) -> DockEdge {
 
 fn dock_layout_rect() -> DockRect {
     ROOT_NODE
-        .with(|r| r.get())
+        .with(|r| r.borrow().clone())
         .map(node_abs_rect)
         .unwrap_or((0.0, 0.0, 0.0, 0.0))
 }
@@ -4565,7 +4565,7 @@ fn tab_insert_index(ids: &[PanelId], gx: f32, source: PanelId) -> usize {
         if t.id == source || !ids.contains(&t.id) {
             continue;
         }
-        let r = node_abs_rect(t.node);
+        let r = node_abs_rect(t.node.clone());
         if gx > r.0 + r.2 / 2.0 {
             before += 1;
         }
@@ -4582,7 +4582,7 @@ fn tab_caret_x(ids: &[PanelId], index: usize, source: PanelId) -> f32 {
         if t.id == source || !ids.contains(&t.id) {
             continue;
         }
-        let r = node_abs_rect(t.node);
+        let r = node_abs_rect(t.node.clone());
         if seen == index {
             return r.0;
         }
@@ -4594,7 +4594,7 @@ fn tab_caret_x(ids: &[PanelId], index: usize, source: PanelId) -> f32 {
             b.borrow()
                 .iter()
                 .find(|bar| bar.ids == ids)
-                .map(|bar| node_abs_rect(bar.node).0 + 4.0)
+                .map(|bar| node_abs_rect(bar.node.clone()).0 + 4.0)
                 .unwrap_or(0.0)
         })
     })
@@ -4619,7 +4619,7 @@ fn dock_drop_target(gx: f32, gy: f32, source: PanelId) -> DockDrop {
         let m = dl.min(dr).min(dt).min(db);
         let in_tab_bar = bars
             .iter()
-            .any(|bar| point_in(node_abs_rect(bar.node), gx, gy));
+            .any(|bar| point_in(node_abs_rect(bar.node.clone()), gx, gy));
         if m <= DOCK_OUTER_EDGE_GRAB && !(m == (root.1 + root.3 - gy) && in_tab_bar) {
             let dir = if m == dl {
                 DockDirection::West
@@ -4641,7 +4641,7 @@ fn dock_drop_target(gx: f32, gy: f32, source: PanelId) -> DockDrop {
         if bar.ids.contains(&source) && bar.ids.len() == 1 {
             continue;
         }
-        let rect = node_abs_rect(bar.node);
+        let rect = node_abs_rect(bar.node.clone());
         if point_in(rect, gx, gy) {
             // VS：把同组标签拖到**本标签条的左/右端** = 拆成左右两个面板
             // （图1→图2）；中段仍按标签重排处理。此前自组只有 Tab 目标，
@@ -4695,7 +4695,7 @@ fn dock_drop_target(gx: f32, gy: f32, source: PanelId) -> DockDrop {
         if g.ids.contains(&source) {
             continue;
         }
-        let rect = node_abs_rect(g.node);
+        let rect = node_abs_rect(g.node.clone());
         if point_in(rect, gx, gy) {
             if let Some(dir) = dock_guide_hit(&dock_inner_guides(rect), gx, gy) {
                 return DockDrop {
@@ -4879,12 +4879,12 @@ fn path_key(path: &[u8]) -> u64 {
     k
 }
 
-fn begin_splitter_drag(rid: NodeId, path: Vec<u8>, horizontal: bool, state: DockState) {
-    let parent = with_rt_pub(|rt| rt.nodes[rid.index()].parent);
+fn begin_splitter_drag(rid: NodeRef, path: Vec<u8>, horizontal: bool, state: DockState) {
+    let parent = with_rt_pub(|rt| rt.node(rid).parent_ref());
     let Some(p) = parent else {
         return;
     };
-    let (px, py, pw, ph) = node_abs_rect(p);
+    let (px, py, pw, ph) = node_abs_rect(p.id());
     let (origin, total) = if horizontal { (px, pw) } else { (py, ph) };
     if total <= 0.0 {
         return;
@@ -4944,7 +4944,7 @@ pub fn DockLayout(state: DockState, modifier: Modifier) {
     // 保证开关切换时整棵停靠树重组（各表面内部再各自解析规格）。
     let _ = glass_spec().enabled;
 
-    // 每趟组合刷新几何表：NodeId 会随重组换 arena 下标，绝不长期缓存。
+    // 每趟组合刷新几何表：NodeRef 会随重组换 arena 下标，绝不长期缓存。
     GROUP_RECTS.with(|g| g.borrow_mut().clear());
     TAB_RECTS.with(|t| t.borrow_mut().clear());
     TAB_BARS.with(|t| t.borrow_mut().clear());
@@ -4968,7 +4968,7 @@ pub fn DockLayout(state: DockState, modifier: Modifier) {
     };
 
     let root_id = add_node(Policy::Box(Alignment::TopStart), modifier);
-    ROOT_NODE.with(|r| r.set(Some(root_id)));
+    ROOT_NODE.with(|r| *r.borrow_mut() = Some(root_id.clone()));
 
     let tree = m.root.clone();
     let maximized = m.maximized;
@@ -5099,7 +5099,8 @@ fn render_splitter(state: DockState, path: &[u8], horizontal: bool) {
     let rid = add_node(Policy::Leaf, m);
     let p = path.to_vec();
     with_rt_pub(|rt| {
-        let n = &mut rt.nodes[rid.index()];
+        let mut __n_h = rid.clone();
+        let mut n = __n_h.borrow_mut();
         // `dispatch_press_down` 只认「最近的 on_click 祖先」，故 on_press 必须成对挂 on_click。
         // on_click 同时承担 VS 的「双击分割条 = 均分」。
         let p2 = p.clone();
@@ -5111,8 +5112,9 @@ fn render_splitter(state: DockState, path: &[u8], horizontal: bool) {
                 state.set_split_ratio(&p2, 0.5);
             }
         }));
+        let rid_cap = rid.clone();
         n.on_press = Some(Box::new(move || {
-            begin_splitter_drag(rid, p.clone(), horizontal, state)
+            begin_splitter_drag(rid_cap.clone(), p.clone(), horizontal, state)
         }));
         n.hover_handler = Some(Box::new(move |enter| {
             HOVER_SPLIT.with(|c| c.set(if enter { key } else { 0 }));
@@ -5121,7 +5123,7 @@ fn render_splitter(state: DockState, path: &[u8], horizontal: bool) {
             } else {
                 Cursor::Default
             });
-            invalidate_draw_node(rid);
+            invalidate_draw_node(rid.clone());
         }));
         n.draw = Some(Box::new(
             move |b: &mut DrawBuilder, x, y, w: f32, h: f32| {
@@ -5195,7 +5197,7 @@ fn render_panel_group(state: DockState, node: &DockNode, modifier: Modifier) {
         g.borrow_mut().push(GroupRect {
             ids: items.clone(),
             active,
-            node: id,
+            node: id.clone(),
         })
     });
     // 拖拽入口只挂在标签条（tab 本体 + 同一行空白）上，内容区刻意不挂 on_press：
@@ -5309,13 +5311,14 @@ fn render_tab_bar(state: DockState, items: &[PanelId], active: PanelId, colors: 
         t.borrow_mut().push(TabBarRect {
             ids: items.clone(),
             active,
-            node: bar,
+            node: bar.clone(),
         })
     });
     let bar_ids = items.clone();
     let bar_state = state;
     with_rt_pub(|rt| {
-        let node = &mut rt.nodes[bar.index()];
+        let mut __node_h = bar.clone();
+        let mut node = __node_h.borrow_mut();
         // 空 on_click 仅用于让按下派发把本节点识别为「可交互链」（ dispatch_press_down
         // 沿祖先找最近的 on_click 才登记按压）；真实动作由 on_press 的整组拖拽承担。
         node.on_click = Some(Box::new(|| {}));
@@ -5339,17 +5342,19 @@ fn render_tab_bar(state: DockState, items: &[PanelId], active: PanelId, colors: 
                 }
             },
         );
-        let (off, content, viewport) = scroll_metrics(well).unwrap_or((0.0, 0.0, 1.0));
+        let (off, content, viewport) = scroll_metrics(well.clone()).unwrap_or((0.0, 0.0, 1.0));
         let overflow = content > viewport + 1.0;
         let dim = colors.on_surface_variant.with_alpha(if overflow { 0.9 } else { 0.3 });
+        let well_cap1 = well.clone();
+        let well_cap2 = well.clone();
         Clickable(
             Modifier::new().size(20.0, th_header_h()).no_indication(),
-            move || scroll_by(well, -140.0),
+            move || scroll_by(well_cap1.clone(), -140.0),
             move || icon(IconName::ChevronLeft, 12.0, dim, Modifier::new()),
         );
         Clickable(
             Modifier::new().size(20.0, th_header_h()).no_indication(),
-            move || scroll_by(well, 140.0),
+            move || scroll_by(well_cap2.clone(), 140.0),
             move || icon(IconName::ChevronRight, 12.0, dim, Modifier::new()),
         );
         let lead = active;
@@ -5443,9 +5448,11 @@ fn render_tab(state: DockState, id: PanelId, active: bool, is_doc: bool, colors:
         },
         Modifier::new().height(th_header_h()).padding_hv(10.0, 0.0),
     );
-    TAB_RECTS.with(|t| t.borrow_mut().push(TabRect { id, node: cid }));
+    TAB_RECTS.with(|t| t.borrow_mut().push(TabRect { id, node: cid.clone() }));
+    let cid_cap = cid.clone();
     with_rt_pub(|rt| {
-        let n = &mut rt.nodes[cid.index()];
+        let mut __n_h = cid.clone();
+        let mut n = __n_h.borrow_mut();
         // 单击切换 / 双击最大化（0.4s 阈值）。
         n.on_click = Some(Box::new(move || {
             let now = clock_nanos();
@@ -5476,7 +5483,7 @@ fn render_tab(state: DockState, id: PanelId, active: bool, is_doc: bool, colors:
         }
         n.hover_handler = Some(Box::new(move |enter| {
             HOVER_TAB.with(|c| c.set(if enter { id } else { 0 }));
-            invalidate_draw_node(cid);
+            invalidate_draw_node(cid_cap.clone());
             state.set_hover_tab(if enter { id } else { 0 });
         }));
         // 背景 / 强调线走绘制闭包：悬停反馈不需要重组整条标签井。
@@ -5506,7 +5513,7 @@ fn render_tab(state: DockState, id: PanelId, active: bool, is_doc: bool, colors:
             },
         ));
     });
-    with_content_scope(cid, move || {
+    with_content_scope(cid.clone(), move || {
         Text(
             title.clone(),
             tokens::label_medium(if active {
@@ -6048,11 +6055,13 @@ fn render_strip_tab(
             Policy::Leaf,
             Modifier::new().fill_max_width().height(h),
         );
+        let cid_cap = cid.clone();
         with_rt_pub(|rt| {
-            let n = &mut rt.nodes[cid.index()];
+            let mut __n_h = cid.clone().clone();
+            let mut n = __n_h.borrow_mut();
             n.hover_handler = Some(Box::new(move |enter| {
                 HOVER_STRIP.with(|c| c.set(if enter { id } else { 0 }));
-                invalidate_draw_node(cid);
+                invalidate_draw_node(cid_cap.clone());
                 if enter {
                     state.expand_from_edge(id);
                 }
@@ -6082,8 +6091,10 @@ fn render_strip_tab(
                 },
             ));
         });
+        let cid_cap = cid.clone();
         with_rt_pub(|rt| {
-            let n = &mut rt.nodes[cid.index()];
+            let mut __n_h = cid.clone().clone();
+            let mut n = __n_h.borrow_mut();
             n.on_click = Some(Box::new(move || {
                 if state.read(|m| m.expanded) == Some(id) {
                     state.collapse_to_edge();
@@ -6261,7 +6272,8 @@ fn render_floating(state: DockState, f: &FloatingPanel, colors: ColorScheme) {
                         .background(dock_inner_color(dock_accent_container(colors), glass), 0.0),
                 );
                 with_rt_pub(|rt| {
-                    let n = &mut rt.nodes[bar.index()];
+                    let mut __n_h = bar.clone();
+                    let mut n = __n_h.borrow_mut();
                     n.on_click = Some(Box::new(move || {
                         let now = clock_nanos();
                         let (last_id, last_t) = LAST_HEADER_PRESS.with(|c| c.get());
@@ -6321,9 +6333,9 @@ fn render_floating(state: DockState, f: &FloatingPanel, colors: ColorScheme) {
         Policy::Box(Alignment::TopStart),
         Modifier::new().offset(x, y).size(w, h).no_hit(),
     );
-    FLOAT_GHOST_NODE.with(|c| c.set(Some(ghost_id)));
+    FLOAT_GHOST_NODE.with(|c| *c.borrow_mut() = Some(ghost_id.clone()));
     with_rt_pub(|rt| {
-        rt.nodes[ghost_id.index()].draw = Some(Box::new(
+        ghost_id.clone().borrow_mut().draw = Some(Box::new(
             move |b: &mut DrawBuilder, gx, gy, gw, gh| {
                 if FLOAT_GHOST.with(|c| c.get()) {
                     b.fill_rrect(gx, gy, gw, gh, 6.0, colors.Surface.with_alpha(0.5));
@@ -6360,19 +6372,23 @@ fn floating_resize_handles(
     for (mask, m, vertical) in specs {
         let hid = add_node(Policy::Leaf, m);
         with_rt_pub(|rt| {
-            let n = &mut rt.nodes[hid.index()];
+            let mut __n_h = hid.clone();
+            let mut n = __n_h.borrow_mut();
             n.on_click = Some(Box::new(|| {}));
             n.on_press = Some(Box::new(move || {
                 begin_floating_resize(state, lead, x, y, w, h, mask)
             }));
+            let hid_cap1 = hid.clone();
+            let hid_cap2 = hid.clone();
+            let hid_cap3 = hid.clone();
             n.hover_handler = Some(Box::new(move |enter| {
-                HOVER_FLOAT_EDGE.with(|c| c.set(if enter { hid_raw(hid) } else { 0 }));
+                HOVER_FLOAT_EDGE.with(|c| c.set(if enter { hid_raw(hid_cap2.clone()) } else { 0 }));
                 set_cursor(if enter { edge_cursor(mask) } else { Cursor::Default });
-                invalidate_draw_node(hid);
+                invalidate_draw_node(hid_cap1.clone());
             }));
             n.draw = Some(Box::new(
                 move |b: &mut DrawBuilder, x, y, w: f32, h: f32| {
-                    if HOVER_FLOAT_EDGE.with(|c| c.get()) == hid_raw(hid) {
+                    if HOVER_FLOAT_EDGE.with(|c| c.get()) == hid_raw(hid_cap3.clone()) {
                         if vertical {
                             b.fill_rect(x + w / 2.0 - 1.0, y, 2.0, h, dock_accent(colors).with_alpha(0.7));
                         } else {
@@ -6385,9 +6401,9 @@ fn floating_resize_handles(
     }
 }
 
-/// NodeId → 稳定散列（hover Cell 用；arena 下标每趟组合会变）。
-fn hid_raw(id: NodeId) -> u64 {
-    id.index() as u64 + 1
+/// NodeRef → 稳定散列（hover Cell 用；身份即对象身份，跨重组稳定）。
+fn hid_raw(id: NodeRef) -> u64 {
+    compose::layout::NodeKey::fallback(id).as_u64()
 }
 
 /// 缩放热区 mask（L=1/R=2/T=4/B=8）→ 对应 OS 缩放光标。
@@ -6404,7 +6420,7 @@ fn edge_cursor(mask: u8) -> Cursor {
 /// 开关浮动窗 ghosting：非响应式 Cell + 失效覆盖层节点（拖拽结束无需重组整窗）。
 fn set_float_ghost(on: bool) {
     FLOAT_GHOST.with(|c| c.set(on));
-    if let Some(id) = FLOAT_GHOST_NODE.with(|c| c.get()) {
+    if let Some(id) = FLOAT_GHOST_NODE.with(|c| c.borrow().clone()) {
         invalidate_draw_node(id);
     }
 }
@@ -6413,16 +6429,24 @@ fn set_float_ghost(on: bool) {
 /// 标签下拉 / 滑出预览。由核心 `input_router` 在宿主收到 Escape 时转发。
 pub fn InputEscape() {
     drag_2d_cancel_global();
+    let mut handled = false;
     if let Some(st) = ACTIVE_DOCK.with(|c| c.get()) {
         if st.menu.get().panel.is_some() {
             st.menu.set(DockContextMenu::idle());
+            handled = true;
         }
         if st.tab_dropdown.get().is_some() {
             st.tab_dropdown.set(None);
+            handled = true;
         }
         if st.read(|m| m.expanded.is_some()) {
             st.collapse_to_edge();
+            handled = true;
         }
+    }
+    // 最内层（对话框/菜单/停靠交互）都没消费时，Escape 作为返回键交给 Navigation 3。
+    if !handled {
+        crate::nav3::dispatch_back();
     }
 }
 
@@ -6448,7 +6472,7 @@ fn render_floating_tabs(
         t.borrow_mut().push(TabBarRect {
             ids: items.clone(),
             active,
-            node: bar,
+            node: bar.clone(),
         })
     });
     with_content_scope(bar, move || {

@@ -8,7 +8,7 @@ use compose::layout::{Alignment, DrawCmd, Modifier, create_root_node, draw_tree,
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{Composition, Recomposer, apply_snapshot, mutableStateOf};
 use compose::snapshot::{
-    discard, in_snapshot, register_read_observer, register_write_observer, snapshot,
+    discard, in_snapshot, register_read_observer, register_write_observer, snapshot, take_snapshot,
     unregister_read_observer, unregister_write_observer, withMutableSnapshot,
 };
 
@@ -34,6 +34,60 @@ fn snapshot_read_is_frozen_against_later_global_writes() {
     let frozen = compose::snapshot::enter_snapshot(snap, || s.get());
     assert_eq!(frozen, 1, "快照读应隔离后续全局写");
     discard(snap);
+}
+
+#[test]
+fn snapshot_freezes_creation_time_before_first_read() {
+    let s = mutableStateOf(1i32);
+    let snap = take_snapshot();
+    s.set(9);
+    assert_eq!(
+        compose::snapshot::enter_snapshot(snap, || s.get()),
+        1,
+        "首次读取也不能看到快照创建后的全局写"
+    );
+    discard(snap);
+}
+
+#[test]
+fn snapshot_history_supports_non_clone_values_and_multiple_versions() {
+    #[derive(PartialEq, Debug)]
+    struct Text(String);
+
+    let s = mutableStateOf(Text("one".into()));
+    let first = take_snapshot();
+    s.set(Text("two".into()));
+    let second = take_snapshot();
+    s.set(Text("three".into()));
+
+    for (snap, expected) in [(first, "one"), (second, "two")] {
+        let value = compose::snapshot::enter_snapshot(snap, || s.with_value(|text| text.0.clone()));
+        assert_eq!(value, expected);
+        discard(snap);
+    }
+    assert_eq!(s.with_value(|text| text.0.clone()), "three");
+}
+
+#[test]
+fn history_gc_keeps_record_spanning_oldest_snapshot_version() {
+    let other = mutableStateOf(0i32);
+    let s = mutableStateOf(0i32);
+    let first = take_snapshot();
+    s.set(1);
+    other.set(1);
+    let second = take_snapshot();
+    s.set(2);
+    other.set(2);
+    s.set(3);
+    discard(first);
+    s.set(4);
+
+    assert_eq!(
+        compose::snapshot::enter_snapshot(second, || s.get()),
+        1,
+        "回收历史时不得删掉最老快照版本之前的最近 StateRecord"
+    );
+    discard(second);
 }
 
 #[test]
@@ -79,27 +133,101 @@ fn observers_fire_on_snapshot_writes() {
 fn apply_snapshot_triggers_recomposition() {
     let s = mutableStateOf(0i32);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let label = format!("count={}", s.get());
             compose_material::Text(label, compose::layout::TextStyle::new(), Modifier::new());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 200.0));
-    assert!(draw_tree(root).iter().any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=0")));
+    perform_layout(root.clone(), Constraints::tight(400.0, 200.0));
+    assert!(
+        draw_tree(root.clone())
+            .iter()
+            .any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=0"))
+    );
 
     let (snap, _) = withMutableSnapshot(|| s.set(5));
     Recomposer::recompose_pending();
     assert!(
-        !draw_tree(root).iter().any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=5")),
+        !draw_tree(root.clone())
+            .iter()
+            .any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=5")),
         "apply 前不应重组"
     );
     apply_snapshot(snap);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 200.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 200.0));
     assert!(
-        draw_tree(root).iter().any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=5")),
+        draw_tree(root)
+            .iter()
+            .any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=5")),
         "apply 后应重组显示新值"
     );
+}
+
+#[test]
+fn read_observer_can_unregister_itself() {
+    thread_local! {
+        static SELF_ID: Cell<Option<usize>> = const { Cell::new(None) };
+        static FIRST: Cell<usize> = const { Cell::new(0) };
+        static SECOND: Cell<usize> = const { Cell::new(0) };
+    }
+    let first = register_read_observer(|_| {
+        SELF_ID.with(|slot| {
+            let observer_id = slot.get().expect("observer id installed");
+            unregister_read_observer(observer_id);
+            slot.set(None);
+        });
+        FIRST.with(|count| count.set(count.get() + 1));
+    });
+    SELF_ID.with(|id| id.set(Some(first)));
+    let second = register_read_observer(|_| SECOND.with(|count| count.set(count.get() + 1)));
+    let s = mutableStateOf(0i32);
+
+    assert_eq!(s.get(), 0);
+    assert_eq!(s.get(), 0);
+    assert_eq!(FIRST.with(Cell::get), 1, "自注销的观察者不能被恢复");
+    assert_eq!(SECOND.with(Cell::get), 2);
+    unregister_read_observer(second);
+}
+
+#[test]
+fn write_observer_can_unregister_itself() {
+    thread_local! {
+        static SELF_ID: Cell<Option<usize>> = const { Cell::new(None) };
+        static FIRST: Cell<usize> = const { Cell::new(0) };
+        static SECOND: Cell<usize> = const { Cell::new(0) };
+    }
+    let first = register_write_observer(|_| {
+        SELF_ID.with(|slot| {
+            let observer_id = slot.get().expect("observer id installed");
+            unregister_write_observer(observer_id);
+            slot.set(None);
+        });
+        FIRST.with(|count| count.set(count.get() + 1));
+    });
+    SELF_ID.with(|id| id.set(Some(first)));
+    let second = register_write_observer(|_| SECOND.with(|count| count.set(count.get() + 1)));
+    let s = mutableStateOf(0i32);
+
+    s.set(1);
+    s.set(2);
+    assert_eq!(FIRST.with(Cell::get), 1, "自注销的观察者不能被恢复");
+    assert_eq!(SECOND.with(Cell::get), 2);
+    unregister_write_observer(second);
+}
+
+#[test]
+fn read_only_snapshot_rejects_writes_and_restores_context_after_panic() {
+    let s = mutableStateOf(1i32);
+    let set_result = std::panic::catch_unwind(|| snapshot(|| s.set(2)));
+    assert!(set_result.is_err());
+    assert!(!in_snapshot(), "panic 退出快照时必须恢复上下文");
+    assert_eq!(s.get(), 1);
+
+    let update_result = std::panic::catch_unwind(|| snapshot(|| s.update(|value| *value += 1)));
+    assert!(update_result.is_err());
+    assert!(!in_snapshot());
+    assert_eq!(s.get(), 1, "只读快照拒绝写入时不得修改全局值");
 }

@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
-    Alignment, DrawBuilder, Modifier, NodeId, Policy, TextStyle, add_node, create_root_node,
+    Alignment, DrawBuilder, Modifier, NodeRef, Policy, TextStyle, add_node, create_root_node,
     draw_tree_tagged, invalidate_draw_node, perform_layout, with_content_scope,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -30,9 +30,9 @@ fn vp() -> Constraints {
 }
 
 struct Scene {
-    root: NodeId,
+    root: NodeRef,
     /// 每帧改变颜色的那个叶子
-    hot: NodeId,
+    hot: NodeRef,
     tick: Rc<Cell<u32>>,
     v: compose::runtime::MutableState<i32>,
 }
@@ -40,9 +40,9 @@ struct Scene {
 /// 组 → 叶子（矩形 + 文本）的两层树；`hot` 叶子的填充色由 `tick` 决定。
 fn build() -> Scene {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let tick = Rc::new(Cell::new(0u32));
-    let hot = Rc::new(RefCell::new(None::<NodeId>));
+    let hot = Rc::new(RefCell::new(None::<NodeRef>));
     let v = mutableStateOf(0i32);
     let (tick_c, hot_c) = (tick.clone(), hot.clone());
     comp.set_content(move || {
@@ -66,13 +66,13 @@ fn build() -> Scene {
                                 Modifier::new().size(190.0, 16.0).offset(x, 0.0),
                             );
                             if g == 0 && i == 0 {
-                                hot_c.replace(Some(id));
+                                hot_c.replace(Some(id.clone()));
                             }
                             let is_hot = g == 0 && i == 0;
                             let t = tick_c.clone();
                             let _ = &hot_c;
                             with_rt_pub(move |rt| {
-                                rt.nodes[id.index()].draw =
+                                id.clone().borrow_mut().draw =
                                     Some(Box::new(move |b: &mut DrawBuilder, px, py, w, h| {
                                         let n = t.get();
                                         let color = if is_hot && n % 2 == 0 {
@@ -97,11 +97,11 @@ fn build() -> Scene {
             }
         });
     });
-    let _ = perform_layout(root, vp());
-    let _ = draw_tree_tagged(root);
-    let _ = perform_layout(root, vp());
-    let _ = draw_tree_tagged(root);
-    Scene { root, hot: hot.borrow().unwrap(), tick, v }
+    let _ = perform_layout(root.clone(), vp());
+    let _ = draw_tree_tagged(root.clone());
+    let _ = perform_layout(root.clone(), vp());
+    let _ = draw_tree_tagged(root.clone());
+    Scene { root, hot: hot.borrow().as_ref().unwrap().clone(), tick, v }
 }
 
 fn text_ctx() -> TextContext {
@@ -120,11 +120,11 @@ fn bench_draw_only() {
     let mut cmds = 0usize;
     for f in 0..200 {
         s.tick.set(f);
-        invalidate_draw_node(s.hot);
+        invalidate_draw_node(s.hot.clone());
         let t0 = Instant::now();
-        let _ = perform_layout(s.root, vp());
+        let _ = perform_layout(s.root.clone(), vp());
         let t1 = Instant::now();
-        let (c, _o) = draw_tree_tagged(s.root);
+        let (c, _o) = draw_tree_tagged(s.root.clone());
         let t2 = Instant::now();
         let dl = build_display_list(&c, Color::WHITE, &mut tc);
         let t3 = Instant::now();
@@ -161,10 +161,10 @@ fn bench_gpu_encode() {
     let (mut draw_ms, mut build_ms, mut gpu_ms) = (0.0f32, 0.0f32, 0.0f32);
     for f in 0..200 {
         s.tick.set(f);
-        invalidate_draw_node(s.hot);
-        let _ = perform_layout(s.root, vp());
+        invalidate_draw_node(s.hot.clone());
+        let _ = perform_layout(s.root.clone(), vp());
         let t0 = Instant::now();
-        let (c, _o) = draw_tree_tagged(s.root);
+        let (c, _o) = draw_tree_tagged(s.root.clone());
         let t1 = Instant::now();
         let dl = std::sync::Arc::new(build_display_list(&c, Color::WHITE, &mut tc));
         let t2 = Instant::now();
@@ -208,14 +208,14 @@ fn bench_nesting() {
 
     for f in 0..150 {
         s.tick.set(f);
-        invalidate_draw_node(s.hot);
-        let _ = perform_layout(s.root, vp());
-        let (c, owners) = draw_tree_tagged(s.root);
+        invalidate_draw_node(s.hot.clone());
+        let _ = perform_layout(s.root.clone(), vp());
+        let (c, owners) = draw_tree_tagged(s.root.clone());
         // 按归属节点分块（同属一节点的命令保持相邻 → 绘制顺序不变）
-        let mut chunks: Vec<(u32, Vec<DrawCmd>)> = Vec::new();
+        let mut chunks: Vec<(NodeRef, Vec<DrawCmd>)> = Vec::new();
         for (i, cmd) in c.iter().enumerate() {
-            let o = owners[i];
-            if chunks.last().is_none_or(|&(last, _)| last != o) {
+            let o = owners[i].clone();
+            if chunks.last().is_none_or(|(last, _)| last != &o) {
                 chunks.push((o, Vec::new()));
             }
             chunks.last_mut().unwrap().1.push(cmd.clone());
@@ -308,9 +308,9 @@ fn bench_recompose() {
         s.v.set(f);
         Recomposer::recompose_pending();
         let t1 = Instant::now();
-        let _ = perform_layout(s.root, vp());
+        let _ = perform_layout(s.root.clone(), vp());
         let t2 = Instant::now();
-        let (c, _o) = draw_tree_tagged(s.root);
+        let (c, _o) = draw_tree_tagged(s.root.clone());
         let t3 = Instant::now();
         let dl = build_display_list(&c, Color::WHITE, &mut tc);
         let t4 = Instant::now();

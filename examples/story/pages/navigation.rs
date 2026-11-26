@@ -357,14 +357,55 @@ pub(crate) fn page_pagination() {
 }
 
 pub(crate) fn page_toolbar() {
-    section("Toolbar / Ribbon（AppBarAction）");
-    Toolbar(
+    section("Toolbar / Ribbon（动作 + 下拉菜单 + 二级浮层）");
+    let last = remember(|| mutableStateOf("—".to_string()));
+    let filter = remember(|| mutableStateOf(String::new()));
+    let auto = remember(|| mutableStateOf(true));
+    let colors = theme_colors();
+    ToolbarEx(
         vec![
             AppBarAction::new(IconName::Save, || {}),
+            AppBarAction::with_menu(
+                IconName::Menu,
+                vec!["新建".into(), "打开二级浮层".into(), "最近文件".into()],
+                move |i| {
+                    if i == 1 {
+                        open_overlay(|| {
+                            Clickable(
+                                Modifier::new().fill_max_size().no_indication(),
+                                || { close_top_overlay(); },
+                                || {
+                                    Text(
+                                        "二级浮层：点击任意处关闭（父菜单已关闭）",
+                                        TextStyle::new().size(16.0).color(ColorScheme::light().on_surface),
+                                        Modifier::new().offset(80.0, 120.0),
+                                    );
+                                },
+                            );
+                        });
+                    } else {
+                        last.set(format!("选中菜单项 {i}"));
+                    }
+                },
+            ),
             AppBarAction::new(IconName::Edit, || {}),
             AppBarAction::new(IconName::Delete, || {}),
         ],
         Modifier::new().fill_max_width(),
+        move || {
+            // 任意子控件：文本 / 输入框 / 开关 / 分隔线……
+            Text("筛选", TextStyle::new().size(12.0).color(colors.on_surface_variant), Modifier::new());
+            Spacer(Modifier::new().width(6.0));
+            TextField(filter, "输入关键字", Modifier::new().width(130.0).height(32.0));
+            Spacer(Modifier::new().width(6.0));
+            Switch(auto, Modifier::new());
+        },
+    );
+    Spacer(Modifier::new().height(8.0));
+    Text(
+        format!("上次动作：{}", last.read_clone()),
+        TextStyle::new().size(12.0).color(colors.on_surface_variant),
+        Modifier::new(),
     );
 }
 

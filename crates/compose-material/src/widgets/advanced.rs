@@ -1,11 +1,11 @@
 //! 高级控件 — ScrollView / Calendar / CodeBlock / Settings …
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use compose::layout::{
     Alignment, Arrangement, Box as LayoutBox, Canvas, Clickable, Column, CrossAxisAlignment,
-    DrawBuilder, Modifier, NodeId, Policy, Row, ScrollInfo, Spacer, TextStyle, add_node,
+    DrawBuilder, Modifier, NodeRef, Policy, Row, ScrollInfo, Spacer, TextStyle, add_node,
     with_content_scope,
 };
 use compose::material::theme_colors;
@@ -24,7 +24,7 @@ pub fn VerticalScroll(
     arrangement: Arrangement,
     cross: CrossAxisAlignment,
     content: impl Fn() + 'static,
-) -> NodeId {
+) -> NodeRef {
     scroll_container(
         modifier.VerticalScroll(),
         true,
@@ -39,7 +39,7 @@ pub fn HorizontalScroll(
     arrangement: Arrangement,
     cross: CrossAxisAlignment,
     content: impl Fn() + 'static,
-) -> NodeId {
+) -> NodeRef {
     scroll_container(
         modifier.HorizontalScroll(),
         false,
@@ -55,26 +55,26 @@ fn scroll_container(
     vertical: bool,
     policy: Policy,
     content: impl Fn() + 'static,
-) -> NodeId {
+) -> NodeRef {
     let off = remember(|| Rc::new(Cell::new(0.0f32)));
-    let id_cell = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+    let id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     let id = add_node(policy, modifier);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].scroll = Some(ScrollInfo {
+        id.clone().borrow_mut().scroll = Some(ScrollInfo {
             vertical,
             offset: off.get(),
             content_size: 0.0,
             sticky: None,
         });
     });
-    id_cell.set(Some(id));
+    *id_cell.borrow_mut() = Some(id.clone());
     let off_c = off.clone();
     let id_c = id_cell.clone();
     let drv = remember(|| {
         add_frame_driver(move || {
-            if let Some(id) = id_c.get() {
+            if let Some(id) = id_c.borrow().clone() {
                 let v = with_rt_pub(|rt| {
-                    rt.nodes[id.index()]
+                    id.clone().borrow()
                         .scroll
                         .as_ref()
                         .map(|s| s.offset)
@@ -86,7 +86,7 @@ fn scroll_container(
     });
     // 作用域销毁时注销帧驱动，避免驱动随滚动控件消失后继续驻留
     disposable_effect(0).on_dispose(move || remove_frame_driver(drv));
-    with_content_scope(id, content);
+    with_content_scope(id.clone(), content);
     id
 }
 
@@ -149,7 +149,7 @@ pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Mo
                         );
                         with_rt_pub(|rt| {
                             let st = tokens::label_small(colors.on_surface_variant);
-                            rt.nodes[id.index()].draw =
+                            id.clone().borrow_mut().draw =
                                 Some(Box::new(move |b: &mut DrawBuilder, x, y, cw, ch| {
                                     crate::widgets::basic::CenteredText(b, x, y, cw, ch, &s, &st);
                                 }));
@@ -195,7 +195,7 @@ pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Mo
                                     ),
                             );
                             with_rt_pub(|rt| {
-                                rt.nodes[id.index()].on_click =
+                                id.clone().borrow_mut().on_click =
                                     Some(Box::new(move || selected.set(d)));
                                 let s = d.to_string();
                                 let st = if on {
@@ -203,7 +203,7 @@ pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Mo
                                 } else {
                                     tokens::label_medium(colors.on_surface)
                                 };
-                                rt.nodes[id.index()].draw =
+                                id.clone().borrow_mut().draw =
                                     Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                                         crate::widgets::basic::CenteredText(b, x, y, w, h, &s, &st);
                                     }));
@@ -240,7 +240,7 @@ pub fn CodeBlock(code: &str, modifier: Modifier) {
     with_rt_pub(|rt| {
         let num = tokens::label_small(colors.outline);
         let body = tokens::body_small(colors.on_surface_variant);
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             for (i, l) in lines.iter().enumerate() {
                 let ly = y + i as f32 * tokens::CODE_LINE_HEIGHT;
                 b.draw_text(x, ly, &format!("{:>3}", i + 1), &num, f32::INFINITY);
@@ -255,7 +255,7 @@ pub fn RichText(spans: &[(String, TextStyle)], modifier: Modifier) {
     let ss: Vec<(String, TextStyle)> = spans.to_vec();
     let id = add_node(Policy::Leaf, modifier);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             let mut cx = x;
             for (s, st) in &ss {
                 b.draw_text(cx, y, s, st, f32::INFINITY);
@@ -385,7 +385,10 @@ pub fn AutoHideToolbar(
     use compose::layout::hoverable;
     use compose::animation::{request_anim_frame_after, request_anim_frames};
     use compose::runtime::frame_time_nanos;
-    let h = hidden.get();
+    let menu_open_state = crate::widgets::app_bar::menu_open_state();
+    let menu_open = menu_open_state.get();
+    // 菜单（含其打开的多级浮层）存续期间强制展开，不被外部滚动方向/悬停超时收回。
+    let h = hidden.get() && !menu_open;
     // 1 = 展开（height），0 = 隐藏（peek 细条）。
     let t = animate_float_as_state(if h { 0.0 } else { 1.0 }, Tween::new(0.3));
     let visible = AUTOHIDE_PEEK_H + (height - AUTOHIDE_PEEK_H) * t;
@@ -396,12 +399,23 @@ pub fn AutoHideToolbar(
 
     // 收回延时截止帧时间（None = 无待收回）；hover 进入取消、离开重置。
     let deadline: Rc<Cell<Option<f64>>> = remember(|| Rc::new(Cell::new(None)));
+    let was_menu_open: Rc<Cell<bool>> = remember(|| Rc::new(Cell::new(false)));
     // 帧驱动轮询截止时间，到期收回（悬停中 deadline 为 None，零成本快路径）。
     // 关键：等待期间每帧 request_anim_frames 续帧 + request_anim_frame_after 定点
     // 唤醒——空闲停驱机制下宿主可能已休眠，没有续帧请求「离开 2 秒收回」永不触发。
     let drv = remember(|| {
         let (hidden, deadline) = (hidden, deadline.clone());
+        let (menu_state, was_open) = (menu_open_state, was_menu_open.clone());
         add_frame_driver(move || {
+            // 菜单打开期间不倒计时；关闭的那一帧重启 2s 倒计时（菜单回调已请求续帧）。
+            let mopen = menu_state.get();
+            if mopen {
+                deadline.set(None);
+            } else if was_open.replace(false) {
+                deadline.set(Some(frame_time_nanos() + AUTOHIDE_LEAVE_DELAY_NS));
+                request_anim_frame_after(2.0);
+            }
+            was_open.set(mopen);
             if let Some(dl) = deadline.get() {
                 let now = frame_time_nanos();
                 if now >= dl {
@@ -426,8 +440,9 @@ pub fn AutoHideToolbar(
             if hovered {
                 deadline_hover.set(None);
                 hidden_hover.set(false);
-            } else {
+            } else if !menu_open_state.get() {
                 // 离开即预约定点唤醒：宿主空闲休眠时也会在 ~2s 后醒来收回。
+                // 菜单打开时跳过；菜单关闭后由帧驱动重启倒计时。
                 deadline_hover.set(Some(frame_time_nanos() + AUTOHIDE_LEAVE_DELAY_NS));
                 request_anim_frame_after(2.0);
             }
@@ -436,9 +451,11 @@ pub fn AutoHideToolbar(
             let hidden_c = hidden;
             let content = content.clone();
             let band_mod = modifier.clone();
-            // 条带：调用方 modifier（含背景）+ 逐帧可见高度 + 裁剪；溢出部分既不绘制也不命中。
+            // 条带：调用方 modifier（含背景）+ 逐帧可见高度 + 裁剪。
+            // 用 clip_hit_through：溢出部分不绘制，但收起态（peek 2px）下按钮仍可被命中，
+            // 否则点击原按钮位置会被裁掉 → toolbar 展开但那次点击丢失 → 控件"没反应"。
             Clickable(
-                band_mod.fill_max_width().height(visible).clip(0.0),
+                band_mod.fill_max_width().height(visible).clip_hit_through(0.0),
                 move || hidden_c.set(false),
                 move || {
                     // 内容恒按展开尺寸布局，TopStart 对齐，随条带收缩被裁掉底部。

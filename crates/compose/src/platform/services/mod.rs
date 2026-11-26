@@ -7,14 +7,14 @@
 //! | 平台通道（Rust ↔ 宿主） | [`channel`] | `MethodChannel` |
 //! | 剪贴板 | [`clipboard`] | `Clipboard` |
 //! | 权限 | [`permission`] | `permission_handler` |
-//! | 文件对话框 | [`file_dialog`] | （必备能力，桌面 rfd） |
+//! | 原生对话框 | [`file_dialog`] | `NativeDialog`（文件/多选/保存/文件夹/消息框） |
 //! | 网络请求 | [`network`] | `http` / `dart:io HttpClient` |
 //! | 应用生命周期 | [`lifecycle`] | `AppLifecycleState` |
 //! | 统一错误 | [`error`] | `PlatformException` |
 //!
 //! # 平台覆盖（接缝策略）
-//! - **Desktop**：剪贴板/文件对话框真实后端需 `arboard`/`rfd`（待接入，统一经
-//!   `channel` 由宿主或桌面 hanlder 提供）；权限视为已授权；生命周期由事件循环驱动。
+//! - **Desktop**：剪贴板用 `arboard`，原生对话框用 `rfd`（`NativeDialog`，已接入）；
+//!   权限视为已授权；生命周期由事件循环驱动。
 //! - **Web**：经 `channel` 宿主桥接（剪贴板异步读取受限，返回 unavailable）。
 //! - **Android / iOS / OHOS**：经 `channel` 交给各自原生宿主实现。
 //!

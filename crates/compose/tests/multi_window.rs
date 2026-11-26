@@ -7,6 +7,7 @@
 //! ② 各根的布局互不干扰（同一 arena 里两个根按各自约束测量）；
 //! ③ 绘制脏区按根隔离（A 窗口 resize/失效不能把 B 窗口拖进全量重绘）；
 //! ④ 关窗（`Kernel::dispose`）只回收本根作用域与节点，B 窗口继续可用。
+use std::cell::RefCell;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +15,7 @@ use std::rc::Rc;
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
     add_node, draw_tree_tagged, perform_layout, scene_is_clean, set_current_root, viewport_size,
-    Modifier, NodeId, Policy,
+    Modifier, NodeRef, Policy,
 };
 use compose::material::ColorScheme;
 use compose::render::Kernel;
@@ -23,13 +24,13 @@ use compose::runtime::{mutableStateOf, with_rt_pub, Recomposer};
 struct Win {
     kernel: Kernel,
     vp_seen: Rc<Cell<(f32, f32)>>,
-    leaf: Rc<Cell<Option<NodeId>>>,
+    leaf: Rc<RefCell<Option<NodeRef>>>,
 }
 
 /// 建一个「窗口」：组合根 + 一个固定尺寸的叶子节点，并记下组合期读到的视口。
 fn window(w: f32, h: f32, leaf_size: (f32, f32)) -> Win {
     let vp_seen = Rc::new(Cell::new((0.0, 0.0)));
-    let leaf = Rc::new(Cell::new(None::<NodeId>));
+    let leaf = Rc::new(RefCell::new(None::<NodeRef>));
     let (vp2, leaf2) = (vp_seen.clone(), leaf.clone());
     let kernel = Kernel::new_sized(ColorScheme::light(), w, h, move || {
         // 组合期读视口：多窗口下必须是自己窗口的尺寸（不同窗口不同）。
@@ -38,15 +39,15 @@ fn window(w: f32, h: f32, leaf_size: (f32, f32)) -> Win {
             Policy::Leaf,
             Modifier::new().size(leaf_size.0, leaf_size.1).background(Color::WHITE, 0.0),
         );
-        leaf2.set(Some(id));
+        *leaf2.borrow_mut() = Some(id);
     });
     Win { kernel, vp_seen, leaf }
 }
 
 /// 在「本窗口」的根上下文里布局（生产路径由 `Kernel::draw_frame` 的 `RootCtx` 完成）。
 fn layout(win: &Win, w: f32, h: f32) {
-    set_current_root(Some(win.kernel.root));
-    perform_layout(win.kernel.root, Constraints::new(0.0, w, 0.0, h));
+    set_current_root(Some(win.kernel.root.clone()));
+    perform_layout(win.kernel.root.clone(), Constraints::new(0.0, w, 0.0, h));
     set_current_root(None);
 }
 
@@ -54,10 +55,10 @@ fn layout(win: &Win, w: f32, h: f32) {
 fn settle(win: &Win) {
     let (w, h) = win.vp_seen.get();
     layout(win, w, h);
-    let _ = draw_tree_tagged(win.kernel.root);
-    let _ = draw_tree_tagged(win.kernel.root);
+    let _ = draw_tree_tagged(win.kernel.root.clone());
+    let _ = draw_tree_tagged(win.kernel.root.clone());
     layout(win, w, h);
-    let _ = draw_tree_tagged(win.kernel.root);
+    let _ = draw_tree_tagged(win.kernel.root.clone());
 }
 
 #[test]
@@ -75,13 +76,13 @@ fn layout_of_one_root_does_not_touch_the_other() {
     let b = window(640.0, 480.0, (100.0, 50.0));
     settle(&a);
     settle(&b);
-    assert!(scene_is_clean(a.kernel.root), "A 应已 settled");
-    assert!(scene_is_clean(b.kernel.root), "B 应已 settled");
+    assert!(scene_is_clean(a.kernel.root.clone()), "A 应已 settled");
+    assert!(scene_is_clean(b.kernel.root.clone()), "B 应已 settled");
 
     // 只给 A 换约束（模拟 A 窗口 resize）：A 变脏，B 必须仍然干净。
     layout(&a, 500.0, 400.0);
-    assert!(!scene_is_clean(a.kernel.root), "A 换约束后应判脏");
-    assert!(scene_is_clean(b.kernel.root), "A 的 resize 不应污染 B 的脏区");
+    assert!(!scene_is_clean(a.kernel.root.clone()), "A 换约束后应判脏");
+    assert!(scene_is_clean(b.kernel.root.clone()), "A 的 resize 不应污染 B 的脏区");
 
     // B 的绘制仍应回放缓存（命令流非空，且无需重新遍历整树即可稳定）。
     let (cmds, _) = draw_tree_tagged(b.kernel.root);
@@ -94,12 +95,13 @@ fn direct_invalidation_is_root_scoped() {
     let b = window(640.0, 480.0, (100.0, 50.0));
     settle(&a);
     settle(&b);
-    let leaf_a = a.leaf.get().expect("A 叶子已组合");
+    let leaf_ref_a = a.leaf.borrow();
+    let leaf_a = leaf_ref_a.as_ref().expect("A 叶子已组合");
 
     // 时间相关绘制（光标闪烁等）只失效 A 的节点：经父链定位所属根。
-    compose::layout::invalidate_draw_node(leaf_a);
-    assert!(!scene_is_clean(a.kernel.root), "被失效节点所属根应判脏");
-    assert!(scene_is_clean(b.kernel.root), "另一窗口不受影响");
+    compose::layout::invalidate_draw_node(leaf_a.clone());
+    assert!(!scene_is_clean(a.kernel.root.clone()), "被失效节点所属根应判脏");
+    assert!(scene_is_clean(b.kernel.root.clone()), "另一窗口不受影响");
 }
 
 #[test]
@@ -131,26 +133,28 @@ fn disposing_one_window_keeps_the_other_alive() {
     let b = window(640.0, 480.0, (100.0, 50.0));
     settle(&a);
     settle(&b);
-    let (root_a, leaf_a) = (a.kernel.root, a.leaf.get().expect("A 叶子已组合"));
-    let leaf_b = b.leaf.get().expect("B 叶子已组合");
+    let leaf_ref_a = a.leaf.borrow();
+    let (root_a, leaf_a) = (a.kernel.root.clone(), leaf_ref_a.as_ref().expect("A 叶子已组合").clone());
+    let leaf_ref_b = b.leaf.borrow();
+    let leaf_b = leaf_ref_b.as_ref().expect("B 叶子已组合").clone();
 
     // 关窗：回收 A 的根作用域 / 节点 / 视口 / 布局约束。
     a.kernel.dispose();
     assert!(
-        !with_rt_pub(|rt| rt.nodes[root_a.index()].alive),
+        !with_rt_pub(|rt| root_a.clone().borrow().alive),
         "关窗后 A 的根节点应被释放"
     );
     assert!(
-        !with_rt_pub(|rt| rt.nodes[leaf_a.index()].alive),
+        !with_rt_pub(|rt| leaf_a.clone().borrow().alive),
         "关窗后 A 的子树应被回收"
     );
     assert!(
-        with_rt_pub(|rt| rt.nodes[leaf_b.index()].alive),
+        with_rt_pub(|rt| leaf_b.clone().borrow().alive),
         "B 窗口的节点不应被误回收"
     );
 
     // B 继续可用：重新布局 + 绘制仍有输出，且能再次 settled。
     settle(&b);
-    assert!(scene_is_clean(b.kernel.root), "关掉 A 后 B 仍应能稳定");
+    assert!(scene_is_clean(b.kernel.root.clone()), "关掉 A 后 B 仍应能稳定");
     assert!(!draw_tree_tagged(b.kernel.root).0.is_empty());
 }

@@ -47,7 +47,7 @@ fn many_items(n: usize) -> Vec<SidebarSection> {
 #[test]
 fn section_containing_selection_stays_expanded() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             // A 组折叠、B 组展开；选中项在 A 组内
@@ -62,7 +62,7 @@ fn section_containing_selection_stays_expanded() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
 
     let t = texts(&draw_tree(root));
     let names: Vec<&str> = t.iter().map(|(s, _)| s.as_str()).collect();
@@ -80,7 +80,7 @@ fn section_containing_selection_stays_expanded() {
 #[test]
 fn unrelated_section_remains_collapsed() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             // 选中 B1（A 组折叠生效）
@@ -95,7 +95,7 @@ fn unrelated_section_remains_collapsed() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
 
     let t = texts(&draw_tree(root));
     let names: Vec<&str> = t.iter().map(|(s, _)| s.as_str()).collect();
@@ -111,7 +111,7 @@ fn unrelated_section_remains_collapsed() {
 #[test]
 fn selected_item_is_scrolled_into_view() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let sel = remember(|| mutableStateOf(19usize)); // 末尾条目
@@ -127,7 +127,7 @@ fn selected_item_is_scrolled_into_view() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
 
     let t = texts(&draw_tree(root));
     let sel_y = t
@@ -147,7 +147,7 @@ fn selected_item_is_scrolled_into_view() {
 fn collapsing_selection_section_moves_selection_out() {
     let sel_out: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let so = sel_out.clone();
     comp.set_content(move || {
         let so2 = so.clone();
@@ -164,13 +164,13 @@ fn collapsing_selection_section_moves_selection_out() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
 
     // 点击 A 组标题行（y 0..28）→ 折叠 A 组
-    let (target, lx, ly) = hit_test(root, 10.0, 10.0).expect("应命中分组标题行");
+    let (target, lx, ly) = hit_test(root.clone(), 10.0, 10.0).expect("应命中分组标题行");
     assert!(dispatch_click_at(target, lx, ly));
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
 
     assert_eq!(
         sel_out.get(),
@@ -191,7 +191,7 @@ fn collapsing_selection_section_moves_selection_out() {
 #[test]
 fn rail_mode_hides_labels() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let sel = remember(|| mutableStateOf(0usize));
@@ -205,7 +205,7 @@ fn rail_mode_hides_labels() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(80.0, 200.0));
+    perform_layout(root.clone(), Constraints::tight(80.0, 200.0));
 
     let cmds = draw_tree(root);
     let t = texts(&cmds);

@@ -2,7 +2,7 @@
 
 use compose::foundation::Constraints;
 use compose::layout::{
-    Alignment, Arrangement, Box as CBox, Clickable, Column, CrossAxisAlignment, Modifier, NodeId,
+    Alignment, Arrangement, Box as CBox, Clickable, Column, CrossAxisAlignment, Modifier, NodeRef,
     Row, TextStyle, create_root_node, dispatch_click_at, hit_test, perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -16,14 +16,14 @@ const CLOSED: i8 = -1;
 const TITLE_H: f32 = 36.0;
 
 fn build() -> (
-    NodeId,
+    NodeRef,
     compose::runtime::MutableState<i8>,
     compose::runtime::MutableState<usize>,
 ) {
     let root = create_root_node(Alignment::TopStart);
     let open_menu = mutableStateOf(CLOSED);
     let page = mutableStateOf(0usize);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let (om, pg) = (open_menu, page);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -155,7 +155,7 @@ fn build() -> (
             });
         });
     });
-    perform_layout(root, Constraints::tight(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     (root, open_menu, page)
 }
 
@@ -166,25 +166,26 @@ fn dropdown_is_visible_under_menu_bar() {
     // 点击 "View" 标签（第二个菜单）
     let x = MENU_W * 1.0 + MENU_W / 2.0;
     let y = TITLE_H + MENU_H / 2.0;
-    let (target, _, _) = hit_test(root, x, y).expect("应命中菜单栏");
-    println!("[dbg] hit menu target={:?}", target.0);
+    let (target, _, _) = hit_test(root.clone(), x, y).expect("应命中菜单栏");
+    println!("[dbg] hit menu target={:?}", target.id());
     assert!(
         compose::layout::dispatch_click_at(target, x, y),
         "点击应被消费"
     );
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     println!("[dbg] open_menu={} page={}", open_menu.get(), page.get());
 
     // 打印下拉浮层及其首项的绝对位置
     with_rt_pub(|rt| {
-        fn dump(rt: &compose::runtime::RuntimeData, id: NodeId, depth: usize, ax: f32, ay: f32) {
-            let n = &rt.nodes[id.index()];
+        fn dump(rt: &compose::runtime::RuntimeData, id: NodeRef, depth: usize, ax: f32, ay: f32) {
+            let __node_h_1758_h = id.clone();
+            let n = __node_h_1758_h.borrow();
             let (x, y) = (ax + n.x, ay + n.y);
             println!(
                 "{}node {:?} abs=({:.1},{:.1}) {}x{} kids={}",
                 "  ".repeat(depth),
-                id.0,
+                id.id(),
                 x,
                 y,
                 n.width,
@@ -192,21 +193,22 @@ fn dropdown_is_visible_under_menu_bar() {
                 n.children.len()
             );
             for ch in &n.children {
-                dump(rt, *ch, depth + 1, x, y);
+                dump(rt, ch.id(), depth + 1, x, y);
             }
         }
-        dump(rt, root, 0, 0.0, 0.0);
+        dump(rt, root.clone(), 0, 0.0, 0.0);
     });
 
     // 浮层应落在菜单栏正下方、高度非零且在视口内
     let (dx, dy, dw, dh, kids) = with_rt_pub(|rt| {
         // 浮层内容 = OverlayHost 的最后一个孩子 → 其首个孩子即下拉 Column
-        let host = rt.nodes[root.index()].children[0];
-        let host = rt.nodes[host.index()].children[0];
-        let overlay = *rt.nodes[host.index()].children.last().unwrap();
+        let host = rt.node(&root).borrow().children[0].id();
+        let host = rt.node(host).borrow().children[0].id();
+        let overlay = rt.node(host).borrow().children.last().unwrap().id();
         // 浮层包装 → 其首个孩子即带 offset 的下拉 Column
-        let col = rt.nodes[overlay.index()].children[0];
-        let n = &rt.nodes[col.index()];
+        let col = rt.node(overlay).borrow().children[0].id();
+        let __node_h_1785_h = col.clone();
+        let n = __node_h_1785_h.borrow();
         (n.x, n.y, n.width, n.height, n.children.len())
     });
     println!("[dbg] dropdown abs=({dx},{dy}) {dw}x{dh} kids={kids}");
@@ -223,7 +225,7 @@ fn dropdown_is_visible_under_menu_bar() {
     assert_eq!(kids, 3, "下拉列应含 3 个菜单项");
 
     // 点击第一个菜单项 → 执行动作并关闭
-    let (it, _, _) = hit_test(root, MENU_W + 40.0, TITLE_H + MENU_H + 20.0).expect("应命中菜单项");
+    let (it, _, _) = hit_test(root.clone(), MENU_W + 40.0, TITLE_H + MENU_H + 20.0).expect("应命中菜单项");
     assert!(
         compose::layout::dispatch_click_at(it, 0.0, 0.0),
         "菜单项点击应被消费"
@@ -236,10 +238,10 @@ fn dropdown_is_visible_under_menu_bar() {
 // ═══════════════════ gallery.rs 结构（无标题栏）═══════════════════
 
 /// gallery.rs 的壳：菜单栏 + 内容区（`Row(fill_max_size)` 占满）+ 走 `Overlay` 的下拉。
-fn build_gallery() -> (NodeId, compose::runtime::MutableState<i8>) {
+fn build_gallery() -> (NodeRef, compose::runtime::MutableState<i8>) {
     let root = create_root_node(Alignment::TopStart);
     let open_menu = mutableStateOf(CLOSED);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let (om, pg) = (open_menu, mutableStateOf(0usize));
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -353,7 +355,7 @@ fn build_gallery() -> (NodeId, compose::runtime::MutableState<i8>) {
             });
         });
     });
-    perform_layout(root, Constraints::tight(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     (root, open_menu)
 }
 
@@ -368,20 +370,21 @@ fn gallery_dropdown_is_not_squeezed_to_zero_height() {
     // 点击第 2 个菜单（View）
     let x = MENU_W + MENU_W / 2.0;
     let y = MENU_H / 2.0;
-    let (target, _, _) = hit_test(root, x, y).expect("应命中菜单栏");
+    let (target, _, _) = hit_test(root.clone(), x, y).expect("应命中菜单栏");
     assert!(dispatch_click_at(target, x, y), "点击应被消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(800.0, 600.0));
     assert_eq!(open_menu.get(), 1, "菜单应已打开");
 
     // 浮层 = OverlayHost 的最后一个孩子（包装）→ clickable 背景 → 带 offset 的下拉列
     let (dx, dy, dw, dh, kids) = with_rt_pub(|rt| {
-        let host = rt.nodes[root.index()].children[0];
-        let host = rt.nodes[host.index()].children[0];
-        let overlay = *rt.nodes[host.index()].children.last().unwrap();
-        let backdrop = rt.nodes[overlay.index()].children[0];
-        let col = rt.nodes[backdrop.index()].children[0];
-        let n = &rt.nodes[col.index()];
+        let host = rt.node(root.clone()).borrow().children[0].id();
+        let host = rt.node(host).borrow().children[0].id();
+        let overlay = rt.node(host).borrow().children.last().unwrap().id();
+        let backdrop = rt.node(overlay).borrow().children[0].id();
+        let col = rt.node(backdrop).borrow().children[0].id();
+        let __node_h_1960_h = col.clone();
+        let n = __node_h_1960_h.borrow();
         (n.x, n.y, n.width, n.height, n.children.len())
     });
     println!("[dbg] gallery dropdown abs=({dx},{dy}) {dw}x{dh} kids={kids}");

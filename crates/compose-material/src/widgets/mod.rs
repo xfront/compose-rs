@@ -14,6 +14,7 @@
 //! | [`overlay`] | root_window+overlay | 全局浮层宿主 |
 
 pub mod advanced;
+pub mod app_bar;
 pub mod animation;
 pub mod basic;
 pub mod chart;
@@ -37,7 +38,7 @@ pub mod rich_text_editor;
 pub mod video;
 
 use compose::foundation::Color;
-use compose::layout::{DrawBuilder, GlassSpec, Modifier, NodeId, Policy, TextStyle, add_node};
+use compose::layout::{DrawBuilder, GlassSpec, Modifier, NodeRef, Policy, TextStyle, add_node};
 use compose::material::{LocalContentColor, theme_colors};
 use compose::runtime::{MutableState, NavKey, with_rt_pub};
 
@@ -56,7 +57,7 @@ pub fn Text(txt: impl Into<String>, style: TextStyle, modifier: Modifier) {
     };
     let id = add_node(Policy::Leaf, modifier);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(
+        id.clone().borrow_mut().draw = Some(Box::new(
             move |b: &mut DrawBuilder, x, y, w: f32, _h: f32| {
                 // 折行宽度 = 节点宽度，和测量阶段（leaf_intrinsic 传父级可用宽）一致，
                 // 否则正文在卡片里横向溢出、在窄容器里又按单行量高。
@@ -83,7 +84,7 @@ pub fn RotatingChevron(up: f32, size: f32, color: Color, modifier: Modifier) {
     let id = add_node(Policy::Leaf, modifier.size(size, size));
     let (a, c) = (up, color);
     with_rt_pub(move |rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             let (si, co) = (a * std::f32::consts::PI).sin_cos();
             let (cx, cy) = (x + size * 0.5, y + size * 0.5);
             let mut pt = move |fx: f32, fy: f32| {
@@ -118,15 +119,15 @@ pub fn GlassOrBg(m: Modifier, g: GlassSpec, color: Color, radius: f32) -> Modifi
 }
 
 /// 节点在窗口内的绝对位置（浮层锚定用；沿父链累加，忽略滚动偏移）。
-pub fn NodeAbsPos(id: NodeId) -> (f32, f32) {
+pub fn NodeAbsPos(id: NodeRef) -> (f32, f32) {
     with_rt_pub(|rt| {
         let mut x = 0.0f32;
         let mut y = 0.0f32;
         let mut cur = Some(id);
         while let Some(n) = cur {
-            x += rt.nodes[n.index()].x;
-            y += rt.nodes[n.index()].y;
-            cur = rt.nodes[n.index()].parent;
+            x += rt.node(n.clone()).borrow().x;
+            y += rt.node(n.clone()).borrow().y;
+            cur = rt.node(n).parent_ref().map(|p| p.id());
         }
         (x, y)
     })
@@ -169,6 +170,7 @@ pub use advanced::{
     AutoHideToolbar, Calendar, CodeBlock, DaysInMonth, HorizontalScroll, MediaSurface, RichText,
     SettingsItem, SettingsSection, VerticalScroll, WeekdayOf,
 };
+pub use app_bar::{ToolbarActions, app_bar_actions, AppBarMenu, any_menu_open};
 pub use animation::{
     AnimatedImage, AnimatedVisibility, AnimatedWidget, Crossfade, FadeScale, FadeThrough, Hero,
     OpenContainer, PullToRefresh, Pulse, SharedAxis, SlideIn,
@@ -183,7 +185,10 @@ pub use basic::{
     TonalButton, VerticalDivider, button_icon, button_label,
 };
 pub use image::{Image, ImageSource};
-pub use file_dialog::{FileFilter, open_file_dialog, open_image_dialog};
+pub use file_dialog::{
+    FileFilter, NativeDialog, NativeMessageButtons, NativeMessageLevel, NativeMessageResult,
+    open_file_dialog, open_image_dialog,
+};
 pub use chart::{
     Candle, Chart, ChartData, ChartOptions, ChartSeries, ChartType, DataPoint, FunnelSlice,
     PieSlice, SankeyLink, SankeyNode, ScaleBand, ScaleLinear, ScalePoint, WaterfallEntry,
@@ -244,7 +249,7 @@ pub use input::{
     PopupMenuButton, RadioGroup, RatingBar, RichTextEdit, SetShiftState, Slider, SpinBox, Switch,
     SwitchRow, TextField, TimePicker, TokenInput, TriState, TriStateCheckbox,
     dropdown_menu_sections, menu_panel, menu_panel_auto_width, menu_panel_sections,
-    run_menu_callback, set_menu_callback,
+    run_menu_callback, set_menu_callback, set_menu_close, set_on_submit,
 };
 pub use rich_text_editor::{RichTextEditor, RichTextEditorHandle, rich_editor_focus};
 #[cfg(compose_ffmpeg)]
@@ -269,11 +274,12 @@ pub use transition::{
 };
 pub use navigation::{
     Accordion, Breadcrumb, Carousel, NavItem, NavigationBar, NavigationDrawer, NavigationRail,
-    PageView, Pagination, Ribbon, Sidebar, SidebarHeader, SidebarSection, StatusBar, TabRow, Tabs,
-    TitleBar, Toolbar,
+    PageView, Pagination, Ribbon, Sidebar, SidebarHeader, SidebarSection, StatusBar, TabCallbacks,
+    TabItem, TabMoreMode, TabPage, TabPageHost, TabRow, TabStrip, TabStripOptions, Tabs, TitleBar,
+    Toolbar, ToolbarEx,
 };
 pub use overlay::{
     ClearOverlays, NextOverlayKey, Overlay, OverlayHost, OverlaySlot, PutAction, PutIndexedAction,
     PutOverlayContent, RegisterOverlay, RememberOverlayKey, RemoveOverlay, RunAction,
-    RunIndexedAction,
+    RunIndexedAction, close_all_overlays, close_overlay, close_top_overlay, open_overlay,
 };

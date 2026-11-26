@@ -1,15 +1,57 @@
 //! Effects 回归：对齐 Compose SideEffect / LaunchedEffect 生命周期 /
 //! rememberUpdatedState / snapshotFlow / producedState。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use compose::foundation::Constraints;
 use compose::layout::{Alignment, Modifier, Policy, add_node, create_root_node, perform_layout, with_content_scope};
 use compose::runtime::{
-    Composition, MutableState, Recomposer, SideEffect, advance_frame, launched_effect,
-    mutableStateOf, producedState, remember, rememberUpdatedState, snapshotFlow,
+    Composition, MutableState, Recomposer, SideEffect, advance_frame, disposable_effect,
+    launched_effect, mutableStateOf, producedState, rememberUpdatedState, snapshotFlow,
 };
+
+#[test]
+fn disposable_effect_reuses_key_and_cleans_changed_or_forgotten_slots() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let key = mutableStateOf(1i32);
+    let show = mutableStateOf(true);
+    let tick = mutableStateOf(0i32);
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let log = events.clone();
+    comp.set_content(move || {
+        let key_value = key.get();
+        let visible = show.get();
+        let _ = tick.get();
+        if visible {
+            let log = log.clone();
+            disposable_effect(key_value as u64).on_dispose(move || {
+                log.borrow_mut().push(key_value);
+            });
+        }
+    });
+
+    Recomposer::recompose_pending();
+    assert!(events.borrow().is_empty());
+    tick.set(1);
+    Recomposer::recompose_pending();
+    assert!(events.borrow().is_empty(), "相同 key 不应重启效果");
+
+    key.set(2);
+    Recomposer::recompose_pending();
+    assert_eq!(&*events.borrow(), &[1], "key 变化必须清理旧效果");
+
+    show.set(false);
+    Recomposer::recompose_pending();
+    assert_eq!(&*events.borrow(), &[1, 2], "调用消失必须清理效果");
+
+    show.set(true);
+    Recomposer::recompose_pending();
+    assert_eq!(&*events.borrow(), &[1, 2], "重新进入不应立即清理");
+    comp.dispose();
+    assert_eq!(&*events.borrow(), &[1, 2, 2], "作用域销毁必须清理最后效果");
+}
 
 #[test]
 fn side_effect_runs_after_recomposition_not_during() {
@@ -59,7 +101,7 @@ fn launched_effect_cancels_when_scope_disposed() {
             let d = d.clone();
             compose::runtime::emit_scope(move || {
                 let d = d.clone();
-                launched_effect(0, Never(d));
+                launched_effect(0, move |_| Never(d));
             });
         }
     });
@@ -72,12 +114,187 @@ fn launched_effect_cancels_when_scope_disposed() {
 }
 
 #[test]
+fn launched_effect_factory_runs_only_on_launch_or_key_change() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct Never(Rc<Cell<bool>>);
+    impl Future for Never {
+        type Output = ();
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Pending
+        }
+    }
+    impl Drop for Never {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    let starts = Rc::new(Cell::new(0));
+    let drops = Rc::new(Cell::new(false));
+    let key = mutableStateOf(1u64);
+    let tick = mutableStateOf(0u32);
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let starts_c = starts.clone();
+    let drops_c = drops.clone();
+    comp.set_content(move || {
+        let _ = tick.get();
+        let starts = starts_c.clone();
+        let drops = drops_c.clone();
+        launched_effect(key.get(), move |_| {
+            starts.set(starts.get() + 1);
+            Never(drops)
+        });
+    });
+    assert_eq!(starts.get(), 1, "首次组合只启动一次");
+    tick.set(1);
+    Recomposer::recompose_pending();
+    assert_eq!(starts.get(), 1, "相同 key 不得调用工厂或重启协程");
+
+    key.set(2);
+    Recomposer::recompose_pending();
+    assert_eq!(starts.get(), 2, "key 变化应启动新协程");
+    assert!(drops.get(), "key 变化应立即取消旧协程");
+}
+
+#[test]
+fn launched_effect_factory_runs_outside_runtime_borrow() {
+    let probe = mutableStateOf(7i32);
+    let seen = Rc::new(Cell::new(None));
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let seen_c = seen.clone();
+    comp.set_content(move || {
+        let seen_c = seen_c.clone();
+        launched_effect(0, move |_| {
+            seen_c.set(Some(probe.get()));
+            async {}
+        });
+    });
+    assert_eq!(seen.get(), Some(7), "工厂应能安全读取运行时状态");
+    comp.dispose();
+}
+
+#[test]
+fn launched_effect_future_drop_runs_outside_runtime_borrow() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct ReenterOnDrop(MutableState<i32>);
+
+    impl Future for ReenterOnDrop {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Pending
+        }
+    }
+
+    impl Drop for ReenterOnDrop {
+        fn drop(&mut self) {
+            self.0.update(|value| *value += 1);
+        }
+    }
+
+    let drops = mutableStateOf(0i32);
+    let key = mutableStateOf(0u64);
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    comp.set_content(move || {
+        let drops = drops;
+        launched_effect(key.get(), move |_| ReenterOnDrop(drops));
+    });
+
+    key.set(1);
+    Recomposer::recompose_pending();
+    assert_eq!(drops.get(), 1, "key 变化取消旧 Future 时不得重入运行时借用");
+    comp.dispose();
+    assert_eq!(drops.get(), 2, "作用域销毁取消 Future 同样必须在借用外析构");
+}
+
+#[test]
+fn task_cancelled_during_batch_poll_is_never_resurrected() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct Canceller(Rc<RefCell<Option<compose::runtime::TaskId>>>);
+
+    impl Future for Canceller {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            let id = self.0.borrow().unwrap();
+            compose::runtime::cancel_task(id);
+            Poll::Ready(())
+        }
+    }
+
+    struct Probe(Rc<Cell<usize>>, Rc<Cell<bool>>);
+
+    impl Future for Probe {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            self.0.set(self.0.get() + 1);
+            Poll::Pending
+        }
+    }
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.1.set(true);
+        }
+    }
+
+    let target = Rc::new(RefCell::new(None));
+    compose::runtime::spawn_task(Canceller(target.clone()));
+    let polls = Rc::new(Cell::new(0));
+    let dropped = Rc::new(Cell::new(false));
+    let id = compose::runtime::spawn_task(Probe(polls.clone(), dropped.clone()));
+    *target.borrow_mut() = Some(id);
+
+    compose::runtime::drain_tasks();
+    assert_eq!(polls.get(), 0, "同一批中先取消的任务不得再被 poll");
+    assert!(dropped.get(), "取消的 Future 必须析构且不得放回任务表");
+}
+
+#[test]
+fn delay_frames_keeps_host_awake_until_elapsed() {
+    use compose::animation::animations_active;
+    use compose::runtime::{current_frame, delay_frames, spawn_task};
+
+    let finished = Rc::new(Cell::new(false));
+    let done = finished.clone();
+    spawn_task(async move {
+        delay_frames(2).await;
+        done.set(true);
+    });
+    let start = current_frame();
+    compose::runtime::drain_tasks();
+    assert!(animations_active(), "挂起的 delay_frames 必须请求续帧");
+    assert!(!finished.get());
+
+    advance_frame(1.0 / 60.0);
+    assert!(!finished.get(), "第一帧不应提前完成");
+    assert!(animations_active(), "尚未到期时仍需续帧");
+    advance_frame(1.0 / 60.0);
+    assert!(finished.get(), "第二帧应完成延迟");
+    assert!(!animations_active(), "到期后不得继续请求帧");
+    assert_eq!(current_frame(), start + 2);
+}
+
+#[test]
 fn remember_updated_state_keeps_latest_without_restart() {
     let s = mutableStateOf(0i32);
     let out: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
     let out2 = out.clone();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         let latest = rememberUpdatedState(s.get());
         out2.set(Some(latest));
@@ -90,6 +307,34 @@ fn remember_updated_state_keeps_latest_without_restart() {
     s.set(42);
     Recomposer::recompose_pending();
     assert_eq!(handle.get(), 42, "rememberUpdatedState 应保留最新值且句柄不变");
+}
+
+#[test]
+fn remember_updated_state_notifies_existing_readers() {
+    let source = mutableStateOf(0i32);
+    let latest: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
+    let observed = Rc::new(Cell::new(-1));
+    let producer_root = create_root_node(Alignment::TopStart);
+    let reader_root = create_root_node(Alignment::TopStart);
+    let producer = Composition::new(producer_root);
+    let reader = Composition::new(reader_root);
+
+    let latest_c = latest.clone();
+    producer.set_content(move || {
+        latest_c.set(Some(rememberUpdatedState(source.get())));
+    });
+    let observed_c = observed.clone();
+    reader.set_content(move || {
+        let state = latest.get().unwrap();
+        observed_c.set(state.get());
+    });
+    assert_eq!(observed.get(), 0);
+
+    source.set(42);
+    Recomposer::recompose_pending();
+    assert_eq!(observed.get(), 42, "latest state 的写入必须通知既有读者");
+    producer.dispose();
+    reader.dispose();
 }
 
 #[test]
@@ -127,4 +372,89 @@ fn produced_state_publishes_from_coroutine() {
     advance_frame(1.0 / 60.0); // drain_tasks
     let state = handle.get().unwrap();
     assert_eq!(state.get(), 99, "producedState 协程结果应写入状态");
+}
+
+#[test]
+fn produced_state_factory_runs_only_on_launch_or_key_change() {
+    let calls = Rc::new(Cell::new(0));
+    let key = mutableStateOf(1u64);
+    let tick = mutableStateOf(0u32);
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let calls_c = calls.clone();
+    comp.set_content(move || {
+        let _ = tick.get();
+        let calls = calls_c.clone();
+        let _ = producedState(0i32, key.get(), move |_| {
+            calls.set(calls.get() + 1);
+            async {}
+        });
+    });
+    assert_eq!(calls.get(), 1);
+    tick.set(1);
+    Recomposer::recompose_pending();
+    assert_eq!(calls.get(), 1, "相同 key 不应调用 producer");
+    key.set(2);
+    Recomposer::recompose_pending();
+    assert_eq!(calls.get(), 2, "key 变化应重新调用 producer");
+}
+
+#[test]
+fn snapshot_flow_remembers_identity_and_uses_latest_calculator() {
+    let source = mutableStateOf(2i32);
+    let multiplier = mutableStateOf(1i32);
+    let tick = mutableStateOf(0i32);
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let handle: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
+    let h = handle.clone();
+    comp.set_content(move || {
+        let factor = multiplier.get();
+        let _ = tick.get();
+        let flow = snapshotFlow(move || source.get() * factor);
+        h.set(Some(flow));
+        let _ = flow.get();
+    });
+
+    let first = handle.get().unwrap();
+    let first_id = compose::runtime::state_id(first);
+    assert_eq!(first.get(), 2);
+
+    multiplier.set(3);
+    Recomposer::recompose_pending();
+    assert_eq!(compose::runtime::state_id(handle.get().unwrap()), first_id);
+    assert_eq!(handle.get().unwrap().get(), 2, "计算器更新本身不产生发射");
+
+    source.set(4);
+    Recomposer::recompose_pending();
+    assert_eq!(compose::runtime::state_id(handle.get().unwrap()), first_id);
+    assert_eq!(handle.get().unwrap().get(), 12, "下次来源变化应使用最新计算器");
+}
+
+#[test]
+fn snapshot_flow_observer_is_disposed_with_its_owner_scope() {
+    let source = mutableStateOf(1i32);
+    let show = mutableStateOf(true);
+    let calls = Rc::new(Cell::new(0usize));
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let c = calls.clone();
+    comp.set_content(move || {
+        if show.get() {
+            let c = c.clone();
+            compose::runtime::emit_scope(move || {
+                let c = c.clone();
+                let _ = snapshotFlow(move || {
+                    c.set(c.get() + 1);
+                    source.get()
+                });
+            });
+        }
+    });
+    assert_eq!(calls.get(), 1);
+
+    show.set(false);
+    Recomposer::recompose_pending();
+    source.set(2);
+    assert_eq!(calls.get(), 1, "作用域销毁后派生观察者不得继续重算");
 }

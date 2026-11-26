@@ -80,7 +80,7 @@ pub fn Image(modifier: Modifier, source: ImageSource) {
     let iid = id;
     let node = add_node(Policy::Leaf, modifier);
     with_rt_pub(|rt| {
-        rt.nodes[node.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        node.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             // 始终 emit `DrawCmd::Image`：token(修订号) 进 hash，渲染层按 id 查纹理（未上传则占位）。
             b.image(iid, t, x, y, w, h, 1.0);
         }));

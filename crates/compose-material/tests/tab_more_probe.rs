@@ -4,7 +4,7 @@
 
 use compose::foundation::Constraints;
 use compose::layout::{
-    Modifier, NodeId, create_root_node, dispatch_click_at, hit_test, node_abs_rect, perform_layout,
+    Modifier, NodeRef, create_root_node, dispatch_click_at, hit_test, node_abs_rect, perform_layout,
     set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -13,53 +13,56 @@ use compose_material::{OverlayHost, TabRow};
 
 const ITEM_H: f32 = 48.0;
 
-fn settle(root: NodeId, w: f32, h: f32, frames: usize) {
+fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(w, h));
+        perform_layout(root.clone(), Constraints::tight(w, h));
     }
 }
 
-fn strip_geometry(n: usize) -> (NodeId, Vec<(f32, f32)>, f32, f32) {
+fn strip_geometry(n: usize) -> (NodeRef, Vec<(f32, f32)>, f32, f32) {
     with_rt_pub(|rt| {
-        let sc = (0..rt.nodes.len())
-            .find(|&i| {
-                let node = &rt.nodes[i];
+        let sc_id = rt.all_nodes()
+            .find(|node| {
+                let node = node.borrow();
                 node.scroll.as_ref().map(|s| !s.vertical).unwrap_or(false)
                     && node.children.len() == n
             })
+            .cloned()
             .expect("应有横向标签滚动容器");
-        let sc_id = NodeId(sc as u32);
-        let sn = &rt.nodes[sc];
-        let off = sn.scroll.as_ref().unwrap().offset;
-        let tabs: Vec<(f32, f32)> = sn
+        let (off, vp) = {
+            let sn = sc_id.borrow();
+            (sn.scroll.as_ref().unwrap().offset, sn.width)
+        };
+        let tabs: Vec<(f32, f32)> = sc_id.borrow()
             .children
             .iter()
             .map(|c| {
-                let t = &rt.nodes[c.index()];
+                let __t_handle = rt.node(c.id());
+                let t = __t_handle.borrow();
                 (t.x, t.x + t.width)
             })
             .collect();
-        (sc_id, tabs, off, sn.width)
+        (sc_id, tabs, off, vp)
     })
 }
 
-fn more_button(scroll: NodeId) -> Option<NodeId> {
+fn more_button(scroll: NodeRef) -> Option<NodeRef> {
     with_rt_pub(|rt| {
-        let row = rt.nodes[scroll.index()].parent?;
-        rt.nodes[row.index()]
+        let row = rt.node(scroll.clone()).parent_ref()?;
+        rt.node(row.id()).borrow()
             .children
             .iter()
-            .copied()
-            .find(|c| *c != scroll && ((rt.nodes[c.index()].width - 40.0).abs() < 1.0))
+            .map(|c| c.id())
+            .find(|c| *c != scroll && ((rt.node(c.clone()).borrow().width - 40.0).abs() < 1.0))
     })
 }
 
-fn boot(w: f32) -> (NodeId, MutableState<usize>) {
+fn boot(w: f32) -> (NodeRef, MutableState<usize>) {
     set_viewport(w, 800.0);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let tab: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -69,7 +72,7 @@ fn boot(w: f32) -> (NodeId, MutableState<usize>) {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, 800.0));
+    perform_layout(root.clone(), Constraints::tight(w, 800.0));
     std::mem::forget(comp); // 保活组合，避免 drop 取消调度
     (root, tab)
 }
@@ -94,16 +97,16 @@ fn probe_more_button_at_real_widths() {
 fn probe_dropdown_select_scrolls_into_view() {
     let w = 400.0f32;
     let (root, tab) = boot(w);
-    settle(root, w, 800.0, 90);
+    settle(root.clone(), w, 800.0, 90);
     let (scroll, _tabs, _off, _vp) = strip_geometry(12);
     let more = more_button(scroll).expect("应有 ⋮ 按钮");
     let (mx, my, mw, mh) = node_abs_rect(more);
-    let (t, _, _) = hit_test(root, mx + mw / 2.0, my + mh / 2.0).expect("命中 ⋮");
+    let (t, _, _) = hit_test(root.clone(), mx + mw / 2.0, my + mh / 2.0).expect("命中 ⋮");
     assert!(dispatch_click_at(t, mx + mw / 2.0, my + mh / 2.0));
     for _ in 0..30 {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(w, 800.0));
+        perform_layout(root.clone(), Constraints::tight(w, 800.0));
     }
 
     // 取溢出菜单首个隐藏标签项并点击。
@@ -114,45 +117,47 @@ fn probe_dropdown_select_scrolls_into_view() {
     let want = hidden[0];
 
     let first_item = with_rt_pub(|rt| {
-        let panel = (0..rt.nodes.len())
-            .find(|&i| {
-                let node = &rt.nodes[i];
+        let panel = rt.all_nodes()
+            .find(|node| {
+                let node = node.borrow();
                 node.scroll.as_ref().map(|s| s.vertical).unwrap_or(false)
                     && node
                         .children
                         .iter()
-                        .any(|c| (rt.nodes[c.index()].height - ITEM_H).abs() < 1.0)
+                        .any(|c| (rt.node(c.id()).borrow().height - ITEM_H).abs() < 1.0)
             })
-            .map(|i| NodeId(i as u32))
+            .cloned()
             .expect("应有竖向菜单面板");
-        rt.nodes[panel.index()]
+        rt.node(panel).borrow()
             .children
             .iter()
-            .copied()
-            .find(|c| (rt.nodes[c.index()].height - ITEM_H).abs() < 1.0)
+            .map(|c| c.id())
+            .find(|c| (rt.node((*c).clone()).borrow().height - ITEM_H).abs() < 1.0)
             .unwrap()
     });
     let (ix, iy, iw, ih) = node_abs_rect(first_item);
-    let (it, _, _) = hit_test(root, ix + iw / 2.0, iy + ih / 2.0).expect("命中菜单项");
+    let (it, _, _) = hit_test(root.clone(), ix + iw / 2.0, iy + ih / 2.0).expect("命中菜单项");
     dispatch_click_at(it, ix + iw / 2.0, iy + ih / 2.0);
 
     // 单步：重组（应设 sticky）→ 读 sticky → 布局 → 读 offset
     Recomposer::recompose_pending();
     let (sticky_after_comp, off_after_comp) = with_rt_pub(|rt| {
-        let sc = (0..rt.nodes.len())
-            .find(|&i| {
-                let n = &rt.nodes[i];
+        let __s_handle = rt.all_nodes()
+            .find(|n| {
+                let n = n.borrow();
                 n.scroll.as_ref().map(|s| !s.vertical).unwrap_or(false) && n.children.len() == 12
             })
+            .cloned()
             .unwrap();
-        let s = rt.nodes[sc].scroll.as_ref().unwrap();
-        (s.sticky, s.offset)
+        let sc_node = __s_handle.borrow();
+        let s = sc_node.scroll.as_ref().unwrap();
+        (s.sticky.clone(), s.offset)
     });
     println!("[probe] 重组后 sticky={sticky_after_comp:?} off={off_after_comp}");
-    perform_layout(root, Constraints::tight(w, 800.0));
+    perform_layout(root.clone(), Constraints::tight(w, 800.0));
     let (_sc, _t, off_laid, _vp) = strip_geometry(12);
     println!("[probe] 布局后 off={off_laid}");
-    settle(root, w, 800.0, 30);
+    settle(root.clone(), w, 800.0, 30);
 
     println!("[probe] 选中标签 tab.get()={}", tab.get());
     assert_eq!(tab.get(), want, "点溢出菜单首项应选中对应隐藏标签");

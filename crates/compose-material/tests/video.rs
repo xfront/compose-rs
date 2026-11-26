@@ -30,12 +30,12 @@ fn decoded_frame_is_drawn_as_image() {
 
     let ctl = c.clone();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         VideoPlayer(ctl.clone(), Modifier::new().fill_max_width());
     });
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 240.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 240.0));
     let cmds = draw_tree(root);
     assert!(
         cmds.iter().any(|c| matches!(c, DrawCmd::Image { .. })),

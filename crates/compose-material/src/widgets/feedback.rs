@@ -108,7 +108,7 @@ pub fn SnackbarHost(state: SnackbarHostState) {
         );
         let id = add_node(Policy::Leaf, m);
         with_rt_pub(|rt| {
-            rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
+            id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
                 b.draw_text(
                     x,
                     y,
@@ -131,7 +131,7 @@ pub fn SnackbarHost(state: SnackbarHostState) {
         });
         let s = state;
         with_rt_pub(|rt| {
-            rt.nodes[id.index()].on_click = Some(Box::new(move || s.dismiss()));
+            id.clone().borrow_mut().on_click = Some(Box::new(move || s.dismiss()));
         });
     });
     OverlaySlot(key, visible);
@@ -165,7 +165,7 @@ pub fn Snackbar(
             ),
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
             b.draw_text(
                 x,
                 y,
@@ -185,7 +185,7 @@ pub fn Snackbar(
                 );
             }
         }));
-        rt.nodes[id.index()].on_click = Some(Box::new(move || RunAction(key)));
+        id.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(key)));
     });
 }
 
@@ -301,7 +301,7 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
                 .background(scrim_c, 0.0),
         );
         with_rt_pub(|rt| {
-            rt.nodes[scrim.index()].on_click = Some(Box::new(move || open.set(false)));
+            scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let mut m = GlassOrBg(
             Modifier::new()
@@ -408,7 +408,7 @@ pub fn BottomSheet(open: MutableState<bool>, height: f32, content: impl Fn() + '
                 .background(scrim_c, 0.0),
         );
         with_rt_pub(|rt| {
-            rt.nodes[scrim.index()].on_click = Some(Box::new(move || open.set(false)));
+            scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let mut m = GlassOrBg(
             // M3 `ModalBottomSheet` 自屏底滑入（t=0 时整块在视口之下）。
@@ -461,7 +461,7 @@ pub fn ModalDrawer(open: MutableState<bool>, width: f32, content: impl Fn() + 's
                 .background(scrim_c, 0.0),
         );
         with_rt_pub(|rt| {
-            rt.nodes[scrim.index()].on_click = Some(Box::new(move || open.set(false)));
+            scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let m = GlassOrBg(
             // M3 模态抽屉自左侧滑入。
@@ -503,11 +503,11 @@ pub fn Tooltip(tip: &str, content: impl Fn() + 'static) {
     let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
     with_rt_pub(|rt| {
         let e = edge.clone();
-        rt.nodes[id.index()].hover_handler = Some(Box::new(move |enter| {
+        id.clone().borrow_mut().hover_handler = Some(Box::new(move |enter| {
             e.set((enter, clock_nanos()));
         }));
     });
-    with_content_scope(id, content);
+    with_content_scope(id.clone(), content);
     let drv = remember(move || {
         let e = edge.clone();
         add_frame_driver(move || {
@@ -540,7 +540,7 @@ pub fn Tooltip(tip: &str, content: impl Fn() + 'static) {
         let bg = colors.inverse_surface.with_alpha(colors.inverse_surface.a * t);
         let fg = colors.inverse_on_surface.with_alpha(colors.inverse_on_surface.a * t);
         let m = GlassOrBg(
-            Modifier::new().pin_below(id, tokens::SPACE_SM),
+            Modifier::new().pin_below(id.clone(), tokens::SPACE_SM),
             g,
             bg,
             tokens::SHAPE_EXTRA_SMALL,
@@ -554,7 +554,7 @@ pub fn Tooltip(tip: &str, content: impl Fn() + 'static) {
         let tid = add_node(Policy::Leaf, m);
         let tip2 = tip.clone();
         with_rt_pub(|rt| {
-            rt.nodes[tid.index()].draw =
+            tid.clone().borrow_mut().draw =
                 Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                     b.draw_text(x, y, &tip2, &tokens::body_small(fg), f32::INFINITY);
                 }));
@@ -573,9 +573,9 @@ pub fn Popover(
     let key = RememberOverlayKey();
     let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(move || expanded.update(|v| *v = !*v)));
+        id.clone().borrow_mut().on_click = Some(Box::new(move || expanded.update(|v| *v = !*v)));
     });
-    with_content_scope(id, trigger);
+    with_content_scope(id.clone(), trigger);
     let open = expanded.get();
     put_body(key, content);
     PutOverlayContent(key, move || {
@@ -586,7 +586,7 @@ pub fn Popover(
         let fade = move |c: Color| c.with_alpha(c.a * t);
         let mut m = GlassOrBg(
             Modifier::new()
-                .pin_below(id, tokens::SPACE_SM)
+                .pin_below(id.clone(), tokens::SPACE_SM)
                 .offset(0.0, -(1.0 - t) * tokens::OVERLAY_RISE)
                 .width(width),
             g,
@@ -627,9 +627,9 @@ pub fn HoverCard(width: f32, trigger: impl Fn() + 'static, content: impl Fn() + 
     let hovered = remember(|| mutableStateOf(false));
     let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].hover_handler = Some(Box::new(move |e| hovered.set(e)));
+        id.clone().borrow_mut().hover_handler = Some(Box::new(move |e| hovered.set(e)));
     });
-    with_content_scope(id, trigger);
+    with_content_scope(id.clone(), trigger);
     let on = hovered.get();
     put_body(key, content);
     PutOverlayContent(key, move || {
@@ -639,7 +639,7 @@ pub fn HoverCard(width: f32, trigger: impl Fn() + 'static, content: impl Fn() + 
         let fade = move |c: Color| c.with_alpha(c.a * t);
         let mut m = GlassOrBg(
             Modifier::new()
-                .pin_below(id, tokens::SPACE_SM)
+                .pin_below(id.clone(), tokens::SPACE_SM)
                 .offset(0.0, -(1.0 - t) * tokens::OVERLAY_RISE)
                 .width(width),
             g,
@@ -787,7 +787,7 @@ pub fn Banner(message: &str, icon_name: IconName, on_close: Option<Box<dyn Fn()>
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
             with_rt_pub(|rt| {
-                rt.nodes[cid.index()].on_click = Some(Box::new(move || RunAction(key)));
+                cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(key)));
             });
             with_content_scope(cid, move || {
                 icon(
@@ -807,9 +807,9 @@ pub fn Skeleton(width: f32, height: f32, modifier: Modifier) {
     let id = add_node(Policy::Leaf, modifier.size(width, height));
     // 呼吸相位在 draw 阶段推进：只重绘本节点，调用方作用域不参与每帧重组
     let phase =
-        crate::widgets::animation::draw_phase(id, None, 1.6, compose::animation::LoopMode::Reverse);
+        crate::widgets::animation::draw_phase(id.clone(), None, 1.6, compose::animation::LoopMode::Reverse);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rrect(
                 x,
                 y,
@@ -832,9 +832,9 @@ pub fn Spinner(size: f32, modifier: Modifier) {
     let colors = theme_colors();
     let id = add_node(Policy::Leaf, modifier.size(size, size));
     let phase =
-        crate::widgets::animation::draw_phase(id, None, 1.2, compose::animation::LoopMode::Reverse);
+        crate::widgets::animation::draw_phase(id.clone(), None, 1.2, compose::animation::LoopMode::Reverse);
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let cx = x + w * 0.5;
             let cy = y + h * 0.5;
             let r = w.min(h) * 0.40;
@@ -995,7 +995,7 @@ pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<B
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
             with_rt_pub(|rt| {
-                rt.nodes[cid.index()].on_click = Some(Box::new(move || RunAction(key)));
+                cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(key)));
             });
             with_content_scope(cid, move || {
                 icon(
@@ -1060,7 +1060,7 @@ pub fn CommandPalette(
                 .background(scrim_c, 0.0),
         );
         with_rt_pub(|rt| {
-            rt.nodes[scrim.index()].on_click = Some(Box::new(move || open.set(false)));
+            scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let mut m = GlassOrBg(
             Modifier::new()
@@ -1116,14 +1116,14 @@ pub fn CommandPalette(
                         .padding_ltrb(tokens::SPACE_LG, 0.0, tokens::SPACE_LG, 0.0),
                 );
                 with_rt_pub(|rt| {
-                    rt.nodes[cid.index()].on_click = Some(Box::new(move || {
+                    cid.clone().borrow_mut().on_click = Some(Box::new(move || {
                         crate::widgets::input::run_menu_callback(key, idx);
                         open.set(false);
                     }));
                 });
                 with_rt_pub(|rt| {
                     let lb = label.clone();
-                    rt.nodes[cid.index()].draw =
+                    cid.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
                             let style = tokens::body_large(colors.on_surface);
                             let th = measure_text_with_measurer(&lb, &style).1;

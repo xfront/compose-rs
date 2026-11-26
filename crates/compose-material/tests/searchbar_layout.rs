@@ -10,31 +10,35 @@ use compose_material::SearchBar;
 fn searchbar_trailing_icon_at_far_right() {
     let root = create_root_node(Alignment::TopStart);
     let q = mutableStateOf(String::new());
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             SearchBar(q, "Search…", Modifier::new().fill_max_width());
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 600.0));
-    let (row_w, kids) = with_rt_pub(|rt| {
+    perform_layout(root.clone(), Constraints::tight(400.0, 600.0));
+    let (row_w, kids): (f32, Vec<compose::layout::NodeRef>) = with_rt_pub(|rt| {
         // root → 包装节点 → SearchBar Row
-        let row = rt.nodes[root.index()].children[0];
-        let row = rt.nodes[row.index()].children[0];
-        let n = &rt.nodes[row.index()];
-        (n.width, n.children.clone())
+        let row = rt.node(root).borrow().children[0].id();
+        let row = rt.node(row).borrow().children[0].id();
+        let __node_h_1555_h = row.clone();
+        let n = __node_h_1555_h.borrow();
+        (n.width, n.children.iter().map(|c| c.id()).collect())
     });
     assert_eq!(kids.len(), 4, "图标 / 间隔 / 输入框 / 清空按钮");
     let (field_w, btn) = with_rt_pub(|rt| {
-        let f = &rt.nodes[kids[2].index()];
-        let b = &rt.nodes[kids[3].index()];
+        let __node_h_1560_h = kids[2].clone();
+        let f = __node_h_1560_h.borrow();
+        let __node_h_1561_h = kids[3].clone();
+        let b = __node_h_1561_h.borrow();
         (f.width, (b.x, b.width))
     });
     // 输入框占满剩余宽度（不能塌缩为 0，否则按钮贴到左侧）
     assert!(field_w > 100.0, "输入框应展开，实际宽 {field_w}");
     // 清空按钮右缘 = 节点右缘 − 右 padding（内容区最右）
     let (btn_r, row_r) = with_rt_pub(|rt| {
-        let b = &rt.nodes[kids[3].index()];
+        let __node_h_1568_h = kids[3].clone();
+        let b = __node_h_1568_h.borrow();
         (b.x + b.width, row_w - 12.0)
     });
     let _ = btn;

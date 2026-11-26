@@ -32,13 +32,13 @@ fn wallpaper(dark: bool) -> Vec<DrawCmd> {
         ColorScheme::light()
     };
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(scheme, move || {
             LiquidGlassWallpaper(scheme);
         });
     });
-    perform_layout(root, Constraints::tight(W, H));
+    perform_layout(root.clone(), Constraints::tight(W, H));
     draw_tree(root)
 }
 
@@ -164,7 +164,7 @@ fn glass_spec_tint_stays_translucent() {
             ColorScheme::light()
         };
         let root = create_root_node(Alignment::TopStart);
-        let comp = Composition::new(root);
+        let comp = Composition::new(root.clone());
         SetLiquidGlass(true);
         comp.set_content(move || {
             MaterialTheme(scheme, move || {
@@ -176,7 +176,7 @@ fn glass_spec_tint_stays_translucent() {
                 );
             });
         });
-        perform_layout(root, Constraints::tight(W, H));
+        perform_layout(root.clone(), Constraints::tight(W, H));
         let cmds = draw_tree(root);
         let panel = cmds.iter().find_map(|c| match c {
             DrawCmd::GlassPanel {

@@ -21,7 +21,7 @@
 //!    下历时一致。
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::foundation::{Color, Dp, Offset};
 use crate::runtime::{
@@ -655,9 +655,10 @@ impl<T: AnimatableValue> Keyframes<T> {
 /// `last_frame` = 最近一次被其宿主组合采样（[`Animatable::advance`]）的帧号；
 /// 落后超过 [`STALE_FRAMES`] 帧即视为「组合已不再驱动它」（控件被条件摘除 /
 /// remember 槽位重初始化）→ 随帧时钟剪枝消失，绝不留常驻驱动。
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Reg {
-    scope: ScopeId,
+    owner: ScopeId,
+    readers: HashSet<ScopeId>,
     last_frame: u64,
 }
 
@@ -750,9 +751,21 @@ pub fn running_animations() -> usize {
 ///
 /// 先快照作用域再逐个解析归属根（`scope_root` 需借 runtime，不能在 `RUNNING` 的
 /// `borrow` 内调用：两者都是线程局部 `RefCell`，但作用域解析会重入 runtime）。
-pub fn running_animation_roots() -> Vec<crate::layout::NodeId> {
-    let scopes: Vec<ScopeId> = RUNNING.with(|r| r.borrow().values().map(|e| e.scope).collect());
-    let mut roots: Vec<crate::layout::NodeId> = Vec::new();
+pub fn running_animation_roots() -> Vec<crate::layout::NodeRef> {
+    let scopes: Vec<ScopeId> = RUNNING.with(|r| {
+        r.borrow()
+            .values()
+            .flat_map(|e| {
+                let readers: Vec<_> = e.readers.iter().copied().collect();
+                if readers.is_empty() {
+                    vec![e.owner]
+                } else {
+                    readers
+                }
+            })
+            .collect()
+    });
+    let mut roots: Vec<crate::layout::NodeRef> = Vec::new();
     for s in scopes {
         if let Some(root) = crate::runtime::scope_root(s) {
             if !roots.contains(&root) {
@@ -779,19 +792,22 @@ fn current_frame_now() -> u64 {
 ///
 /// 续期同时刷新归属作用域：`remember` 槽位被复用时（父作用域重建了子作用域、
 /// 条件分支切换等），动画的采样者已换成新的 `ScopeId`，注册表若仍持旧句柄，
-/// 帧时钟就会去调度一个死作用域 → 动画静默停摆（与「驱动不得捕获字面 NodeId」同坑）。
+/// 帧时钟就会去调度一个死作用域 → 动画静默停摆（与「驱动不得捕获字面 NodeRef」同坑）。
 fn touch(id: u64, scope: ScopeId) {
     let frame = current_frame_now();
     RUNNING.with(|r| {
         let mut map = r.borrow_mut();
         if let Some(e) = map.get_mut(&id) {
             e.last_frame = frame;
-            e.scope = scope;
+            e.readers.insert(scope);
         } else {
+            let mut readers = HashSet::new();
+            readers.insert(scope);
             map.insert(
                 id,
                 Reg {
-                    scope,
+                    owner: scope,
+                    readers,
                     last_frame: frame,
                 },
             );
@@ -819,15 +835,23 @@ pub(crate) fn tick_animations() {
         }
         let frame = current_frame_now();
         // 原地剪枝（不再每帧 take/回填整个注册表：回填会重新哈希全部条目）。
-        // `age == 0` = 本帧刚被组合采样过（作用域必然存活），省掉一次 runtime 借用。
+        // 共享 Animatable 可有多个读者；销毁的读者退出调度集合，其余读者继续推进。
         regs.retain(|_, e| {
             let age = frame.saturating_sub(e.last_frame);
-            age < STALE_FRAMES && (age == 0 || scope_alive(e.scope))
+            if age >= STALE_FRAMES {
+                return false;
+            }
+            e.readers.retain(|scope| scope_alive(*scope));
+            !e.readers.is_empty() || scope_alive(e.owner)
         });
         for e in regs.values() {
-            // `schedule_scope` 内部按 scope 去重（updateTransition 多个分量共享作用域），
-            // 这里不必再做二次集合。
-            schedule_scope(e.scope);
+            if e.readers.is_empty() {
+                schedule_scope(e.owner);
+            } else {
+                for scope in &e.readers {
+                    schedule_scope(*scope);
+                }
+            }
         }
     });
 }
@@ -1107,18 +1131,23 @@ impl<T: AnimatableValue> Animatable<T> {
         let spec = spec.into();
         let vec = target.to_vector();
         let now = frame_time_nanos();
-        self.st.peek_mut(|a| {
+        let changed = self.st.peek_mut(|a| {
             if a.target == vec && a.spec == spec && (a.running || a.value == vec) {
-                return;
+                return false;
             }
             a.start(vec, spec, now);
+            true
         });
+        if changed {
+            self.st.notify_state_changed();
+        }
     }
 
     /// 立即落位（对齐 `Animatable.snapTo`）。
     pub fn snap_to(&self, target: T) {
         let vec = target.to_vector();
-        self.st.peek_mut(|a| {
+        let changed = self.st.peek_mut(|a| {
+            let changed = a.value != vec || a.running;
             a.from = vec;
             a.target = vec;
             a.value = vec;
@@ -1126,7 +1155,11 @@ impl<T: AnimatableValue> Animatable<T> {
             a.from_velocity = ZERO;
             a.running = false;
             unregister(a.id);
+            changed
         });
+        if changed {
+            self.st.notify_state_changed();
+        }
     }
 
     /// 以初速度做衰减滑行（对齐 Compose `Animatable.animateDecay(initialVelocity, decaySpec)`）。
@@ -1145,29 +1178,32 @@ impl<T: AnimatableValue> Animatable<T> {
             a.running = true;
             touch(a.id, a.scope);
         });
+        self.st.notify_state_changed();
     }
 
-    /// 读当前值（组合期；顺带按墙钟推进）。采样它的作用域即动画归属作用域。
+    /// 读当前值（Compose `value` getter）；每个采样作用域都是动画的活跃读者。
     pub fn value(&self) -> T {
-        let (now, sid) = frame_time_and_scope();
-        // 采样与取值合并到一次 runtime 借用里（旧写法两次 `peek_mut`）。
-        self.st.peek_mut(|a| {
-            if let Some(s) = sid {
-                a.scope = s;
-            }
+        let (now, _) = frame_time_and_scope();
+        self.st.register_state_read();
+        let (changed, value) = self.st.peek_mut(|a| {
+            let before = (a.value, a.running);
             a.advance(now);
-            T::from_vector(&a.value)
-        })
+            (before != (a.value, a.running), T::from_vector(&a.value))
+        });
+        if changed {
+            self.st.notify_state_changed();
+        }
+        value
     }
 
     /// 是否仍在补间（Compose `AnimationState.isRunning`）。
     pub fn is_running(&self) -> bool {
-        self.st.peek_mut(|a| a.running)
+        self.st.with_value(|a| a.running)
     }
 
     /// 首分量当前速度（单位/秒）：手势结束时把指针速度移交给动画用。
     pub fn velocity(&self) -> f32 {
-        self.st.peek_mut(|a| a.velocity[0])
+        self.st.with_value(|a| a.velocity[0])
     }
 }
 

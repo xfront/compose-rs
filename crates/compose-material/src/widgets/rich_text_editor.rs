@@ -1669,7 +1669,7 @@ fn tbtn(
         Modifier::new().size(TOOLBAR_BTN_W, TOOLBAR_BTN_H),
     );
     with_rt_pub(|rt| {
-        rt.nodes[id.index()].on_click = Some(Box::new(move || {
+        id.clone().borrow_mut().on_click = Some(Box::new(move || {
             let mut st = ed.borrow_mut();
             if snap {
                 snapshot(&mut st);
@@ -1678,7 +1678,7 @@ fn tbtn(
             drop(st);
             rev.update(|v| *v += 1);
         }));
-        rt.nodes[id.index()].draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             if active {
                 b.fill_rect(x, y, w, h, ec.primary_container);
             }
@@ -1949,17 +1949,18 @@ pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
             let id = add_node(Policy::Box(Alignment::TopStart), m);
             let ed_press = ed_col.clone();
             let ed_draw = ed_col.clone();
+            let id_cap = id.clone();
             with_rt_pub(|rt| {
                 // 点击回调在组合外执行（作用域栈为空），不能再调 `theme_colors()`；
                 // 直接复用组合期捕获的 `ec` 快照（`EdColors: Copy`，各闭包各自复制）。
                 // 按下即定位并开启拖选会话；拖过字符时扩展选区（anchor 保持按下点）。
-                rt.nodes[id.index()].on_press = Some(Box::new(move || {
+                id.clone().clone().borrow_mut().on_press = Some(Box::new(move || {
                     blur_fields();
                     rich_editor_focus(ed_press.clone());
                     preedit_reset();
                     let (lx, ly) = last_click_local();
                     click_to_caret(&mut ed_press.borrow_mut(), lx, ly, &ec);
-                    let (ax, ay, _, _) = node_abs_rect(id);
+                    let (ax, ay, _, _) = node_abs_rect(id_cap.clone());
                     let ed_drag = ed_press.clone();
                     let rev_drag = rev_col.clone();
                     begin_drag_2d(move |gx, gy| {
@@ -1969,8 +1970,8 @@ pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
                 }));
                 // 命中链要求：dispatch_press_down 靠 on_click 判定命中；按下已完成定位，
                 // 这里留空避免重复 click_to_caret 清掉刚建立的选区锚点。
-                rt.nodes[id.index()].on_click = Some(Box::new(|| {}));
-                rt.nodes[id.index()].draw =
+                id.clone().borrow_mut().on_click = Some(Box::new(|| {}));
+                id.clone().borrow_mut().draw =
                     Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                         let mut st = ed_draw.borrow_mut();
                         draw_editor(b, x, y, w, h, &mut st, &ec, rich_editor_focused());

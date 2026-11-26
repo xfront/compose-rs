@@ -20,7 +20,7 @@ fn text_names(cmds: &[DrawCmd]) -> Vec<String> {
 #[test]
 fn open_container_wires_both_states() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OpenContainer(false,
@@ -40,7 +40,7 @@ fn open_container_wires_both_states() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
     let names = text_names(&draw_tree(root));
     assert!(names.contains(&"CLOSED".to_string()), "closed 内容应进入绘制树: {names:?}");
     assert!(names.contains(&"OPENED".to_string()), "opened 内容应进入绘制树: {names:?}");
@@ -49,7 +49,7 @@ fn open_container_wires_both_states() {
 #[test]
 fn animated_visibility_wires_content() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let vis = remember(|| mutableStateOf(true));
@@ -60,7 +60,7 @@ fn animated_visibility_wires_content() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
     let names = text_names(&draw_tree(root));
     assert!(names.contains(&"AV".to_string()), "可见内容应进入绘制树: {names:?}");
 }

@@ -184,6 +184,31 @@ impl SlotTable {
         }
     }
 
+    /// 可变读取第 `logical` 个 data 槽。
+    pub fn get_data_mut(&mut self, logical: usize) -> Option<&mut Box<dyn Any>> {
+        let p = self.data_physical(logical)?;
+        match self.data.get_mut(p) {
+            Some(Slot::Data(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// 取出第 `logical` 个 data 槽，并把原位置回收进 gap。
+    pub fn take_data(&mut self, logical: usize) -> Option<Box<dyn Any>> {
+        let p = self.data_physical(logical)?;
+        if p >= self.data.len() || !matches!(self.data[p], Slot::Data(_)) {
+            return None;
+        }
+        self.move_gap_to(p + 1);
+        let value = std::mem::replace(&mut self.data[p], Slot::Gap);
+        self.gap_start -= 1;
+        self.generation = self.generation.wrapping_add(1);
+        match value {
+            Slot::Data(v) => Some(v),
+            _ => unreachable!(),
+        }
+    }
+
     /// 删除第 `logical` 个 data 槽：把 gap 移过来圈住该槽（逻辑删除，物理槽复用）。
     pub fn remove_data(&mut self, logical: usize) -> bool {
         let Some(p) = self.data_physical(logical) else {

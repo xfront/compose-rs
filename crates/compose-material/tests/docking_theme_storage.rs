@@ -21,24 +21,24 @@ use compose_material::{
     remember_auto_persist, unregister_dock_panel,
 };
 
-fn mount(state: DockState, w: f32, h: f32) -> compose::layout::NodeId {
+fn mount(state: DockState, w: f32, h: f32) -> compose::layout::NodeRef {
     mount_with(w, h, move || {
         DockArea(state, Modifier::new().fill_max_size());
     })
 }
 
 /// 用任意组合内容挂载（主题 Provider / 自动持久化需要在组合期调用）。
-fn mount_with(w: f32, h: f32, content: impl Fn() + 'static) -> compose::layout::NodeId {
+fn mount_with(w: f32, h: f32, content: impl Fn() + 'static) -> compose::layout::NodeRef {
     set_viewport(w, h);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     // MaterialTheme 按值消费 content；用 Rc 克隆让外层闭包仍满足 Fn。
     let content = std::rc::Rc::new(content);
     comp.set_content(move || {
         let c = content.clone();
         MaterialTheme(ColorScheme::light(), move || c())
     });
-    perform_layout(root, Constraints::tight(w, h));
+    perform_layout(root.clone(), Constraints::tight(w, h));
     std::mem::forget(comp);
     root
 }
@@ -302,8 +302,7 @@ fn auto_persist_seeds_then_writes_on_change() {
     let state = dock_state(DockModel::new(two_pane(a, b)));
 
     let root = mount_with(600.0, 400.0, move || {
-        remember_auto_persist(state, MemoryLayoutStorage::shared(), "auto", 1);
-        DockArea(state, Modifier::new().fill_max_size());
+        remember_auto_persist(state, MemoryLayoutStorage::shared(), "auto", 0);
     });
     let store = MemoryLayoutStorage::shared();
     assert_eq!(
@@ -311,13 +310,12 @@ fn auto_persist_seeds_then_writes_on_change() {
         None,
         "首趟组合不该把未恢复的初始布局覆盖进存储"
     );
-    // DockArea 自身会注册少量基础驱动，只看 auto_persist 引入的增量。
+    // 隔离自动持久化本身，避免无关控件驱动的生命周期污染计数。
     let base_drivers = frame_driver_count();
 
-    // 布局变化触发重组 → 到点路径写盘（间隔 1ms 下可能先挂一条驱动，下一帧到点补写）。
+    // 布局变化触发重组；0ms 会夹到 1ms，走立即写盘分支，不应留下驱动。
     state.float_panel(b);
     advance_frame(1.0 / 60.0);
-    advance_frame(1.0);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(600.0, 400.0));
     let text = store.load_layout("auto").expect("变化后应写盘");
@@ -339,7 +337,6 @@ fn auto_persist_debounces_via_timed_wake() {
     let state = dock_state(DockModel::new(two_pane(a, b)));
     mount_with(600.0, 400.0, move || {
         remember_auto_persist(state, MemoryLayoutStorage::shared(), "deb", 600_000);
-        DockArea(state, Modifier::new().fill_max_size());
     });
     let base_drivers = frame_driver_count();
     state.float_panel(b);

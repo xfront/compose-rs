@@ -6,7 +6,7 @@
 
 use compose::foundation::Constraints;
 use compose::layout::{
-    Modifier, NodeId, create_root_node, dispatch_click, dispatch_key, perform_layout, set_viewport,
+    Modifier, NodeRef, create_root_node, dispatch_click, dispatch_key, perform_layout, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
@@ -15,58 +15,57 @@ use compose::runtime::{
 use compose_material::{GridView, ListView, OverlayHost, TabRow, TreeNode, TreeView};
 
 /// 泵若干帧：推进帧时钟 → 重组 → 布局（与 `tab_overflow` 测试同款）。
-fn settle(root: NodeId, w: f32, h: f32, frames: usize) {
+fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(w, h));
+        perform_layout(root.clone(), Constraints::tight(w, h));
     }
 }
 
 /// 组合内的键盘容器节点（挂 `key_handler` 的 focusable 节点，测试页只有一个）。
-fn focusable_node() -> NodeId {
+fn focusable_node() -> NodeRef {
     with_rt_pub(|rt| {
-        let i = rt
-            .nodes
-            .iter()
-            .position(|n| n.key_handler.is_some())
-            .expect("应有 focusable 容器");
-        NodeId(i as u32)
+        rt.all_nodes()
+            .find(|n| n.borrow().key_handler.is_some())
+            .cloned()
+            .expect("应有 focusable 容器")
     })
 }
 
 /// `id` 子树内全部带 `on_click` 的后代（按**文档序**：重组会复用 arena 槽位，
 /// 不可按槽位号排序）。
-fn clickables_under(id: NodeId) -> Vec<NodeId> {
+fn clickables_under(id: NodeRef) -> Vec<NodeRef> {
     with_rt_pub(|rt| {
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = rt.nodes[id.index()].children.clone();
+        let mut stack: Vec<NodeRef> = rt.node(id).borrow().children.iter().map(|c| c.id()).collect();
         // 深度优先、文档序：逐层把子节点按原序压入（逆序弹栈即正序访问）。
         while let Some(n) = stack.pop() {
-            let node = &rt.nodes[n.index()];
+            let __node_handle = rt.node(n.clone());
+            let node = __node_handle.borrow();
             if node.on_click.is_some() {
                 out.push(n);
             }
-            stack.extend(node.children.iter().rev().copied());
+            stack.extend(node.children.iter().rev().map(|c| c.id()));
         }
         out
     })
 }
 
 /// 竖向滚动容器（恰有 `n` 个带 `on_click` 的直接孩子）→ (滚动节点, 各行)。
-fn vscroll_rows(n: usize) -> (NodeId, Vec<NodeId>) {
+fn vscroll_rows(n: usize) -> (NodeRef, Vec<NodeRef>) {
     with_rt_pub(|rt| {
-        for i in 0..rt.nodes.len() {
-            let node = &rt.nodes[i];
+        for handle in rt.all_nodes() {
+            let node = handle.borrow();
             if node.scroll.as_ref().map(|s| s.vertical).unwrap_or(false) {
-                let rows: Vec<NodeId> = node
+                let rows: Vec<NodeRef> = node
                     .children
                     .iter()
-                    .copied()
-                    .filter(|c| rt.nodes[c.index()].on_click.is_some())
+                    .map(|c| c.id())
+                    .filter(|c| rt.node(c.clone()).borrow().on_click.is_some())
                     .collect();
                 if rows.len() == n {
-                    return (NodeId(i as u32), rows);
+                    return (handle.clone(), rows);
                 }
             }
         }
@@ -75,9 +74,10 @@ fn vscroll_rows(n: usize) -> (NodeId, Vec<NodeId>) {
 }
 
 /// 读滚动容器 (偏移, 视口高)。
-fn scroll_geom(sc: NodeId) -> (f32, f32) {
+fn scroll_geom(sc: NodeRef) -> (f32, f32) {
     with_rt_pub(|rt| {
-        let n = &rt.nodes[sc.index()];
+        let __node_h_2372_h = sc.clone();
+        let n = __node_h_2372_h.borrow();
         (n.scroll.as_ref().map(|s| s.offset).unwrap_or(0.0), n.height)
     })
 }
@@ -91,7 +91,7 @@ fn listview_arrow_keys() {
     let (w, h) = (400.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let sel: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -101,12 +101,12 @@ fn listview_arrow_keys() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 4);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 4);
 
     // 点第一行 → 焦点落到 ListView 容器（行本身消费点击，不抢焦点）。
     let (_sc, rows) = vscroll_rows(50);
-    assert!(dispatch_click(rows[0]), "点行应命中点击链");
+    assert!(dispatch_click(rows[0].clone()), "点行应命中点击链");
     settle(root, w, h, 4);
 
     press(NavKey::Down);
@@ -130,7 +130,7 @@ fn listview_sticky_scroll_into_view() {
     let (w, h) = (400.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let sel: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -140,11 +140,11 @@ fn listview_sticky_scroll_into_view() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 4);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 4);
     let (sc, rows) = vscroll_rows(50);
-    dispatch_click(rows[0]);
-    settle(root, w, h, 4);
+    dispatch_click(rows[0].clone());
+    settle(root.clone(), w, h, 4);
 
     // End → 选中末项：滚动偏移应被 sticky 校正到末项进入视口。
     press(NavKey::End);
@@ -153,7 +153,8 @@ fn listview_sticky_scroll_into_view() {
     let (sc, rows) = vscroll_rows(50); // 重组后重取（句柄可能换槽）
     let (off, vp) = scroll_geom(sc);
     let (ry, rh) = with_rt_pub(|rt| {
-        let r = &rt.nodes[rows[49].index()];
+        let __node_h_2448_h = rows[49].clone();
+        let r = __node_h_2448_h.borrow();
         (r.y, r.height)
     });
     assert!(off > 0.0, "选中超视口项后偏移应离开顶部：off={off}");
@@ -168,7 +169,7 @@ fn gridview_2d_keys() {
     let (w, h) = (600.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let sel: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -178,11 +179,11 @@ fn gridview_2d_keys() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 4);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 4);
     let cells = clickables_under(focusable_node());
     assert_eq!(cells.len(), 12);
-    dispatch_click(cells[0]);
+    dispatch_click(cells[0].clone());
     settle(root, w, h, 4);
 
     press(NavKey::Down); // 0 → 3（±cols）
@@ -206,7 +207,7 @@ fn treeview_visible_paths_and_keys() {
     let (w, h) = (400.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let expanded: MutableState<Vec<String>> = mutableStateOf(Vec::new());
     let sel: MutableState<String> = mutableStateOf(String::from("Root"));
     comp.set_content(move || {
@@ -223,13 +224,13 @@ fn treeview_visible_paths_and_keys() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 4);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 4);
 
     // 点 Root 行：选中 + 展开。
     let rows = clickables_under(focusable_node());
-    dispatch_click(rows[0]);
-    settle(root, w, h, 4);
+    dispatch_click(rows[0].clone());
+    settle(root.clone(), w, h, 4);
     assert_eq!(sel.peek_mut(|s| s.clone()), "Root");
     assert!(expanded.peek_mut(|v| v.contains(&"Root".to_string())));
 
@@ -269,7 +270,7 @@ fn tabrow_key_switch() {
     let (w, h) = (300.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let tab: MutableState<usize> = mutableStateOf(2usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -279,12 +280,12 @@ fn tabrow_key_switch() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 60);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 60);
 
     // 点第一个标签取得容器焦点（标签自身消费点击）。
     let tabs = clickables_under(focusable_node());
-    dispatch_click(tabs[0]);
+    dispatch_click(tabs[0].clone());
     settle(root, w, h, 4);
     assert_eq!(tab.read_unregistered(), 0);
 

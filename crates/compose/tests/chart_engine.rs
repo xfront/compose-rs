@@ -234,7 +234,7 @@ fn b_empty() -> (ChartData, ChartOptions) {
 
 fn render(ctype: ChartType, build: Builder) -> Vec<DrawCmd> {
     let root = create_root_node(Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             // 数据在最内层闭包内构造（fn 指针为 Copy，可按拷贝捕获）
@@ -242,7 +242,7 @@ fn render(ctype: ChartType, build: Builder) -> Vec<DrawCmd> {
             Chart(ctype, d, o, Modifier::new().fill_max_width());
         });
     });
-    compose::layout::perform_layout(root, Constraints::tight(360.0, 300.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(360.0, 300.0));
     draw_tree(root)
 }
 

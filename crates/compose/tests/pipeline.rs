@@ -12,7 +12,7 @@ use compose_material::{Button, Text};
 #[test]
 fn full_pipeline_produces_draw_commands() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let count = mutableStateOf(0i32);
     let count2 = count;
     comp.set_content(move || {
@@ -33,7 +33,7 @@ fn full_pipeline_produces_draw_commands() {
     });
 
     // 布局（400x300 视口）
-    let size = perform_layout(root, Constraints::new(0.0, 400.0, 0.0, 300.0));
+    let size = perform_layout(root.clone(), Constraints::new(0.0, 400.0, 0.0, 300.0));
     assert_eq!(size, Size::new(400.0, 300.0));
 
     // 绘制 → DrawCmd 序列（含背景、文本、按钮圆角矩形）

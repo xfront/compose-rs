@@ -16,13 +16,13 @@ fn boot(
     count: usize,
     extent: f32,
     vertical: bool,
-) -> (compose::layout::NodeId, Rc<Cell<usize>>, MutableState<usize>) {
+) -> (compose::layout::NodeRef, Rc<Cell<usize>>, MutableState<usize>) {
     set_viewport(400.0, 200.0);
     let root = create_root_node(Alignment::TopStart);
     let composed = Rc::new(Cell::new(0usize));
     let c = composed.clone();
     let c1 = c.clone();
-    let root_c = root;
+    let root_c = root.clone();
     let cap: Rc<Cell<Option<MutableState<usize>>>> = Rc::new(Cell::new(None));
     let cap2 = cap.clone();
     let comp = Composition::new(root);
@@ -45,15 +45,15 @@ fn boot(
             }
         });
     });
-    perform_layout(root_c, Constraints::tight(400.0, 300.0));
+    perform_layout(root_c.clone(), Constraints::tight(400.0, 300.0));
     advance_frame(1.0 / 60.0);
     Recomposer::recompose_pending();
-    perform_layout(root_c, Constraints::tight(400.0, 300.0));
+    perform_layout(root_c.clone(), Constraints::tight(400.0, 300.0));
     let selected = cap.get().expect("应捕获 selected 状态");
     (root_c, composed, selected)
 }
 
-fn visible_items(root: compose::layout::NodeId) -> Vec<usize> {
+fn visible_items(root: compose::layout::NodeRef) -> Vec<usize> {
     draw_tree(root)
         .iter()
         .filter_map(|c| match c {
@@ -80,15 +80,15 @@ fn lazy_column_only_composes_visible_items() {
 fn lazy_column_scroll_switches_visible_range() {
     let count = 1000;
     let (root, _composed, _selected) = boot(count, 40.0, true);
-    let before = visible_items(root);
+    let before = visible_items(root.clone());
     let lo = *before.iter().min().unwrap();
     let hi = *before.iter().max().unwrap();
 
-    let list_id = find_scroll_node(root, true);
+    let list_id = find_scroll_node(root.clone(), true);
     assert!(dispatch_scroll(Some(list_id), 400.0), "滚动应被消费");
     advance_frame(1.0 / 60.0);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     let after = visible_items(root);
     let lo2 = *after.iter().min().unwrap();
@@ -121,11 +121,11 @@ fn lazy_row_only_composes_visible_items() {
 fn clicking_item_selects_and_highlights() {
     let (root, _composed, selected) = boot(1000, 40.0, true);
     assert_eq!(selected.get(), 0, "初始选中首项");
-    let items = visible_items(root);
+    let items = visible_items(root.clone());
     let target_i = items[1]; // 点第二个可见项（避免首项带来的视觉歧义）
 
     // 找到 I{target_i} 文本的绘制坐标，在其上点击（整行 on_click 沿祖先链命中）。
-    let (x, y) = draw_tree(root)
+    let (x, y) = draw_tree(root.clone())
         .iter()
         .find_map(|c| match c {
             DrawCmd::Text { text, x, y, .. }
@@ -136,10 +136,10 @@ fn clicking_item_selects_and_highlights() {
             _ => None,
         })
         .expect("目标项应被绘制");
-    let hit = compose::layout::hit_test(root, x, y).expect("应命中目标行");
+    let hit = compose::layout::hit_test(root.clone(), x, y).expect("应命中目标行");
     assert!(dispatch_click_at(hit.0, x, y), "行点击应被消费");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
     assert_eq!(selected.get(), target_i, "点击应选中该项");
     // 选中高亮：绘制命令里应出现 secondary_container 背景矩形（非透明）。
@@ -153,12 +153,13 @@ fn clicking_item_selects_and_highlights() {
     assert!(has_highlight, "选中行应以 secondary_container 高亮");
 }
 
-fn find_scroll_node(root: compose::layout::NodeId, vertical: bool) -> compose::layout::NodeId {
+fn find_scroll_node(root: compose::layout::NodeRef, vertical: bool) -> compose::layout::NodeRef {
     // 从根 DFS 找第一个匹配方向的滚动节点。
-    fn dfs(id: compose::layout::NodeId, vertical: bool) -> Option<compose::layout::NodeId> {
-        let (kind, kids) = compose::runtime::with_rt_pub(|rt| {
-            let n = &rt.nodes[id.index()];
-            (n.scroll.as_ref().map(|s| s.vertical), n.children.clone())
+    fn dfs(id: compose::layout::NodeRef, vertical: bool) -> Option<compose::layout::NodeRef> {
+        let (kind, kids): (Option<bool>, Vec<compose::layout::NodeRef>) = compose::runtime::with_rt_pub(|rt| {
+            let __node_h_972_h = id.clone();
+            let n = __node_h_972_h.borrow();
+            (n.scroll.as_ref().map(|s| s.vertical), n.children.iter().map(|c| c.id()).collect())
         });
         if kind == Some(vertical) {
             return Some(id);

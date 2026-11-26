@@ -5,7 +5,7 @@
 
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
-    Alignment, Arrangement, CrossAxisAlignment, DrawCmd, Modifier, NodeId, Policy, add_node,
+    Alignment, Arrangement, CrossAxisAlignment, DrawCmd, Modifier, NodeRef, Policy, add_node,
     draw_tree, perform_layout,
 };
 use compose::runtime::Composition;
@@ -51,9 +51,9 @@ fn rects(cmds: &[DrawCmd]) -> Vec<(f32, f32, Color)> {
 }
 
 /// 一棵「容器底色 + 3×20dp 内容条」的树，容器高度按 `frac` 展开。
-fn one_reveal(frac: f32) -> NodeId {
+fn one_reveal(frac: f32) -> NodeRef {
     let root = compose::layout::create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         compose::layout::Column(
             Modifier::new().fill_max_width(),
@@ -85,7 +85,7 @@ fn one_reveal(frac: f32) -> NodeId {
             },
         );
     });
-    perform_layout(root, Constraints::new(0.0, 300.0, 0.0, 300.0));
+    perform_layout(root.clone(), Constraints::new(0.0, 300.0, 0.0, 300.0));
     root
 }
 

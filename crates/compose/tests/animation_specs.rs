@@ -258,6 +258,80 @@ fn infinite_phase_loops_on_wall_clock() {
 
 // ══════════════════════════ 对齐补充（Repeatable / Decay / 定点唤醒） ══════════════════════════
 
+/// 同一个 Animatable 被两个作用域共享时，帧时钟必须推进所有读者，而不是最后一个。
+#[test]
+fn shared_animatable_recomposes_every_reader() {
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let handle: Rc<Cell<Option<compose::animation::Animatable<f32>>>> =
+        Rc::new(Cell::new(None));
+    let first = Rc::new(Cell::new(-1.0f32));
+    let second = Rc::new(Cell::new(-1.0f32));
+    let handle_c = handle.clone();
+    let first_c = first.clone();
+    let second_c = second.clone();
+    comp.set_content(move || {
+        let anim = remember_animatable(0.0f32);
+        handle_c.set(Some(anim));
+        let first_c = first_c.clone();
+        compose::runtime::emit_scope(move || {
+            first_c.set(anim.value());
+        });
+        let second_c = second_c.clone();
+        compose::runtime::emit_scope(move || {
+            second_c.set(anim.value());
+        });
+    });
+    let anim = handle.get().unwrap();
+    anim.animate_to(1.0, Tween::new(0.5).with_easing(linear));
+    frames(15, DT);
+    assert!((first.get() - 0.5).abs() < 0.02, "first={}", first.get());
+    assert!((second.get() - 0.5).abs() < 0.02, "second={}", second.get());
+
+    anim.snap_to(0.75);
+    Recomposer::recompose_pending();
+    assert_eq!(first.get(), 0.75, "snapTo 必须失效第一个读者");
+    assert_eq!(second.get(), 0.75, "snapTo 必须失效第二个读者");
+}
+
+/// 共享 Animatable 的一个读者销毁后，另一个读者仍应继续接收动画帧。
+#[test]
+fn shared_animatable_survives_one_reader_disposal() {
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let show_first = mutableStateOf(true);
+    let handle: Rc<Cell<Option<compose::animation::Animatable<f32>>>> =
+        Rc::new(Cell::new(None));
+    let first = Rc::new(Cell::new(-1.0f32));
+    let second = Rc::new(Cell::new(-1.0f32));
+    let handle_c = handle.clone();
+    let first_c = first.clone();
+    let second_c = second.clone();
+    comp.set_content(move || {
+        let anim = remember_animatable(0.0f32);
+        handle_c.set(Some(anim));
+        if show_first.get() {
+            let first_c = first_c.clone();
+            compose::runtime::emit_scope(move || {
+                first_c.set(anim.value());
+            });
+        }
+        let second_c = second_c.clone();
+        compose::runtime::emit_scope(move || {
+            second_c.set(anim.value());
+        });
+    });
+    let anim = handle.get().unwrap();
+    anim.animate_to(1.0, Tween::new(0.5).with_easing(linear));
+    frames(3, DT);
+    show_first.set(false);
+    Recomposer::recompose_pending();
+    let frozen = first.get();
+    frames(12, DT);
+    assert_eq!(first.get(), frozen, "已销毁读者的记录不应再变化");
+    assert!(second.get() > 0.25, "存活读者应继续推进：{}", second.get());
+}
+
 const DT: f32 = 1.0 / 60.0;
 
 /// **Repeatable(Restart)**：按迭代重复时长规格，跑满次数后精确落位并退集。

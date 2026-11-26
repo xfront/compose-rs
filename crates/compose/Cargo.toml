@@ -24,11 +24,11 @@ tokio = ["dep:tokio"]
 async-std = ["dep:async-std"]
 
 [dependencies]
-# ── 渲染层（原 compose-render）：valo 0.26 + wgpu 30 + winit 0.30 共享后端 ──
+# ── 渲染层（原 compose-render）：valo 0.27 + wgpu 30 + winit 0.30 共享后端 ──
 log = "0.4"
 tokio = { version = "1", features = ["rt", "time"], optional = true }
 async-std = { version = "1", optional = true }
-valo = "0.26"
+valo = "0.27"
 wgpu = "30"
 pollster = "1"
 winit = "0.30"

@@ -10,11 +10,11 @@ use compose::runtime::{mutableStateOf, Composer};
 use compose_material::{PullToRefresh, Text};
 
 /// 组装一个含 `PullToRefresh` 的页面，返回 (root, refreshing, 触发次数)。
-fn setup() -> (compose::layout::NodeId, compose::runtime::MutableState<bool>, compose::runtime::MutableState<usize>) {
+fn setup() -> (compose::layout::NodeRef, compose::runtime::MutableState<bool>, compose::runtime::MutableState<usize>) {
     let refreshing = mutableStateOf(false);
     let triggered = mutableStateOf(0usize);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             PullToRefresh(refreshing,
@@ -32,7 +32,7 @@ fn setup() -> (compose::layout::NodeId, compose::runtime::MutableState<bool>, co
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 400.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
     (root, refreshing, triggered)
 }
 
@@ -76,7 +76,7 @@ fn pull_outside_target_is_ignored() {
 fn pull_refresh_draws_indicator_when_refreshing() {
     let refreshing = mutableStateOf(true);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = compose::runtime::Composition::new(root);
+    let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             PullToRefresh(refreshing,
@@ -88,7 +88,7 @@ fn pull_refresh_draws_indicator_when_refreshing() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 400.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
     let cmds = draw_tree(root);
     assert!(
         cmds.iter().any(|c| matches!(c, DrawCmd::FillCircle { .. })),

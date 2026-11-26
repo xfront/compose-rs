@@ -36,6 +36,8 @@ pub struct Handlers {
     pub find_next: fn(),
     /// Esc：取消进行中的手势 / 关闭浮层（由 material 实现）。
     pub escape: fn(),
+    /// 清空所有文本输入焦点（窗口失焦时调用，由 material 实现）。
+    pub blur: fn(),
 }
 
 thread_local! {
@@ -122,7 +124,16 @@ pub fn find_next() {
     with(|h| (h.find_next)(), ())
 }
 
-/// Esc（未登记 → no-op）。
+/// Esc：先关闭允许 Back 的最上层 Popup/Dialog，再交由 material 处理。
 pub fn escape() {
+    if crate::ui::window::dispatch_back() {
+        return;
+    }
     with(|h| (h.escape)(), ())
+}
+
+/// 清空文本输入焦点（未登记 → no-op）。窗口失焦时由 host 调用，避免另一窗口的
+/// 聚焦字段继续吃到本窗口路由来的回车 / 提交回调（多窗口焦点串扰）。
+pub fn blur() {
+    with(|h| (h.blur)(), ())
 }

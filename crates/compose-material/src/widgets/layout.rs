@@ -3,7 +3,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{
     Alignment, Arrangement, Box, Column, CrossAxisAlignment, MeasureCtx, MeasurePolicy,
-    MeasureResult, Modifier, NodeId, Policy, Row, Spacer, add_node, begin_drag_session,
+    MeasureResult, Modifier, NodeRef, Policy, Row, Spacer, add_node, begin_drag_session,
     last_pointer_global, layout, with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
@@ -12,26 +12,14 @@ use compose::runtime::{MutableState, mutableStateOf, remember, with_rt_pub};
 use crate::tokens;
 
 use crate::widgets::overlay::{
-    PutIndexedAction, PutOverlayContent, RememberOverlayKey, RunIndexedAction, call_overlay_content,
+    PutOverlayContent, RememberOverlayKey, call_overlay_content,
 };
 use crate::widgets::{GlassOrBg, InkWell, Text};
 
 // ══════════════════════════════ Scaffold ══════════════════════════════
 
-/// 应用栏动作（`on_click` 用 `Fn`：状态写入只需 `&self`）。
-pub struct AppBarAction {
-    pub icon: IconName,
-    pub on_click: Box<dyn Fn()>,
-}
-
-impl AppBarAction {
-    pub fn new(icon: IconName, on_click: impl Fn() + 'static) -> Self {
-        Self {
-            icon,
-            on_click: Box::new(on_click),
-        }
-    }
-}
+/// 应用栏动作：`new` = 普通点击，`with_menu` = 点击弹出下拉菜单。
+pub use crate::widgets::app_bar::AppBarAction;
 
 /// `Scaffold(topBar, bottomBar, overlay) { content }` — Compose `Scaffold`。
 ///
@@ -88,13 +76,6 @@ pub fn TopAppBar(
     let colors = theme_colors();
     let g = glass_spec();
     let title = title.into();
-    let ak = RememberOverlayKey();
-    let icons: Vec<IconName> = actions.iter().map(|a| a.icon).collect();
-    PutIndexedAction(ak, move |i: usize| {
-        if let Some(a) = actions.get(i) {
-            (a.on_click)();
-        }
-    });
     let mut m = GlassOrBg(modifier.fill_max_width(), g, colors.Surface, 0.0)
         .padding_ltrb(tokens::SPACE_XS, 0.0, tokens::SPACE_XS, 0.0)
         .height(tokens::APPBAR_HEIGHT);
@@ -119,7 +100,7 @@ pub fn TopAppBar(
                 Modifier::new().size(tokens::LIST_ICON_BOX, tokens::LIST_ICON_BOX),
             );
             with_rt_pub(|rt| {
-                rt.nodes[nid.index()].on_click = Some(Box::new(|| {}));
+                nid.clone().borrow_mut().on_click = Some(Box::new(|| {}));
             });
             with_content_scope(nid, move || {
                 icon(
@@ -138,23 +119,7 @@ pub fn TopAppBar(
                 .weight(1.0, false)
                 .padding_ltrb(tokens::SPACE_SM, 0.0, 0.0, 0.0),
         );
-        for (i, ic) in icons.clone().into_iter().enumerate() {
-            let aid = add_node(
-                Policy::Box(Alignment::Center),
-                Modifier::new().size(tokens::LIST_ICON_BOX, tokens::LIST_ICON_BOX),
-            );
-            with_rt_pub(|rt| {
-                rt.nodes[aid.index()].on_click = Some(Box::new(move || RunIndexedAction(ak, i)));
-            });
-            with_content_scope(aid, move || {
-                icon(
-                    ic,
-                    tokens::ICON_DEFAULT,
-                    colors.on_surface_variant,
-                    Modifier::new(),
-                );
-            });
-        }
+        crate::widgets::app_bar::app_bar_actions(actions.clone(), tokens::LIST_ICON_BOX, colors.on_surface_variant);
     });
 }
 
@@ -162,13 +127,6 @@ pub fn TopAppBar(
 pub fn BottomAppBar(actions: Vec<AppBarAction>, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
-    let bk = RememberOverlayKey();
-    let icons: Vec<IconName> = actions.iter().map(|a| a.icon).collect();
-    PutIndexedAction(bk, move |i: usize| {
-        if let Some(a) = actions.get(i) {
-            (a.on_click)();
-        }
-    });
     let m = GlassOrBg(modifier.fill_max_width(), g, colors.surface_container, 0.0)
         .padding_ltrb(tokens::SPACE_XS, 0.0, tokens::SPACE_XS, 0.0)
         .height(tokens::APPBAR_HEIGHT);
@@ -177,24 +135,11 @@ pub fn BottomAppBar(actions: Vec<AppBarAction>, modifier: Modifier) {
         Arrangement::SpaceEvenly,
         CrossAxisAlignment::Center,
         move || {
-            for (i, ic) in icons.clone().into_iter().enumerate() {
-                let aid = add_node(
-                    Policy::Box(Alignment::Center),
-                    Modifier::new().size(tokens::LIST_ICON_BOX, tokens::LIST_ICON_BOX),
-                );
-                with_rt_pub(|rt| {
-                    rt.nodes[aid.index()].on_click =
-                        Some(Box::new(move || RunIndexedAction(bk, i)));
-                });
-                with_content_scope(aid, move || {
-                    icon(
-                        ic,
-                        tokens::ICON_DEFAULT,
-                        colors.on_surface_variant,
-                        Modifier::new(),
-                    );
-                });
-            }
+            crate::widgets::app_bar::app_bar_actions(
+                actions.clone(),
+                tokens::LIST_ICON_BOX,
+                colors.on_surface_variant,
+            );
         },
     );
 }
@@ -210,7 +155,7 @@ impl MeasurePolicy for FlowPolicy {
     fn measure(
         &mut self,
         ctx: &mut MeasureCtx,
-        measurables: &[NodeId],
+        measurables: &[NodeRef],
         constraints: Constraints,
     ) -> MeasureResult {
         let max_w = if constraints.has_bounded_width() {
@@ -220,14 +165,14 @@ impl MeasurePolicy for FlowPolicy {
         };
         let mut placements = Vec::new();
         let (mut x, mut y, mut row_h, mut max_x) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        for &m in measurables {
-            let p = ctx.measure(m, Constraints::new(0.0, max_w, 0.0, constraints.max_height));
+        for m in measurables {
+            let p = ctx.measure((*m).clone(), Constraints::new(0.0, max_w, 0.0, constraints.max_height));
             if x > 0.0 && x + p.width > max_w {
                 x = 0.0;
                 y += row_h + self.spacing;
                 row_h = 0.0;
             }
-            placements.push((m, x, y));
+            placements.push(((*m).clone(), x, y));
             x += p.width + self.spacing;
             max_x = max_x.max(x);
             row_h = row_h.max(p.height);
@@ -255,7 +200,7 @@ impl MeasurePolicy for GridPolicy {
     fn measure(
         &mut self,
         ctx: &mut MeasureCtx,
-        measurables: &[NodeId],
+        measurables: &[NodeRef],
         constraints: Constraints,
     ) -> MeasureResult {
         let cols = self.columns.max(1);
@@ -266,20 +211,20 @@ impl MeasurePolicy for GridPolicy {
         };
         let mut placements = Vec::new();
         let (mut y, mut row_h, mut max_x) = (0.0f32, 0.0f32, 0.0f32);
-        for (i, &m) in measurables.iter().enumerate() {
+        for (i, m) in measurables.iter().enumerate() {
             let c = if cell_w > 0.0 {
                 Constraints::new(cell_w, cell_w, 0.0, constraints.max_height)
             } else {
                 Constraints::new(0.0, constraints.max_width, 0.0, constraints.max_height)
             };
-            let p = ctx.measure(m, c);
+            let p = ctx.measure((*m).clone(), c);
             let col = i % cols;
             if col == 0 && i > 0 {
                 y += row_h + self.spacing;
                 row_h = 0.0;
             }
             let x = col as f32 * (cell_w + self.spacing);
-            placements.push((m, x, y));
+            placements.push(((*m).clone(), x, y));
             row_h = row_h.max(p.height);
             max_x = max_x.max(x + p.width);
         }
@@ -305,7 +250,7 @@ impl MeasurePolicy for AspectPolicy {
     fn measure(
         &mut self,
         ctx: &mut MeasureCtx,
-        measurables: &[NodeId],
+        measurables: &[NodeRef],
         constraints: Constraints,
     ) -> MeasureResult {
         let w = if constraints.has_bounded_width() {
@@ -315,9 +260,9 @@ impl MeasurePolicy for AspectPolicy {
         };
         let h = w / self.ratio.max(0.01);
         let mut placements = Vec::new();
-        for &m in measurables {
-            let p = ctx.measure(m, Constraints::tight(w, h));
-            placements.push((m, 0.0, 0.0));
+        for m in measurables {
+            let p = ctx.measure((*m).clone(), Constraints::tight(w, h));
+            placements.push(((*m).clone(), 0.0, 0.0));
             let _ = p;
         }
         MeasureResult {
@@ -374,11 +319,13 @@ pub fn SplitRow(
                     .fill_max_height()
                     .background(colors.outline_variant, 0.0),
             );
+            let rid_cap1 = rid.clone();
+            let rid_cap2 = rid.clone();
             with_rt_pub(|rt| {
-                rt.nodes[rid.index()].on_press =
-                    Some(Box::new(move || split_grab(rid, rstate, true)));
-                rt.nodes[rid.index()].on_click =
-                    Some(Box::new(move || split_grab(rid, rstate, true)));
+                rid.clone().clone().borrow_mut().on_press =
+                    Some(Box::new(move || split_grab(rid_cap1.clone(), rstate, true)));
+                rid.clone().borrow_mut().on_click =
+                    Some(Box::new(move || split_grab(rid_cap2.clone(), rstate, true)));
             });
             Box(
                 Modifier::new().weight(1.0 - r, true).fill_max_height(),
@@ -393,11 +340,12 @@ pub fn SplitRow(
 ///
 /// 必须在**按下**时调用（`Node::on_press`）——抬起才结算点击后，若只挂在 `on_click`
 /// 上，拖拽期间指针根本进不了 `drag_move_global`。
-fn split_grab(rid: NodeId, rstate: MutableState<f32>, horizontal: bool) {
+fn split_grab(rid: NodeRef, rstate: MutableState<f32>, horizontal: bool) {
     let (gx, gy) = last_pointer_global();
     let geo = with_rt_pub(|rt| {
-        rt.nodes[rid.index()].parent.map(|p| {
-            let n = &rt.nodes[p.index()];
+        rt.node(rid).parent_ref().map(|p| {
+            let __n_handle = rt.node(p.id());
+            let n = __n_handle.borrow();
             if horizontal {
                 (n.x, n.width)
             } else {
@@ -451,10 +399,12 @@ pub fn SplitColumn(
                     .background(colors.outline_variant, 0.0),
             );
             with_rt_pub(|rt| {
-                rt.nodes[rid.index()].on_press =
-                    Some(Box::new(move || split_grab(rid, rstate, false)));
-                rt.nodes[rid.index()].on_click =
-                    Some(Box::new(move || split_grab(rid, rstate, false)));
+                let rid_cap1 = rid.clone();
+                let rid_cap2 = rid.clone();
+                rid.clone().clone().borrow_mut().on_press =
+                    Some(Box::new(move || split_grab(rid_cap1.clone(), rstate, false)));
+                rid.clone().borrow_mut().on_click =
+                    Some(Box::new(move || split_grab(rid_cap2.clone(), rstate, false)));
             });
             Box(
                 Modifier::new().weight(1.0 - r, true).fill_max_width(),

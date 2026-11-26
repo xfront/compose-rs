@@ -15,8 +15,19 @@
 //! });
 //! ```
 
+pub mod nav3;
 pub mod tokens;
 pub mod widgets;
+
+// Navigation 3（状态驱动导航栈）。`NavKey` trait 只从 `nav3::NavKey` 引用，
+// 不置于根：本 crate 根已被 `compose::runtime::NavKey`（键盘导航键）占用同名概念。
+pub use nav3::{
+    DIALOG_KEY, DialogSceneStrategy, EntryProvider, NavBackStack, NavDisplay, NavDisplayBuilder,
+    NavEntry, NavEntryDecorator, NavMetadata, NavMetadataKey, NavTransition, NavTransitionKind,
+    POP_TRANSITION_KEY, Scene, SceneState, SceneStrategy, SceneStrategyScope,
+    SinglePaneSceneStrategy, TRANSITION_KEY, dialog_metadata, entry_provider,
+    pop_transition_metadata, remember_nav_back_stack, transition_metadata,
+};
 
 // 所有控件 + 输入派发直接置于根，便于 `compose_material::Button` 等直接引用。
 pub use widgets::menu_bar::{MenuBar, MenuBarEntry, MENU_BAR_CLOSED};
@@ -33,6 +44,10 @@ pub use widgets::{
     AnimatedVisibilityEx,
     AnimatedWidget,
     AppBarAction,
+    AppBarMenu,
+    any_menu_open,
+    ToolbarActions,
+    app_bar_actions,
     // 布局
     AspectRatio,
     // 基础
@@ -222,6 +237,10 @@ pub use widgets::{
     ImagePlaceholder,
     ImageSource,
     FileFilter,
+    NativeDialog,
+    NativeMessageButtons,
+    NativeMessageLevel,
+    NativeMessageResult,
     open_file_dialog,
     open_image_dialog,
     InkWell,
@@ -321,6 +340,10 @@ pub use widgets::{
     RememberOverlayKey,
     RememberSnackbarHostState,
     RemoveOverlay,
+    close_all_overlays,
+    close_overlay,
+    close_top_overlay,
+    open_overlay,
     Ribbon,
     RichText,
     RichTextEdit,
@@ -362,7 +385,14 @@ pub use widgets::{
     Surface,
     Switch,
     SwitchRow,
+    TabCallbacks,
+    TabItem,
+    TabMoreMode,
+    TabPage,
+    TabPageHost,
     TabRow,
+    TabStrip,
+    TabStripOptions,
     Tabs,
     Text,
     TextButton,
@@ -373,6 +403,7 @@ pub use widgets::{
     TokenInput,
     TonalButton,
     Toolbar,
+    ToolbarEx,
     Tooltip,
     TopAppBar,
     TreeNode,
@@ -392,6 +423,7 @@ pub use widgets::{
     nice_linear_domain,
     nice_step,
     series_palette,
+    set_on_submit,
 };
 
 #[cfg(compose_ffmpeg)]
@@ -408,6 +440,10 @@ pub mod prelude {
         OverlayHost, Pagination, PieChart, RadioGroup, RichTextEdit, Scaffold, Sidebar, Skeleton,
         Slider, SnackbarHost, SnackbarHostState, Spinner, Switch, TabRow, Text, TextButton, TextField,
         ToggleLiquidGlass, Tooltip, TopAppBar, TreeNode, TreeView,
+    };
+    pub use crate::nav3::{
+        DialogSceneStrategy, NavBackStack, NavDisplay, NavEntry, NavTransition,
+        SinglePaneSceneStrategy, entry_provider, remember_nav_back_stack,
     };
 }
 
@@ -436,6 +472,7 @@ static INPUT_HANDLERS: compose::input_router::Handlers = compose::input_router::
     redo: crate::InputRedo,
     find_next: crate::InputFindNext,
     escape: crate::widgets::docking::InputEscape,
+    blur: crate::widgets::input::blur_fields,
 };
 
 /// 把本 crate 的输入处理函数登记到核心的输入路由表（app 启动前调用一次）。

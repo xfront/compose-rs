@@ -1,15 +1,10 @@
-//! SubcomposeLayout — 对齐 Jetpack Compose `SubcomposeLayout`：measure 期按需组合子内容。
+//! SubcomposeLayout 的兼容请求队列。
 //!
-//! Compose 的 `SubcomposeLayout` 允许 measurePolicy 在测量阶段按「slot id」组合子内容
-//! （如 LazyColumn 根据可用高度组合可见项），子组合的结果参与本轮测量。
+//! 常规 [`crate::layout::MeasureCtx::subcompose`] 已在 measure policy 执行期间同步组合，
+//! 并返回可立即测量的节点。本模块保留低层队列 API，供需要在布局批次外排队的调用方使用；
+//! [`drain_requests`] 必须在没有活跃 RuntimeData 借用时执行。
 //!
-//! 本工程的 `perform_layout` 持有 `RUNTIME.borrow_mut()` 贯穿 measure/place，期间无法
-//! 再进入组合（RefCell 重入 panic）。故采用**两趟**方案：
-//! 1. measure 期 [`subcompose`] 只把「要组合的 slot + 内容闭包」排队（不立即组合）；
-//! 2. [`drain_requests`] 在布局的无借用间隙执行组合（按 slot keyed 复用作用域），
-//!    之后 `perform_layout` 重新测量一轮，使子内容尺寸反馈到父布局。
-//!
-//! 关键约束：请求队列必须每轮清空，避免重复组合；slot key 稳定 → keyed scope 复用。
+//! slot key 稳定时，两种路径都通过 `runtime::subcompose_scope` 复用 keyed 作用域。
 
 use std::cell::RefCell;
 

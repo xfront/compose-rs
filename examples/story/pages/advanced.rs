@@ -156,31 +156,113 @@ pub(crate) fn page_images() {
 }
 
 pub(crate) fn page_native_dialogs() {
-    let open = remember(|| mutableStateOf(false));
-    section("Native Dialogs（Dialog）");
-    Button(
-        Modifier::new(),
-        {
-            let o = open.clone();
-            move || o.set(true)
-        },
+    section("Native Dialogs（系统原生）");
+    let status = remember(|| mutableStateOf("尚未操作".to_string()));
+    let dialog = NativeDialog::new()
+        .title("NativeDialog 演示")
+        .initial_dir(".")
+        .filter(FileFilter::new(
+            "图片",
+            &["png", "jpg", "jpeg", "gif", "bmp", "webp"],
+        ))
+        .filter(FileFilter::new("所有文件", &["*"]));
+
+    Column(
+        Modifier::new().fill_max_width(),
+        Arrangement::Start,
+        CrossAxisAlignment::Start,
         move || {
-            let colors = theme_colors();
-            Text(
-                "Open Dialog",
-                TextStyle::new().color(colors.on_primary),
+            let st = status.clone();
+            let d = dialog.clone();
+
+            let open_st = st.clone();
+            let open_d = d.clone();
+            Button(
                 Modifier::new(),
+                move || {
+                    let st = open_st.clone();
+                    open_d.pick_file_async(move |result| match result {
+                        Ok(path) => st.set(format!("打开：{}", path.display())),
+                        Err(e) => st.set(format!("打开失败：{e}")),
+                    });
+                },
+                || Text("打开单个文件", TextStyle::new(), Modifier::new()),
             );
+
+            let multi_st = st.clone();
+            let multi_d = d.clone();
+            Button(
+                Modifier::new(),
+                move || {
+                    let st = multi_st.clone();
+                    multi_d.pick_files_async(move |result| match result {
+                        Ok(paths) if paths.is_empty() => st.set("多选：取消".to_string()),
+                        Ok(paths) => st.set(format!(
+                            "多选 {} 个：{}",
+                            paths.len(),
+                            paths
+                                .iter()
+                                .map(|p| p.to_string_lossy().into_owned())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
+                        Err(e) => st.set(format!("多选失败：{e}")),
+                    });
+                },
+                || Text("打开多个文件", TextStyle::new(), Modifier::new()),
+            );
+
+            let save_st = st.clone();
+            let save_d = d.clone().suggested_name("snapshot.png");
+            Button(
+                Modifier::new(),
+                move || {
+                    let st = save_st.clone();
+                    save_d.save_file_async(move |result| match result {
+                        Ok(path) => st.set(format!("保存：{}", path.display())),
+                        Err(e) => st.set(format!("保存失败：{e}")),
+                    });
+                },
+                || Text("保存文件", TextStyle::new(), Modifier::new()),
+            );
+
+            let folder_st = st.clone();
+            let folder_d = d.clone();
+            Button(
+                Modifier::new(),
+                move || {
+                    let st = folder_st.clone();
+                    folder_d.pick_folder_async(move |result| match result {
+                        Ok(path) => st.set(format!("文件夹：{}", path.display())),
+                        Err(e) => st.set(format!("文件夹失败：{e}")),
+                    });
+                },
+                || Text("选择文件夹", TextStyle::new(), Modifier::new()),
+            );
+
+            let msg_st = st.clone();
+            let msg_d = d;
+            Button(
+                Modifier::new(),
+                move || {
+                    let st = msg_st.clone();
+                    msg_d.message_box_async(
+                        "NativeDialog 消息框已弹出，点击确定或取消。",
+                        NativeMessageLevel::Info,
+                        NativeMessageButtons::OkCancel,
+                        move |result| match result {
+                            Ok(answer) => st.set(format!("消息框：{answer:?}")),
+                            Err(e) => st.set(format!("消息框失败：{e}")),
+                        },
+                    );
+                },
+                || Text("消息框", TextStyle::new(), Modifier::new()),
+            );
+
+            Spacer(Modifier::new().height(8.0));
+            Text(st.read_clone(), TextStyle::new().size(12.0), Modifier::new());
         },
     );
-    Dialog(open.clone(), 300.0, 160.0, move || {
-        let colors = theme_colors();
-        Text(
-            "Native-style Dialog",
-            TextStyle::new().color(colors.on_surface),
-            Modifier::new().align(Alignment::Center),
-        );
-    });
 }
 
 pub(crate) fn page_scroll_area() {
@@ -504,7 +586,7 @@ pub(crate) fn page_settings() {
 }
 
 pub(crate) fn page_auto_hide() {
-    use compose::layout::{Alignment, Box, NodeId as LayoutNodeId, scroll_metrics};
+    use compose::layout::{Alignment, Box, NodeRef as LayoutNodeId, scroll_metrics};
     use compose::runtime::{add_frame_driver, disposable_effect, remove_frame_driver};
 
     let colors = theme_colors();
@@ -514,7 +596,7 @@ pub(crate) fn page_auto_hide() {
     let auto = remember(|| mutableStateOf(true));
     let hint = remember(|| mutableStateOf("—"));
     // 滚动列表节点每帧重建：Rc<Cell> 跨重组持有最新 id 与上一帧偏移。
-    let list_id = remember(|| Rc::new(Cell::new(None::<LayoutNodeId>)));
+    let list_id = remember(|| Rc::new(std::cell::RefCell::new(None::<LayoutNodeId>)));
     let last_off = remember(|| Rc::new(Cell::new(0.0f32)));
 
     // 帧驱动比较相邻帧的滚动偏移判断方向：下滚（offset 增大）隐藏、上滚（减小）显示，
@@ -532,7 +614,7 @@ pub(crate) fn page_auto_hide() {
             if !auto.get() {
                 return;
             }
-            let Some(id) = list_id.get() else { return };
+            let Some(id) = list_id.borrow().clone() else { return };
             let Some((off, content, viewport)) = scroll_metrics(id) else { return };
             let prev = last_off.get();
             last_off.set(off);
@@ -575,14 +657,80 @@ pub(crate) fn page_auto_hide() {
         Some(Box::new(move || {
             let h = hidden_ov;
             AutoHideToolbar(h, 48.0, Modifier::new(), move || {
-                Toolbar(
-                    vec![
-                        AppBarAction::new(IconName::Home, || {}),
-                        AppBarAction::new(IconName::Search, || {}),
-                        AppBarAction::new(IconName::Settings, || {}),
-                    ],
-                    Modifier::new().fill_max_width(),
-                );
+                // 深色工具条（截图同款）：左侧抓手 + 两个标签下拉 + 图标动作 +
+                // 带指示条的数值段 + 右侧控制。ToolbarActions 可在自建 Row 中
+                // 与任意子控件混排，菜单锚定/浮层逻辑保持不变。
+                MaterialTheme(ColorScheme::dark(), move || {
+                    let fg = ColorScheme::dark().on_surface;
+                    Row(
+                        Modifier::new()
+                            .fill_max_width()
+                            .height(44.0)
+                            .background(Color::rgb(0.10, 0.11, 0.13), 8.0),
+                        Arrangement::Start,
+                        CrossAxisAlignment::Center,
+                        move || {
+                            ToolbarActions(vec![
+                                AppBarAction::new(IconName::MoreVert, || {}),
+                                AppBarAction::with_menu(
+                                    IconName::Pin,
+                                    vec!["最佳画质".into(), "均衡".into(), "性能".into()],
+                                    move |i| {
+                                        hint.set(match i {
+                                            0 => "画质：最佳（工具条保持展开）",
+                                            1 => "画质：均衡（工具条保持展开）",
+                                            _ => "画质：性能（工具条保持展开）",
+                                        });
+                                    },
+                                )
+                                .labeled("最佳画质"),
+                                AppBarAction::with_menu(
+                                    IconName::Settings,
+                                    vec!["自适应".into(), "固定 100%".into()],
+                                    move |i| {
+                                        hint.set(match i {
+                                            0 => "缩放：自适应（工具条保持展开）",
+                                            _ => "缩放：固定 100%（工具条保持展开）",
+                                        });
+                                    },
+                                )
+                                .labeled("自适应"),
+                                AppBarAction::new(IconName::Grid, || {}),
+                                AppBarAction::new(IconName::Camera, || {}),
+                                AppBarAction::new(IconName::Layers, || {}),
+                                AppBarAction::new(IconName::Upload, || {}),
+                            ]);
+                            // 数值段 + 紫色下划线指示（任意子控件插入动作之间）。
+                            Column(
+                                Modifier::new()
+                                    .height(44.0)
+                                    .background(Color::rgb(0.16, 0.17, 0.20), 0.0),
+                                Arrangement::Center,
+                                CrossAxisAlignment::Center,
+                                move || {
+                                    Text(
+                                        "0090",
+                                        TextStyle::new().size(13.0).color(fg),
+                                        Modifier::new().padding_hv(10.0, 2.0),
+                                    );
+                                    Spacer(
+                                        Modifier::new()
+                                            .fill_max_width()
+                                            .height(2.0)
+                                            .background(Color::rgb(0.55, 0.36, 0.95), 1.0),
+                                    );
+                                },
+                            );
+                            ToolbarActions(vec![
+                                AppBarAction::new(IconName::Close, || {}),
+                                AppBarAction::new(IconName::Add, || {}),
+                                AppBarAction::new(IconName::Remove, || {}),
+                                AppBarAction::new(IconName::Fullscreen, || {}),
+                                AppBarAction::new(IconName::Close, || {}),
+                            ]);
+                        },
+                    );
+                });
             });
         })),
         move || {
@@ -642,7 +790,7 @@ pub(crate) fn page_auto_hide() {
                             }
                         },
                     );
-                    cell.set(Some(id));
+                    *cell.borrow_mut() = Some(id);
                 },
             );
         },

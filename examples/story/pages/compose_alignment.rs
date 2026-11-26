@@ -15,12 +15,12 @@ use compose::gesture::{
 };
 use compose::foundation::Constraints;
 use compose::layout::{
-    Alignment, Arrangement, CrossAxisAlignment, DrawCmd, MeasurePolicy, MeasureResult, Modifier,
-    Policy, SubcomposeLayout, SubcomposeStackPolicy, add_node, create_root_node, draw_tree,
-    perform_layout, with_content_scope,
+    Alignment, Arrangement, ComposeNode, CrossAxisAlignment, DrawCmd, LeafNode, MeasurePolicy,
+    MeasureResult, Modifier, Policy, SubcomposeLayout, SubcomposeStackPolicy, create_root_node,
+    draw_tree, perform_layout,
 };
 use compose::modifier_node;
-use compose::runtime::{self, SideEffect, producedState, rememberUpdatedState, snapshotFlow, with_rt_pub};
+use compose::runtime::{self, SideEffect, producedState, rememberUpdatedState, snapshotFlow};
 use compose::semantics::{self, Role, build_tree};
 use compose::slot_table::{GroupKey, SlotTable};
 use compose::snapshot::{self, SnapshotId};
@@ -133,28 +133,25 @@ pub(crate) fn page_applier() {
     if h.get() == 0 {
         struct Counting(Rc<Cell<usize>>);
         impl applier::NodeApplier for Counting {
-            fn insert_bottom_up(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeId, i: usize, c: compose::layout::NodeId) {
+            fn insert_bottom_up(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeRef, i: usize, c: compose::layout::NodeRef) {
                 self.0.set(self.0.get() + 1);
-                applier::ArenaApplier.insert_bottom_up(rt, p, i, c);
+                applier::TreeApplier.insert_bottom_up(rt, p, i, c);
             }
-            fn remove(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeId, i: usize, n: usize) {
-                applier::ArenaApplier.remove(rt, p, i, n);
+            fn remove(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeRef, i: usize, n: usize) {
+                applier::TreeApplier.remove(rt, p, i, n);
             }
-            fn move_nodes(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeId, f: usize, t: usize, n: usize) {
-                applier::ArenaApplier.move_nodes(rt, p, f, t, n);
+            fn move_nodes(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeRef, f: usize, t: usize, n: usize) {
+                applier::TreeApplier.move_nodes(rt, p, f, t, n);
             }
-            fn clear(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeId) {
-                applier::ArenaApplier.clear(rt, p);
+            fn clear(&self, rt: &mut compose::runtime::RuntimeData, p: compose::layout::NodeRef) {
+                applier::TreeApplier.clear(rt, p);
             }
         }
         let h = h.clone();
         applier::with_applier(Counting(h), || {
-            let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
-            with_content_scope(id, || {
-                for i in 0..4 {
-                    let c = add_node(Policy::Leaf, Modifier::new());
-                    with_content_scope(c, || {});
-                    let _ = i;
+            ComposeNode(Policy::Box(Alignment::TopStart), Modifier::new(), || {
+                for _ in 0..4 {
+                    LeafNode(Modifier::new());
                 }
             });
         });
@@ -367,18 +364,19 @@ impl MeasurePolicy for DemoSubcomposePolicy {
     fn measure(
         &mut self,
         ctx: &mut compose::layout::MeasureCtx,
-        measurables: &[compose::layout::NodeId],
+        measurables: &[compose::layout::NodeRef],
         constraints: Constraints,
     ) -> MeasureResult {
+        let mut children = measurables.to_vec();
         if !self.0.get() {
             self.0.set(true);
             for slot in 0..3u64 {
-                ctx.subcompose(slot, move || {
+                children.push(ctx.subcompose(slot, move || {
                     Text(format!("Subcompose slot {slot}"), TextStyle::new(), Modifier::new());
-                });
+                }));
             }
         }
-        SubcomposeStackPolicy.measure(ctx, measurables, constraints)
+        SubcomposeStackPolicy.measure(ctx, &children, constraints)
     }
 }
 
@@ -398,21 +396,19 @@ pub(crate) fn page_subcompose_semantics() {
     let p = probe;
     if p.get() == 0 {
         let root = create_root_node(Alignment::TopStart);
-        let comp = runtime::Composition::new(root);
+        let comp = runtime::Composition::new(root.clone());
         comp.set_content(|| {
-            let id = add_node(
-                Policy::Leaf,
+            LeafNode(
                 Modifier::new()
                     .size(40.0, 40.0)
                     .test_tag("demo-node")
                     .content_description("Demo semantic node")
-                    .role(Role::Button),
+                    .role(Role::Button)
+                    .clickable(|| {}),
             );
-            with_rt_pub(|rt| rt.nodes[id.index()].on_click = Some(Box::new(|| {})));
-            with_content_scope(id, || {});
         });
-        perform_layout(root, Constraints::tight(200.0, 200.0));
-        let tree = build_tree(root);
+        perform_layout(root.clone(), Constraints::tight(200.0, 200.0));
+        let tree = build_tree(root.clone());
         let summary = tree
             .find_by_test_tag("demo-node")
             .and_then(|id| tree.get(id))
@@ -463,8 +459,10 @@ pub(crate) fn page_pointer_input() {
 
     let taps = remember(|| mutableStateOf(0i32));
     let drags = remember(|| mutableStateOf(0i32));
+    let longs = remember(|| mutableStateOf(0i32));
     let t = taps;
     let d = drags;
+    let l = longs;
 
     Card(
         Modifier::new().padding(12.0).border(1.0, theme_colors().outline_variant, 12.0),
@@ -478,8 +476,9 @@ pub(crate) fn page_pointer_input() {
                 move || {
                     let t = t;
                     let d = d;
+                    let l = l;
                     Text(
-                        format!("tap={}  drag 事件={}（点击/拖动下方手势区）", t.get(), d.get()),
+                        format!("tap={}  long={}  drag 事件={}", t.get(), l.get(), d.get()),
                         TextStyle::new().size(12.0).weight(600),
                         Modifier::new(),
                     );
@@ -524,6 +523,24 @@ pub(crate) fn page_pointer_input() {
             move |_, _| drag_hits.update(|v| *v += 1),
             || {},
         )),
+    );
+    Spacer(Modifier::new().height(8.0));
+    let click_hits = t;
+    let long_hits = l;
+    LongClickable(
+        Modifier::new()
+            .fill_max_width()
+            .height(72.0)
+            .background(theme_colors().tertiary_container, 12.0),
+        move || click_hits.update(|v| *v += 1),
+        move || long_hits.update(|v| *v += 1),
+        || {
+            Text(
+                "combinedClickable：短按点击，按住 500ms 长按",
+                TextStyle::new().color(theme_colors().on_tertiary_container),
+                Modifier::new(),
+            );
+        },
     );
     let _ = PointerEvent::press;
     let _ = PointerEventType::Press;

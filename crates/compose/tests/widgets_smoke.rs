@@ -26,7 +26,7 @@ fn has_glass(cmds: &[DrawCmd]) -> bool {
 #[test]
 fn overlay_host_composes_registered_overlay() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -39,7 +39,7 @@ fn overlay_host_composes_registered_overlay() {
         });
     });
 
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     let cmds = draw_tree(root);
     let t = texts(&cmds);
     assert!(t.iter().any(|s| s == "base"), "基础内容未绘制: {t:?}");
@@ -49,7 +49,7 @@ fn overlay_host_composes_registered_overlay() {
 #[test]
 fn liquid_glass_toggle_switches_material() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             FilledCard(Modifier::new().size(200.0, 120.0), move || {
@@ -61,18 +61,18 @@ fn liquid_glass_toggle_switches_material() {
     // 1) 默认关闭 → 无 GlassPanel
     SetLiquidGlass(false);
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    assert!(!has_glass(&draw_tree(root)), "默认不应使用玻璃材质");
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    assert!(!has_glass(&draw_tree(root.clone())), "默认不应使用玻璃材质");
 
     // 2) 一个函数切换 → 定向重组后走毛玻璃
     assert!(ToggleLiquidGlass(), "ToggleLiquidGlass 应返回 true（已开启）");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
-    assert!(has_glass(&draw_tree(root)), "开启后应产出 GlassPanel");
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
+    assert!(has_glass(&draw_tree(root.clone())), "开启后应产出 GlassPanel");
 
     // 3) 再切一次 → 回到普通底色
     assert!(!ToggleLiquidGlass(), "再次切换应返回 false（已关闭）");
     Recomposer::recompose_pending();
-    perform_layout(root, Constraints::tight(400.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     assert!(!has_glass(&draw_tree(root)), "关闭后不应再有 GlassPanel");
 }

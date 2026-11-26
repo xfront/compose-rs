@@ -485,9 +485,58 @@
 - 触发时机与 video 页改动**无因果**：全仓 `set_cursor` 写入点只在 `compose-material/src/docking_view.cpp`（分栏条 hover 复位 L548/556/686、标签拖拽 Grabbing/Default L580/588/606、浮窗标题 Move L1820、浮窗边缘 `edge_cursor` L1677/1767/1719/1723/1852/1895），首次把指针划到 dock 分栏缝/标签/浮窗边才第一次真正 `xcb_change_window_attributes(XCB_CW_CURSOR)`（`applied_cursor_=0xFF` 使首调必发），此前窗口一直沿用 WM 主题光标，故观感上是「突然」变。`Cursor::Default` 走 `XC_left_ptr`（68），修好后即经典箭头；若想要主题箭头可让 Default 下发 `XCB_NONE` 继承父窗（未改，避免动行为）。
 - 验证：`cmake --build --preset x64-linux-debug` 绿（x11_window.cpp 重编）、`ctest --preset x64-linux-debug` 3/3 全绿。光标视觉效果无法无头断言，待用户在 CLion 目视确认（划过分栏条应变左右双箭头、离开应恢复箭头）。
 
+## 2026-11-30 Jetpack Compose 核心/UI 对齐续：Overlay、Snapshot、Semantics、Subcompose、LongClick、Dialog 宽度
+
+- 用户约束继续有效：只验证 desktop；不覆盖预存工作树修改；未经明确要求不提交、不改全局 git 配置；不用删除测试或绕过检查掩盖既有并行 GPU 崩溃。
+- Overlay：`SCOPE_HOST` 持久记录内容 scope → Host 身份，`current_host` 沿 scope 祖先链解析；Host 重组后 Popup 仍挂原 Host。`top_popup` 按 Host 注册/视觉顺序反向查找，Back/Escape 只关闭最上层；跨 Host 焦点会话随视觉顺序切换，关闭上层后下层接管，最后关闭恢复原焦点。
+- Snapshot：创建时隔离读、StateRecord MVCC 历史、apply/current reads、read/write observer 与定向重组已落地；effect 工厂、取消、任务归属与析构继续遵守 RuntimeData 借用外执行。
+- Semantics：命中按视觉 z-order；`mergeDescendants` 合并嵌套文本/属性并经动作源路由执行；`no_hit` 在语义命中递归继承，但不禁用直接 accessibility action。新增 Scroll / SetText / LongClick 执行通道；`on_press` 不再冒充 LongClick。
+- SubcomposeLayout：`MeasureCtx::subcompose` 在 measure 期同步组合并返回 NodeId，可在同一次 measure 中测量。布局递归通过 `with_runtime_lease` 接管 RuntimeData 所有权，执行用户 policy 前 `park_runtime` 换回 RefCell，支持用户组合与嵌套 SubcomposeLayout，无 unsafe。显式 key 保留真实 u64；Subcompose 路径允许复用父组合已触达的 keyed slot，普通组合仍防止同轮重复复用。
+- LongClick：`Node.on_long_click` + `LongClickable` + `LONG_PRESS_MS=500`；按住达到时限即触发（不等抬起），同次按压抑制 click；`dispatch_press_move` 越 tap slop 取消；长按与 Semantics LongClick 回调均 take-put 且在运行时借用外执行。无波纹节点通过 `request_anim_frame_after` 定点唤醒，不常驻 60fps。story pointerInput 页新增 combinedClickable 短按/长按互斥演示。
+- Dialog：`use_platform_default_width` 开启时桌面 560 / 移动端 280，受窗口约束；关闭保持自然宽。默认宽度包装保留原焦点 session 逻辑。
+- 节点身份：`Node` 增加 arena `generation` 与作用域内稳定发射 `identity`。点击允许同一组合槽跨重组结算；长按只认原节点代际；波纹按身份/代际迁移、绘制与剪枝，避免 arena 槽复用后点击、长按或视觉串到其他控件。删除按几何相同认定控件的启发式。
+- 布局加固：`MeasureCtx::measure` 强制按新约束重测；`dry_measure` 不提交尺寸、cell 或 placements。用户组合、Subcompose、detached scope、Custom measure policy 在 panic 后恢复运行时借用、scope/parent/read/content/root/window 栈及 take 出的 policy，再原样抛出，不吞异常。长按触发帧清除额外 0 秒 wake 请求。
+- 定向回归：window_overlay 13、semantics 17、subcompose 9、slot_position_identity 4、press_ripple 11 全绿。覆盖显式 measure 新约束、dry measure 不提交、measure/组合/Subcompose panic 后重试、点击跨重组、长按与波纹不跟随复用槽位。workspace 全量测试与 story check 结果见本条后续更新。
+- 剩余边界：停用 subcompose slot 主动回收、动态 Host 视觉重排、多窗口键盘焦点模型、非当前窗口生命周期清理的焦点上下文边界、平台无障碍桥接。
+
+## 2026-11-30 Navigation 3（状态驱动导航栈）落地
+
+- 用户请求：「实现 navigation3（androidx navigation3）」。范围 = NavKey / NavBackStack / NavEntry / entryProvider / NavEntryDecorator / Scene+OverlayScene / SceneStrategy / SceneState / NavDisplay（转场 + 对话框场景 + 返回键），含测试、story 演示页与文档。
+- 新模块 `crates/compose-material/src/nav3.rs`（约 1100 行，`pub mod nav3`）：
+  - **NavKey**：空标记 trait（`Clone + PartialEq + Eq + Hash + Debug + 'static`）+ 全类型 blanket impl；`default_content_key` = `"<type>:<Debug>"`。
+  - **类型化元数据**：`NavMetadataKey<T>` / `NavMetadata`（`Rc<dyn Any>` 表）；`TRANSITION_KEY` / `POP_TRANSITION_KEY` / `DIALOG_KEY` + `transition_metadata` / `pop_transition_metadata` / `dialog_metadata`。
+  - **NavEntry**：`key` / `content_key` / `metadata` / `content: Rc<dyn Fn(&K)>`；`Content()` 组合自身。
+  - **NavBackStack**：`MutableState<Vec<K>>` 的 Copy 句柄（手写 Copy/Clone），`entries()` 响应式读（`read_clone`）、`entries_unregistered()` 用 `peek_mut`；push/pop/remove/set/clear；`remember_nav_back_stack`。
+  - **EntryProvider**：`entry_provider(|key| match ...)` 返回 `NavEntry`。
+  - **NavEntryDecorator**：`new(decorate)` + `.on_pop(f)`；`decorate_entry` 先包内层（`disposable_effect(content_key 哈希)`：弹栈后 entry 作用域销毁时，仅当 key 已不在栈中才回调所有 decorator 的 `onPop`），再按 **decorators[0] 最外层** 逆序包裹（对齐上游嵌套顺序）。
+  - **Scene / SceneStrategy / SceneState**：`Scene::new` 用 contentKey+Debug 指纹生成稳定 key（`|1`）、metadata 取栈顶 entry；`as_overlay` / `with_dialog(props, dismiss)`；`SinglePaneSceneStrategy`（只组合栈顶）、`DialogSceneStrategy`（栈顶带 `DIALOG_KEY` 且 len≥2 → 覆盖层 + 其余 entry 继续走后续策略）；`calculate_scene_state` 对齐上游「overlaid 循环 → 当前场景 + 被完全覆盖的历史场景」。
+  - **NavDisplay**：构建器（modifier / entry_provider / decorators / scene_strategies / transition / pop_transition / on_back）+ `show()`。默认 on_back = 栈深>1 弹栈；内部 `remember` 保存 `NavMotion`（上一场景、出场场景、规格、栈深），主场景 key 变化时按「栈变短 = pop」选择 pop/enter 规格，`remember_animatable` + `Tween(duration)` 驱动 `graphics_layer`（alpha/scale/translate）；出场场景在进度到位且动画停止后卸下。场景各占一个 `emit_keyed_scope(scene.key)`（Scene 指纹即组合身份）；对话框场景经 `WindowDialog` 渲染（需外层 `OverlayHost`）。
+  - **返回键**：thread-local 注册表 `register_back(token, cb, alive)`（同 token 原位刷新，避免频繁重组打乱多个 NavDisplay 的栈序）+ `dispatch_back()`（从最上层取活动回调）；`disposable_effect(back_token)` 在离开组合时注销。
+- **返回键接线**：`compose-material` 的 `InputEscape()` 记录 menu / tab 下拉 / 自动隐藏预览是否消费；都未消费时调 `crate::nav3::dispatch_back()`（核心 `input_router` 先走 `ui::window::dispatch_back` 关平台浮层 → material Escape → nav3，层级正确：Esc 先关对话框）。
+- 导出：`lib.rs` 根选择性 re-export（`NavKey` trait 故意不放根：与 `compose::runtime::NavKey` 键盘枚举同名）；prelude 增 `DialogSceneStrategy / NavBackStack / NavDisplay / NavEntry / NavTransition / SinglePaneSceneStrategy / entry_provider / remember_nav_back_stack`。
+- 已知边界（模块文档已写）：无 SaveableState 装饰器（离开组合的 entry 状态即释放）；`OverlayScene.onRemove`（挂起退场动画）未实现；预测性返回不适用桌面；对话框场景必须有 `OverlayHost`。
+- 回归测试 `crates/compose-material/tests/nav3.rs` 5 项全绿：push 换页 + 返回弹栈（转场 15 帧内收敛）、自定义 on_back 接管且不改栈、装饰器包裹 + 弹出后 on_pop 精确一次、对话框场景叠加（底层仍组合；`ui::window::dispatch_back` 关闭并弹栈）、自定义 SceneStrategy 双栏同组合两个 entry。
+- story 新增「Navigation 3」页（`examples/story/pages/nav3.rs`，Compose 对齐组第 9 页）：路由 `List / Detail(u32) / Confirm`，工具栏 push/pop/对话框/重置，栈深 + 栈顶 + 完整栈文本探针；`Box(220px, border + clip)` 内放 NavDisplay（SinglePane + Dialog 策略、slide 转场、contentKey 装饰器）。`PAGES` 注册 + `GROUPS` 改（Compose 对齐 104..113 / 多媒体 113..114 / Platform 114..115）；文档页数 114→115（`main.rs` / `prelude.rs` / README 三处）。
+- 顺带修复：story prelude 的 `compose::layout` 导入缺 `LongClickable`（上一轮 combinedClickable 演示遗留的编译中断，`cargo check --example story` 才暴露）。
+- 验证（only desktop）：`cargo test -p rustmp-material --test nav3` 5/5；`cargo test -p examples --example story` 15/15（含「Navigation 3」逐页渲染探针）；`cargo check -p examples --example story` 无 error；`cargo test --workspace --tests` 全 `test result: ok`、0 failed（回归）。
+- 环境备忘：本机 dlltool 在 `/d/local/msys2/mingw64/bin`（不是 minGW64 旧路径），Windows 测试二进制链接必须把它加进 PATH，否则 `error calling dlltool`。共享目录宿主盘只剩 ~250MB 时链接会报 `ld: final link failed: No space left on device`——`rm -rf target/debug/incremental`（6.2G，`CARGO_INCREMENTAL=0` 下无用途）即可恢复。
 
 
 
 
 
 
+
+
+
+## 2026-11-30 修复 story「Navigation 3」对话框布局错乱 + 构建改到 E:\build
+
+- 用户报「nav3布局乱了」（截图：对话框内容画在窗口左上角、压住标题栏，无遮罩，侧栏看起来有缺口）。三层根因与修复：
+  1. **弹层撑满窗口**（主因）：story 的 `NavEntryDecorator` 用 `fill_max_size()` 包所有 entry（含对话框场景）。`CenterPopupPosition` 按「视口 − 弹层尺寸」居中，弹层一旦铺满窗口就得到 (0,0)/负坐标 ⇒ 内容贴左上角并盖住标题栏。修复（`examples/story/pages/nav3.rs`）：装饰器改内容自适应（`Column` 根，不带 fill），并对 `entry.metadata.get(&DIALOG_KEY).is_some()` 的条目直接 `inner()` 返回、不叠「entry: …」条目标签。对话框内容改卡片样式（`surface_container_high` 底 + `outline_variant` 描边 + 16 圆角 + padding）。
+  2. **无遮罩**：核心 `ui::window::Dialog` 此前只有透明点击拦截层，没有 dim（Compose 的 dim 由宿主对话框窗口承担，我们的 `Popup` 没有）。修复（`crates/compose/src/ui/window.rs`）：`Dialog` 额外注册一层 `Overlay`：全窗 `fill_max_size().background(BLACK 32%, 0.0).no_hit()` 的 `Box`，位于点击拦截层之下、弹层之上，常量 `DIALOG_DIM_ALPHA=0.32`。
+  3. 侧栏「缺口」经探针逐行 dump 确认**非 bug**：行距 50/60/70 均匀（随文字换行变化），分组带 48 + 徽标行 2；侧栏只是 sticky 滚动到选中项（group 头部滚出视口）。
+- 测试更新：`crates/compose/tests/window_overlay.rs` `dialog_is_centered_and_outside_press_dismisses` 断言 children 变 4（content + dim + scrim + dialog）且 dim 节点覆盖 (0,0,400,300)；`crates/compose-material/tests/nav3.rs` `dialog_scene_renders_in_dialog_and_dismiss_pops` 增断言：存在 ≥400×600 的遮罩 FillRect、对话框文本 x>100 && y>100（居中而非左上）。
+- 探针验证（临时 test 后删除）：800×600 视口下弹层 304×123 落位 (247.9, 238.5) = 精确居中；绘制流含全窗 RECT (0,0,1080,800)（dim）；「确认对话框」@(263.9,254.5)、「关闭」@(275.9,311.5) 均在卡片内；底层 List entry 与「栈深 2 …」照常渲染；对话框内无装饰器标签。
+- **构建位置改全局设置（用户要求「不要用本机盘构建」「全局设置，编译到 E:\build」）**：`CARGO_HOME=E:\dev-cache\rust`，在其 `config.toml` 追加 `[build] target-dir = "E:/build"`（全局生效，rsproxy 源配置保留）。共享目录 `target/` 就此废弃（可择机清理）。E: 全量 debug 构建产物约 40G（wgpu/naga/valo），现余 ~45G 空间。
+- 环境坑（本轮踩到）：共享目录 target 上 `cargo` 反复出现「假死」——`ps aux` 看不到 rustc 但 `cmd //c tasklist` 可见 rustc 正在跑（Git Bash 的 ps 对这种 MSVC 风格子进程不完整），判定进度应看 `du -sh E:/build/debug` 增长或 tasklist，不要凭 ps 判死。UNC 上写 fingerprint/out 文件仍有间歇 `os error 3/87`，换 E: 本地盘后不再出现。
+- 验证（only desktop，E:\build）：`cargo test -p rustmp --test window_overlay` 13/13、`-p rustmp-material --test nav3` 5/5、`-p examples --example story` 15/15、`cargo check -p examples --example story` 无 error、`cargo test --workspace --tests` 60 个 target 全 `test result: ok`、0 failed。

@@ -3,7 +3,7 @@
 
 use compose::foundation::{Color, Constraints};
 use compose::layout::{
-    Alignment, Arrangement, CrossAxisAlignment, DrawCmd, Modifier, NodeId, TextStyle,
+    Alignment, Arrangement, CrossAxisAlignment, DrawCmd, Modifier, NodeRef, TextStyle,
     create_root_node, dispatch_click_at, dispatch_hover_at, dispatch_hover_left, dispatch_scroll,
     draw_tree, hit_test, perform_layout, scroll_metrics,
 };
@@ -14,6 +14,7 @@ use compose::runtime::{
 };
 use compose_material::{AutoHideToolbar, VerticalScroll};
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 const TOOLBAR_H: f32 = 48.0;
@@ -28,13 +29,13 @@ fn accent_color() -> Color {
 }
 
 struct Harness {
-    root: compose::layout::NodeId,
+    root: compose::layout::NodeRef,
     hidden: MutableState<bool>,
 }
 
 fn boot() -> Harness {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let slot = std::rc::Rc::new(
         std::cell::RefCell::new(None::<MutableState<bool>>),
     );
@@ -59,7 +60,7 @@ fn boot() -> Harness {
             );
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 600.0));
     Harness {
         root,
         hidden: slot.borrow().unwrap(),
@@ -69,7 +70,7 @@ fn boot() -> Harness {
 fn pump(h: &Harness, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
-        perform_layout(h.root, Constraints::tight(400.0, 600.0));
+        perform_layout(h.root.clone(), Constraints::tight(400.0, 600.0));
     }
 }
 
@@ -122,7 +123,7 @@ fn clicking_peek_expands() {
     assert!(h.hidden.get(), "前置：应处于隐藏态");
 
     // 点 peek 细条（y ≤ PEEK_H，命中条带 Clickable）→ 展开。
-    let (target, _, _) = hit_test(h.root, 20.0, 1.0).expect("peek 细条应可命中");
+    let (target, _, _) = hit_test(h.root.clone(), 20.0, 1.0).expect("peek 细条应可命中");
     assert!(dispatch_click_at(target, 20.0, 1.0), "点击应被消费");
     assert!(!h.hidden.get(), "点击 peek 细条应展开工具条");
 
@@ -142,14 +143,14 @@ fn tolerance_hot_zone_hoverable_but_click_through() {
     assert!(h.hidden.get(), "前置：应处于隐藏态");
 
     // 容差区（PEEK_H < y < HOT_H）：可命中、可悬停展开……
-    let (target, _, _) = hit_test(h.root, 20.0, 10.0).expect("容差热区应可命中");
+    let (target, _, _) = hit_test(h.root.clone(), 20.0, 10.0).expect("容差热区应可命中");
     dispatch_hover_at(target);
     assert!(!h.hidden.get(), "悬停容差区应展开工具条");
     h.hidden.set(true);
     pump(&h, 30);
 
     // ……但点击不被消费（热区无 on_click，不拦截身后页面）。
-    let (target, _, _) = hit_test(h.root, 20.0, 10.0).unwrap();
+    let (target, _, _) = hit_test(h.root.clone(), 20.0, 10.0).unwrap();
     assert!(!dispatch_click_at(target, 20.0, 10.0), "容差区点击应穿透");
     assert!(h.hidden.get(), "点击容差区不应展开工具条");
 }
@@ -166,14 +167,14 @@ fn hover_shows_and_leave_2s_auto_hides() {
     assert!(h.hidden.get(), "前置：应处于隐藏态");
 
     // 悬停 peek 热区 → 立即展开（hover 进入即取消收回延时）
-    let (target, _, _) = hit_test(h.root, 20.0, 5.0).expect("peek 热区应可命中");
+    let (target, _, _) = hit_test(h.root.clone(), 20.0, 5.0).expect("peek 热区应可命中");
     dispatch_hover_at(target);
     assert!(!h.hidden.get(), "悬停应立即显示工具条");
     pump(&h, 15); // 展开动画
 
     // 离开 → 2 秒内保持展开，到期收回
     // （展开动画重组重建了节点，生产中宿主每帧 mouse move 会重派 hover；测试同样补派）
-    dispatch_hover_at(hit_test(h.root, 20.0, 5.0).unwrap().0);
+    dispatch_hover_at(hit_test(h.root.clone(), 20.0, 5.0).unwrap().0);
     assert!(dispatch_hover_left(), "离开事件应被消费");
     pump(&h, 100); // ~1.67s，未到期
     assert!(!h.hidden.get(), "离开 2s 内不应收回");
@@ -189,8 +190,8 @@ fn rehover_before_deadline_cancels_auto_hide() {
     h.hidden.set(true);
     pump(&h, 30);
 
-    let (target, _, _) = hit_test(h.root, 20.0, 5.0).unwrap();
-    dispatch_hover_at(target);
+    let (target, _, _) = hit_test(h.root.clone(), 20.0, 5.0).unwrap();
+    dispatch_hover_at(target.clone());
     pump(&h, 10);
 
     // 离开 1s 后重新悬停：延时取消，再过 2s 仍应保持展开
@@ -224,19 +225,19 @@ fn content_not_squashed_when_hidden() {
 
 /// 与 story 页一致的帧驱动判定：相邻帧 offset 差判方向，下滚隐藏、上滚/到顶显示。
 struct ScrollHideHarness {
-    root: NodeId,
+    root: NodeRef,
     hidden: MutableState<bool>,
     auto: MutableState<bool>,
-    list_id: Rc<Cell<Option<NodeId>>>,
+    list_id: Rc<RefCell<Option<NodeRef>>>,
 }
 
 fn boot_scroll_hide() -> ScrollHideHarness {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let slot = Rc::new(std::cell::RefCell::new(None::<(
         MutableState<bool>,
         MutableState<bool>,
-        Rc<Cell<Option<NodeId>>>,
+        Rc<RefCell<Option<NodeRef>>>,
     )>));
     let s = slot.clone();
     comp.set_content(move || {
@@ -244,7 +245,7 @@ fn boot_scroll_hide() -> ScrollHideHarness {
         MaterialTheme(ColorScheme::light(), move || {
             let hidden = remember(|| mutableStateOf(false));
             let auto = remember(|| mutableStateOf(true));
-            let list_id = remember(|| Rc::new(Cell::new(None::<NodeId>)));
+            let list_id = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
             let last_off = remember(|| Rc::new(Cell::new(0.0f32)));
             *s.borrow_mut() = Some((hidden, auto, list_id.clone()));
 
@@ -255,7 +256,7 @@ fn boot_scroll_hide() -> ScrollHideHarness {
                     if !auto.get() {
                         return;
                     }
-                    let Some(id) = list_id.get() else { return };
+                    let Some(id) = list_id.borrow().clone() else { return };
                     let Some((off, content, viewport)) = scroll_metrics(id) else { return };
                     let prev = last_off.get();
                     last_off.set(off);
@@ -284,17 +285,17 @@ fn boot_scroll_hide() -> ScrollHideHarness {
                     }
                 },
             );
-            list_id.set(Some(id));
+            *list_id.borrow_mut() = Some(id);
         });
     });
-    perform_layout(root, Constraints::tight(400.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(400.0, 600.0));
     let (hidden, auto, list_id) = slot.borrow().clone().unwrap();
-    ScrollHideHarness { root, hidden, auto, list_id }
+    ScrollHideHarness { root: root.clone(), hidden, auto, list_id }
 }
 
 fn tick(h: &ScrollHideHarness) {
     advance_frame(1.0 / 60.0);
-    perform_layout(h.root, Constraints::tight(400.0, 600.0));
+    perform_layout(h.root.clone(), Constraints::tight(400.0, 600.0));
 }
 
 #[test]
@@ -302,16 +303,17 @@ fn scrolling_down_hides_and_up_shows() {
     let h = boot_scroll_hide();
     tick(&h); // 首帧稳定：driver 记录初始 offset=0
 
-    let id = h.list_id.get().expect("滚动容器 id 应已登记");
+    let id_ref = h.list_id.borrow();
+    let id = id_ref.as_ref().expect("滚动容器 id 应已登记");
     assert!(!h.hidden.get(), "初始应显示");
 
     // 下滚：offset 增大 → 隐藏
-    assert!(dispatch_scroll(Some(id), 60.0), "滚动事件应被消费");
+    assert!(dispatch_scroll(Some(id.clone()), 60.0), "滚动事件应被消费");
     tick(&h);
     assert!(h.hidden.get(), "向下滚动应隐藏工具条");
 
     // 上滚：offset 减小 → 显示
-    assert!(dispatch_scroll(Some(id), -30.0));
+    assert!(dispatch_scroll(Some(id.clone()), -30.0));
     tick(&h);
     assert!(!h.hidden.get(), "向上滚动应显示工具条");
 }
@@ -321,19 +323,19 @@ fn at_top_forces_show_and_auto_toggle_stops_detection() {
     let h = boot_scroll_hide();
     tick(&h);
 
-    let id = h.list_id.get().unwrap();
-    dispatch_scroll(Some(id), 60.0);
+    let id = h.list_id.borrow().as_ref().unwrap().clone();
+    dispatch_scroll(Some(id.clone()), 60.0);
     tick(&h);
     assert!(h.hidden.get(), "前置：下滚已隐藏");
 
     // 回到顶部：强制显示
-    dispatch_scroll(Some(id), -60.0);
+    dispatch_scroll(Some(id.clone()), -60.0);
     tick(&h);
     assert!(!h.hidden.get(), "回到顶部应强制显示");
 
     // 关闭自动检测：下滚不再改状态
     h.auto.set(false);
-    dispatch_scroll(Some(id), 60.0);
+    dispatch_scroll(Some(id.clone()), 60.0);
     tick(&h);
     assert!(!h.hidden.get(), "关闭自动检测后下滚不应隐藏");
 }

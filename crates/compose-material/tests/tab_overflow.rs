@@ -3,7 +3,7 @@
 
 use compose::foundation::Constraints;
 use compose::layout::{
-    Modifier, NodeId, create_root_node, dispatch_click_at, hit_test, node_abs_rect, perform_layout,
+    Modifier, NodeRef, create_root_node, dispatch_click_at, hit_test, node_abs_rect, perform_layout,
     set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -14,88 +14,89 @@ const SEP_H: f32 = 9.0;
 const ITEM_H: f32 = 48.0;
 
 /// 泵若干帧：推进帧时钟（跑一次性溢出帧驱动）→ 重组 → 布局，直到溢出判定稳定。
-fn settle(root: NodeId, w: f32, h: f32, frames: usize) {
+fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(w, h));
+        perform_layout(root.clone(), Constraints::tight(w, h));
     }
 }
 
 /// 找到横向标签滚动容器（孩子数 == `n`），返回 (滚动节点, 各标签 [x, x+width], 偏移, 视口宽)。
-fn strip_geometry(n: usize) -> (NodeId, Vec<(f32, f32)>, f32, f32) {
+fn strip_geometry(n: usize) -> (NodeRef, Vec<(f32, f32)>, f32, f32) {
     with_rt_pub(|rt| {
-        let sc = (0..rt.nodes.len())
-            .find(|&i| {
-                let node = &rt.nodes[i];
+        let sc_id = rt.all_nodes()
+            .find(|node| {
+                let node = node.borrow();
                 node.scroll.as_ref().map(|s| !s.vertical).unwrap_or(false)
                     && node.children.len() == n
             })
+            .cloned()
             .expect("应有横向标签滚动容器");
-        let sc_id = NodeId(sc as u32);
-        let sn = &rt.nodes[sc];
-        let off = sn.scroll.as_ref().unwrap().offset;
-        let tabs: Vec<(f32, f32)> = sn
+        let (off, vp) = {
+            let sn = sc_id.borrow();
+            (sn.scroll.as_ref().unwrap().offset, sn.width)
+        };
+        let tabs: Vec<(f32, f32)> = sc_id.borrow()
             .children
             .iter()
             .map(|c| {
-                let t = &rt.nodes[c.index()];
+                let __t_handle = rt.node(c.id());
+                let t = __t_handle.borrow();
                 (t.x, t.x + t.width)
             })
             .collect();
-        (sc_id, tabs, off, sn.width)
+        (sc_id, tabs, off, vp)
     })
 }
 
 /// 把横向滚动容器的偏移设为 `off`（模拟用户横向滚动，使视口两侧都可能出现溢出）。
-fn set_offset(sc: NodeId, off: f32) {
+fn set_offset(sc: NodeRef, off: f32) {
     with_rt_pub(|rt| {
-        if let Some(s) = rt.nodes[sc.index()].scroll.as_mut() {
+        if let Some(s) = sc.clone().borrow_mut().scroll.as_mut() {
             s.offset = off;
         }
     });
 }
 
 /// 标签条 Row 上除滚动容器外的兄弟（即「⋮」按钮）——存在则返回其节点。
-fn more_button(scroll: NodeId) -> Option<NodeId> {
+fn more_button(scroll: NodeRef) -> Option<NodeRef> {
     with_rt_pub(|rt| {
-        let row = rt.nodes[scroll.index()].parent?;
-        rt.nodes[row.index()]
+        let row = rt.node(scroll.clone()).parent_ref()?;
+        rt.node(row.id()).borrow()
             .children
             .iter()
-            .copied()
-            .find(|c| {
-                *c != scroll && ((rt.nodes[c.index()].width - 40.0).abs() < 1.0)
-            })
+            .map(|c| c.id())
+            .find(|c| *c != scroll && ((rt.node(c.clone()).borrow().width - 40.0).abs() < 1.0))
     })
 }
 
 /// 打开后的浮层面板：竖向滚动容器，统计其 Item(高 48) / Sep(高 9) 行数。
 fn open_menu_rows() -> (usize, usize) {
     with_rt_pub(|rt| {
-        let panel = (0..rt.nodes.len())
-            .find(|&i| {
-                let node = &rt.nodes[i];
+        let panel = rt.all_nodes()
+            .find(|node| {
+                let node = node.borrow();
                 if let Some(s) = &node.scroll {
                     if !s.vertical {
                         return false;
                     }
                     // 竖向滚动容器，孩子里既有菜单项又有（可能）分隔条。
                     return node.children.iter().any(|c| {
-                        (rt.nodes[c.index()].height - ITEM_H).abs() < 1.0
+                        (rt.node(c.id()).borrow().height - ITEM_H).abs() < 1.0
                     });
                 }
                 false
             })
-            .map(|i| NodeId(i as u32));
+            .cloned();
         let panel = match panel {
             Some(p) => p,
             None => return (0, 0),
         };
         let mut items = 0usize;
         let mut seps = 0usize;
-        for c in &rt.nodes[panel.index()].children {
-            let h = rt.nodes[c.index()].height;
+        for c in &rt.node(panel).borrow().children {
+            let h = rt.node(c.id()).borrow().height;
             if (h - ITEM_H).abs() < 1.0 {
                 items += 1;
             } else if (h - SEP_H).abs() < 1.0 {
@@ -111,7 +112,7 @@ fn overflow_dropdown_lists_only_hidden_tabs_with_separator() {
     let (w, h) = (300.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let tab: MutableState<usize> = mutableStateOf(6usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -121,13 +122,13 @@ fn overflow_dropdown_lists_only_hidden_tabs_with_separator() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 60);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 60);
 
     // 横向滚动到中段，使视口左侧（已滚过）与右侧（未滚到）同时出现溢出。
     let (scroll, tabs0, _off0, vp0) = strip_geometry(12);
     set_offset(scroll, tabs0[6].0 - vp0 / 2.0);
-    settle(root, w, h, 60);
+    settle(root.clone(), w, h, 60);
 
     // 「⋮」按钮应出现（有溢出）。
     let (scroll, tabs, off, vp) = strip_geometry(12);
@@ -135,7 +136,7 @@ fn overflow_dropdown_lists_only_hidden_tabs_with_separator() {
 
     // 点 ⋮ 打开下拉。
     let (mx, my, mw, mh) = node_abs_rect(more);
-    let (target, _, _) = hit_test(root, mx + mw / 2.0, my + mh / 2.0).expect("应命中 ⋮");
+    let (target, _, _) = hit_test(root.clone(), mx + mw / 2.0, my + mh / 2.0).expect("应命中 ⋮");
     assert!(dispatch_click_at(target, mx + mw / 2.0, my + mh / 2.0));
     settle(root, w, h, 30);
 
@@ -156,7 +157,7 @@ fn clicking_overflow_item_jumps_to_a_hidden_tab() {
     let (w, h) = (300.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let tab: MutableState<usize> = mutableStateOf(6usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -166,18 +167,18 @@ fn clicking_overflow_item_jumps_to_a_hidden_tab() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 60);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 60);
     let (scroll, tabs0, _o0, vp0) = strip_geometry(12);
     set_offset(scroll, tabs0[6].0 - vp0 / 2.0);
-    settle(root, w, h, 60);
+    settle(root.clone(), w, h, 60);
 
     let (scroll, _tabs, _off, _vp) = strip_geometry(12);
     let more = more_button(scroll).expect("应有 ⋮ 按钮");
     let (mx, my, mw, mh) = node_abs_rect(more);
-    let (t, _, _) = hit_test(root, mx + mw / 2.0, my + mh / 2.0).unwrap();
+    let (t, _, _) = hit_test(root.clone(), mx + mw / 2.0, my + mh / 2.0).unwrap();
     dispatch_click_at(t, mx + mw / 2.0, my + mh / 2.0);
-    settle(root, w, h, 30);
+    settle(root.clone(), w, h, 30);
 
     // 当前隐藏标签索引集合（右段在前，顶项 = 右溢出第一个）。
     let (_sc, tabs, off, vp) = strip_geometry(12);
@@ -190,26 +191,26 @@ fn clicking_overflow_item_jumps_to_a_hidden_tab() {
 
     // 命中菜单面板首个 item（在 with_rt 借用外取绝对矩形，避免 node_abs_rect 重入借用）。
     let first_item = with_rt_pub(|rt| {
-        let panel = (0..rt.nodes.len())
-            .find(|&i| {
-                let node = &rt.nodes[i];
+        let panel = rt.all_nodes()
+            .find(|node| {
+                let node = node.borrow();
                 node.scroll.as_ref().map(|s| s.vertical).unwrap_or(false)
                     && node
                         .children
                         .iter()
-                        .any(|c| (rt.nodes[c.index()].height - ITEM_H).abs() < 1.0)
+                        .any(|c| (rt.node(c.id()).borrow().height - ITEM_H).abs() < 1.0)
             })
-            .map(|i| NodeId(i as u32))
+            .cloned()
             .expect("应有竖向菜单面板");
-        rt.nodes[panel.index()]
+        panel.clone().borrow()
             .children
             .iter()
-            .copied()
-            .find(|c| (rt.nodes[c.index()].height - ITEM_H).abs() < 1.0)
+            .map(|c| c.id())
+            .find(|c| (rt.node((*c).clone()).borrow().height - ITEM_H).abs() < 1.0)
             .unwrap()
     });
     let (ix, iy, iw, ih) = node_abs_rect(first_item);
-    let (it, _, _) = hit_test(root, ix + iw / 2.0, iy + ih / 2.0).expect("应命中菜单项");
+    let (it, _, _) = hit_test(root.clone(), ix + iw / 2.0, iy + ih / 2.0).expect("应命中菜单项");
     dispatch_click_at(it, ix + iw / 2.0, iy + ih / 2.0);
     Recomposer::recompose_pending();
 
@@ -222,7 +223,7 @@ fn no_overflow_hides_more_button() {
     let (w, h) = (800.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let tab: MutableState<usize> = mutableStateOf(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -232,7 +233,7 @@ fn no_overflow_hides_more_button() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
+    perform_layout(root.clone(), Constraints::tight(w, h));
     settle(root, w, h, 60);
 
     // 全部标签都装得下 → 不应有 ⋮ 按钮。

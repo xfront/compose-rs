@@ -14,9 +14,10 @@ use compose::foundation::Constraints;
 use compose::layout::{create_root_node, Box, perform_layout, Modifier, Row};
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    advance_frame, emit_keyed_scope, mutableStateOf, remember, Composition, MutableState,
+    advance_frame, composable_group, disposable_effect, emit_keyed_scope, key, mutableStateOf,
+    remember, state_id, Composition, MutableState,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 thread_local! {
@@ -30,7 +31,7 @@ thread_local! {
 #[test]
 fn remember_identities_stable_across_child_scope_interleave() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
 
     let seen_tab = Rc::new(Cell::new(usize::MAX));
     let seen_tab2 = Rc::new(Cell::new(usize::MAX));
@@ -124,7 +125,7 @@ fn remember_identities_stable_across_child_scope_interleave() {
 #[test]
 fn keyed_scope_resets_remember_when_branch_changes() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
 
     comp.set_content(move || {
         let page = remember(|| mutableStateOf(0usize));
@@ -161,5 +162,103 @@ fn keyed_scope_resets_remember_when_branch_changes() {
     KEYED_PAGE.with(|c| c.get().unwrap().set(1));
     advance_frame(1.0 / 60.0);
     assert_eq!(KEYED_SEEN.with(|c| c.get()), 0, "往返切换后状态仍应独立");
+    let _ = &comp;
+}
+
+thread_local! {
+    static GROUP_SHOW: Cell<Option<MutableState<bool>>> = const { Cell::new(None) };
+    static GROUP_A: Cell<Option<MutableState<usize>>> = const { Cell::new(None) };
+    static GROUP_B: Cell<Option<MutableState<usize>>> = const { Cell::new(None) };
+    static GROUP_CLEANUPS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[test]
+fn conditional_key_groups_dispose_and_recreate_forgotten_state() {
+    let root = create_root_node(compose::layout::Alignment::TopStart);
+    let comp = Composition::new(root);
+    comp.set_content(move || {
+        let show = remember(|| mutableStateOf(true));
+        GROUP_SHOW.with(|slot| slot.set(Some(show)));
+        if show.get() {
+            key(11, move || {
+                composable_group(move || {
+                    let state = remember(|| mutableStateOf(0usize));
+                    GROUP_A.with(|slot| slot.set(Some(state)));
+                    let _ = state.get();
+                });
+                disposable_effect(0).on_dispose(|| {
+                    GROUP_CLEANUPS.with(|count| count.set(count.get() + 1));
+                });
+            });
+        } else {
+            key(22, move || {
+                let state = remember(|| mutableStateOf(0usize));
+                GROUP_B.with(|slot| slot.set(Some(state)));
+                let _ = state.get();
+            });
+        }
+    });
+
+    GROUP_A.with(|slot| slot.get().unwrap().set(9));
+    advance_frame(1.0 / 60.0);
+    assert_eq!(GROUP_A.with(|slot| slot.get().unwrap().get()), 9);
+    let old_a = GROUP_A.with(|slot| slot.get().unwrap());
+
+    GROUP_SHOW.with(|slot| slot.get().unwrap().set(false));
+    advance_frame(1.0 / 60.0);
+    assert_eq!(GROUP_CLEANUPS.with(|count| count.get()), 1);
+    assert_eq!(GROUP_B.with(|slot| slot.get().unwrap().get()), 0);
+
+    GROUP_SHOW.with(|slot| slot.get().unwrap().set(true));
+    advance_frame(1.0 / 60.0);
+    let new_a = GROUP_A.with(|slot| slot.get().unwrap());
+    assert_eq!(new_a.get(), 0, "被移除的 key group 再次进入时必须重新初始化");
+    assert_ne!(state_id(old_a), state_id(new_a));
+}
+
+thread_local! {
+    static KEY_ORDER: Cell<Option<MutableState<Vec<u64>>>> = const { Cell::new(None) };
+}
+
+#[test]
+fn explicit_keys_reorder_child_scopes_without_swapping_remember_state() {
+    use std::collections::HashMap;
+
+    let root = create_root_node(compose::layout::Alignment::TopStart);
+    let comp = Composition::new(root);
+    let states = Rc::new(RefCell::new(HashMap::<u64, MutableState<usize>>::new()));
+    let captured = states.clone();
+    comp.set_content(move || {
+        let order = remember(|| mutableStateOf(vec![1u64, 2]));
+        KEY_ORDER.with(|slot| slot.set(Some(order)));
+        for id in order.read_clone() {
+            let states = captured.clone();
+            emit_keyed_scope(id, move || {
+                let state = remember(|| mutableStateOf((id * 10) as usize));
+                states.borrow_mut().insert(id, state);
+                let _ = state.get();
+            });
+        }
+    });
+
+    let before: HashMap<u64, u32> = states
+        .borrow()
+        .iter()
+        .map(|(&id, &state)| (id, state_id(state)))
+        .collect();
+    states.borrow().get(&1).unwrap().set(41);
+    states.borrow().get(&2).unwrap().set(42);
+
+    KEY_ORDER.with(|slot| slot.get().unwrap().set(vec![2, 1]));
+    advance_frame(1.0 / 60.0);
+
+    let after: HashMap<u64, u32> = states
+        .borrow()
+        .iter()
+        .map(|(&id, &state)| (id, state_id(state)))
+        .collect();
+    assert_eq!(before, after, "显式 key 重排不能重建或互换子作用域");
+    assert_eq!(states.borrow().get(&1).unwrap().get(), 41);
+    assert_eq!(states.borrow().get(&2).unwrap().get(), 42);
     let _ = &comp;
 }

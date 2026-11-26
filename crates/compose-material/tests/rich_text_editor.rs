@@ -93,7 +93,7 @@ fn handle_undo_redo_across_set_html() {
     let cap: Rc<RefCell<Option<RichTextEditorHandle>>> = Rc::new(RefCell::new(None));
     let cap2 = cap.clone();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         let cap_inner = cap2.clone();
         MaterialTheme(ColorScheme::light(), move || {
@@ -125,7 +125,7 @@ fn handle_undo_redo_across_set_html() {
 fn build_and_render_editor_tree() {
     // 确保 RichTextEditor 能正常组合并产出绘制命令（不 panic）。
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let h = RichTextEditor(Modifier::new().fill_max_width().height(300.0));
@@ -135,7 +135,7 @@ fn build_and_render_editor_tree() {
             );
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     let _cmds = compose::layout::draw_tree(root);
     assert!(!_cmds.is_empty(), "编辑器应产生绘制命令");
 }
@@ -148,7 +148,7 @@ fn dragging_editor_body_selects_text() {
     let cap: Rc<RefCell<Option<RichTextEditorHandle>>> = Rc::new(RefCell::new(None));
     let cap2 = cap.clone();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         let cap_inner = cap2.clone();
         MaterialTheme(ColorScheme::light(), move || {
@@ -157,9 +157,9 @@ fn dragging_editor_body_selects_text() {
             cap_inner.borrow_mut().replace(h.clone());
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     // draw_editor 会在绘制期重建 layout 命中缓存（st.layout），点击定位依赖它。
-    let _ = compose::layout::draw_tree(root);
+    let _ = compose::layout::draw_tree(root.clone());
     let ed = cap.borrow().as_ref().unwrap().ed.clone();
 
     // 编辑区（工具栏之下）按下起点。
@@ -191,14 +191,14 @@ fn dragging_editor_body_selects_text() {
 #[test]
 fn clicking_editor_body_outside_composition_does_not_panic() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let h = RichTextEditor(Modifier::new().fill_max_width().height(300.0));
             h.set_html("<p>hello</p>");
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     // 工具栏之下的编辑区：命中其（或子）节点后沿祖先链找到编辑区 on_click。
     let (x, y) = (60.0, 80.0);
     let hit = hit_test(root, x, y).expect("应命中编辑器区域");
@@ -210,7 +210,7 @@ fn clicking_editor_body_outside_composition_does_not_panic() {
 #[test]
 fn theme_colors_outside_composition_uses_global_mirror() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(|| {
         MaterialTheme(ColorScheme::dark(), || {});
     });

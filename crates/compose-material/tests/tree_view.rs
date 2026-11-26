@@ -5,34 +5,35 @@
 
 use compose::foundation::Constraints;
 use compose::layout::{
-    Alignment, Modifier, NodeId, create_root_node, perform_layout, set_viewport,
+    Alignment, Modifier, NodeRef, create_root_node, perform_layout, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, with_rt_pub};
 use compose_material::{OverlayHost, TreeView, TreeNode};
 
-fn settle(root: NodeId, w: f32, h: f32, frames: usize) {
+fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
     for _ in 0..frames {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(w, h));
+        perform_layout(root.clone(), Constraints::tight(w, h));
     }
 }
 
-fn abs_rect(id: NodeId) -> (f32, f32, f32, f32) {
+fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
     with_rt_pub(|rt| {
         let mut chain = Vec::new();
-        let mut cur = Some(id);
+        let mut cur = Some(id.clone());
         while let Some(n) = cur {
-            chain.push(n);
-            cur = rt.nodes[n.index()].parent;
+            chain.push(n.clone());
+            cur = n.clone().parent_ref().map(|p| p.id());
         }
         chain.reverse();
         let mut x = 0.0f32;
         let mut y = 0.0f32;
         for i in 0..chain.len() {
             if i > 0 {
-                let p = &rt.nodes[chain[i - 1].index()];
+                let __node_h_1127_h = chain[i - 1].clone();
+                let p = __node_h_1127_h.borrow();
                 if let Some(s) = p.scroll.as_ref() {
                     if s.vertical {
                         y -= s.offset;
@@ -41,22 +42,24 @@ fn abs_rect(id: NodeId) -> (f32, f32, f32, f32) {
                     }
                 }
             }
-            let n = &rt.nodes[chain[i].index()];
+            let __node_h_1136_h = chain[i].clone();
+            let n = __node_h_1136_h.borrow();
             x += n.x;
             y += n.y;
         }
-        let n = &rt.nodes[id.index()];
+        let __node_h_1140_h = id.clone();
+        let n = __node_h_1140_h.borrow();
         (x, y, n.width, n.height)
     })
 }
 
 /// 行节点：带 `on_click`（点击选中/展开）但**不是** focusable 容器（无 `key_handler`）。
-fn tree_rows() -> Vec<NodeId> {
+fn tree_rows() -> Vec<NodeRef> {
     with_rt_pub(|rt| {
         let mut out = Vec::new();
-        for (i, n) in rt.nodes.iter().enumerate() {
-            if n.on_click.is_some() && n.key_handler.is_none() {
-                out.push(NodeId(i as u32));
+        for n in rt.all_nodes() {
+            if n.borrow().on_click.is_some() && n.borrow().key_handler.is_none() {
+                out.push(n.clone());
             }
         }
         out
@@ -77,11 +80,11 @@ fn make_tree() -> Vec<TreeNode> {
     ]
 }
 
-fn boot_tree(expanded: Vec<String>) -> NodeId {
+fn boot_tree(expanded: Vec<String>) -> NodeRef {
     let (w, h) = (400.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let exp: MutableState<Vec<String>> = mutableStateOf(expanded);
     let sel: MutableState<String> = mutableStateOf(String::new());
     comp.set_content(move || {
@@ -95,8 +98,8 @@ fn boot_tree(expanded: Vec<String>) -> NodeId {
             });
         });
     });
-    perform_layout(root, Constraints::tight(w, h));
-    settle(root, w, h, 6);
+    perform_layout(root.clone(), Constraints::tight(w, h));
+    settle(root.clone(), w, h, 6);
     std::mem::forget(comp);
     root
 }
@@ -106,13 +109,13 @@ fn assert_no_overlap(expected: usize) {
     let mut rows = tree_rows();
     assert_eq!(rows.len(), expected, "可见行数量");
     rows.sort_by(|a, b| {
-        let (_, ya, _, _) = abs_rect(*a);
-        let (_, yb, _, _) = abs_rect(*b);
+        let (_, ya, _, _) = abs_rect(a.clone());
+        let (_, yb, _, _) = abs_rect(b.clone());
         ya.partial_cmp(&yb).unwrap()
     });
     for w in rows.windows(2) {
-        let (_, y0, _, h0) = abs_rect(w[0]);
-        let (_, y1, _, _) = abs_rect(w[1]);
+        let (_, y0, _, h0) = abs_rect(w[0].clone());
+        let (_, y1, _, _) = abs_rect(w[1].clone());
         assert!(
             y1 >= y0 + h0 - 0.5,
             "TreeView 行不应重叠：上一行底 {:.1} 下一行顶 {:.1}",

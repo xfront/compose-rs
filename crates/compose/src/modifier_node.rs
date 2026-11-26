@@ -4,7 +4,7 @@
 //! 每个 `ModifierNodeElement.create()` 产生一个 `Modifier.Node`，重组时 `update()`
 //! 就地更新、`detach()` 时释放。本工程零 `Rc`/`unsafe`，故节点存中央 arena
 //! （`MODIFIER_NODES`，句柄 `ModifierNodeId`），`Modifier` 链通过 `ModElem::Node`
-//! 持有句柄——与 `NodeId` / `ScopeId` 的 arena 模型一致。
+//! 持有句柄——与 `NodeRef` / `ScopeId` 的 arena 模型一致。
 //!
 //! 节点按 `kind()` 参与阶段：
 //! - `Measure`：在 `apply_measure_mods` 中按链序收紧/放宽 `Constraints`；

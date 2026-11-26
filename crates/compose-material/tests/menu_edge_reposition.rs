@@ -17,7 +17,7 @@ const KEY: u64 = 0x5C0A_2200;
 fn right_edge_dropdown_is_shifted_into_view() {
     set_viewport(900.0, 600.0);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -34,21 +34,19 @@ fn right_edge_dropdown_is_shifted_into_view() {
             });
         });
     });
-    perform_layout(root, Constraints::tight(900.0, 600.0));
+    perform_layout(root.clone(), Constraints::tight(900.0, 600.0));
     for _ in 0..40 {
         advance_frame(1.0 / 60.0);
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::tight(900.0, 600.0));
+        perform_layout(root.clone(), Constraints::tight(900.0, 600.0));
     }
 
     let vw = viewport_size().0;
     // 找到浮层面板（滚动容器）节点，取其绝对矩形。
     let panel = with_rt_pub(|rt| {
-        rt.nodes
-            .iter()
-            .enumerate()
-            .find(|(_, n)| n.scroll.as_ref().map(|s| s.vertical).unwrap_or(false))
-            .map(|(i, _)| compose::layout::NodeId(i as u32))
+        rt.all_nodes()
+            .find(|n| n.borrow().scroll.as_ref().map(|s| s.vertical).unwrap_or(false))
+            .cloned()
     })
     .expect("应存在滚动面板节点");
 

@@ -10,9 +10,9 @@ use compose::runtime::{Composer, Composition, with_rt_pub};
 use compose::layout::Modifier;
 use compose_material::{GroupBox, Text};
 
-fn setup() -> compose::layout::NodeId {
+fn setup() -> compose::layout::NodeRef {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             GroupBox("Personal Info", Modifier::new(), || {
@@ -20,25 +20,29 @@ fn setup() -> compose::layout::NodeId {
             });
         });
     });
-    perform_layout(root, Constraints::loose(800.0, 600.0));
+    perform_layout(root.clone(), Constraints::loose(800.0, 600.0));
     root
 }
 
 /// 返回 (标题 y/h/x, 内容盒 y/x, 外层 y)。
-fn probe(root: compose::layout::NodeId) -> (f32, f32, f32, f32, f32, f32) {
+fn probe(root: compose::layout::NodeRef) -> (f32, f32, f32, f32, f32, f32) {
     with_rt_pub(|rt| {
         // root 下可能存在 MaterialTheme 等单链包装节点：沿单孩子链下探，
         // 直到找到 GroupBox 外层 Box（内容盒 + 标题 ≥2 个孩子）。
         let mut cur = root;
-        while rt.nodes[cur.index()].children.len() == 1 {
-            cur = rt.nodes[cur.index()].children[0];
+        while rt.node(cur.clone()).borrow().children.len() == 1 {
+            cur = rt.node(cur).borrow().children[0].id();
         }
-        let kids = &rt.nodes[cur.index()].children;
+        let __kids_handle = rt.node(cur.clone());
+        let kids = __kids_handle.borrow().children.clone();
         assert!(kids.len() >= 2, "GroupBox 应有内容盒与标题两个孩子");
         // 组合顺序：先内容盒，后标题（标题覆盖在边框线之上）
-        let content_box = &rt.nodes[kids[0].index()];
-        let title = &rt.nodes[kids[kids.len() - 1].index()];
-        let outer = &rt.nodes[cur.index()];
+        let __content_handle = rt.node(kids[0].id());
+        let content_box = __content_handle.borrow();
+        let __title_handle = rt.node(kids[kids.len() - 1].id());
+        let title = __title_handle.borrow();
+        let __node_h_1025_h = cur.clone();
+        let outer = __node_h_1025_h.borrow();
         (
             title.y,
             title.height,
@@ -83,15 +87,18 @@ fn groupbox_title_aligns_with_content_padding() {
 fn groupbox_reserves_space_above_for_title() {
     let root = setup();
     // 外层（含 padding_top 半行）应高于内容盒：上沿预留标题上半。
-    let (ty, th, _, box_y, box_x, outer_y) = probe(root);
+    let (ty, th, _, box_y, box_x, outer_y) = probe(root.clone());
     let (outer_h, box_h) = with_rt_pub(|rt| {
         let mut cur = root;
-        while rt.nodes[cur.index()].children.len() == 1 {
-            cur = rt.nodes[cur.index()].children[0];
+        while rt.node(cur.clone()).borrow().children.len() == 1 {
+            cur = rt.node(cur).borrow().children[0].id();
         }
-        let kids = &rt.nodes[cur.index()].children;
-        let outer = &rt.nodes[cur.index()];
-        let cb = &rt.nodes[kids[0].index()];
+        let __kids_handle = rt.node(cur.clone());
+        let kids = __kids_handle.borrow().children.clone();
+        let __node_h_1078_h = cur.clone();
+        let outer = __node_h_1078_h.borrow();
+        let __cb_handle = rt.node(kids[0].id());
+        let cb = __cb_handle.borrow();
         (outer.height, cb.height)
     });
     assert!(

@@ -10,7 +10,7 @@ use compose_material::{
 
 fn grouped_bar() -> Vec<DrawCmd> {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             Chart(
@@ -34,7 +34,7 @@ fn grouped_bar() -> Vec<DrawCmd> {
             );
         });
     });
-    perform_layout(root, Constraints::tight(600.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(600.0, 300.0));
     draw_tree(root)
 }
 
@@ -78,7 +78,7 @@ fn dump_grouped_bar() {
 
 fn sankey() -> Vec<DrawCmd> {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             Chart(
@@ -125,7 +125,7 @@ fn sankey() -> Vec<DrawCmd> {
             );
         });
     });
-    perform_layout(root, Constraints::tight(600.0, 320.0));
+    perform_layout(root.clone(), Constraints::tight(600.0, 320.0));
     draw_tree(root)
 }
 

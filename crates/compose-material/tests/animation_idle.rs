@@ -11,7 +11,7 @@ use std::rc::Rc;
 use compose::animation::{animations_active, running_animations};
 use compose::foundation::Constraints;
 use compose::layout::{
-    Alignment, Box, Modifier, NodeId, TextStyle, create_root_node, dispatch_pull_down, draw_tree,
+    Alignment, Box, Modifier, NodeRef, TextStyle, create_root_node, dispatch_pull_down, draw_tree,
     hit_test, perform_layout, pull_end_global, pull_move_global,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -47,7 +47,7 @@ fn probe(n: u32) -> Vec<bool> {
 fn shared_axis_entrance_stops_recomposing() {
     let runs = Rc::new(Cell::new(0u32));
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let runs_c = runs.clone();
     comp.set_content(move || {
         let runs_c = runs_c.clone();
@@ -104,9 +104,9 @@ fn crossfade_driver_is_registered_once_and_removed_on_unmount() {
     );
 }
 
-fn compose_root(show: MutableState<bool>) -> NodeId {
+fn compose_root(show: MutableState<bool>) -> NodeRef {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             // if 在 Box 之外：分支关闭时 Box 的子作用域被销毁，
@@ -133,7 +133,7 @@ fn compose_root(show: MutableState<bool>) -> NodeId {
 fn draw_phase_widgets_repaint_without_recomposing_caller() {
     let runs = Rc::new(Cell::new(0u32));
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     let runs_c = runs.clone();
     comp.set_content(move || {
         let runs_c = runs_c.clone();
@@ -143,14 +143,14 @@ fn draw_phase_widgets_repaint_without_recomposing_caller() {
             Spinner(24.0, Modifier::new());
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
     assert_eq!(runs.get(), 1);
     assert_eq!(frame_driver_count(), 2, "两个不确定态控件各注册一条帧驱动");
-    let before = format!("{:?}", draw_tree(root));
+    let before = format!("{:?}", draw_tree(root.clone()));
 
     let act = probe(24); // ~0.4s
     assert!(act.iter().all(|b| *b), "不确定态应持续请求续帧：{act:?}");
-    perform_layout(root, Constraints::tight(300.0, 300.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
     let after = format!("{:?}", draw_tree(root));
     assert_ne!(before, after, "相位推进应落到绘制命令（呼吸/旋转可见）");
     assert_eq!(
@@ -165,7 +165,7 @@ fn draw_phase_widgets_repaint_without_recomposing_caller() {
 #[test]
 fn determinate_progress_never_requests_frames() {
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             LinearProgress(Some(0.5), Modifier::new().fill_max_width());
@@ -182,7 +182,7 @@ fn determinate_progress_never_requests_frames() {
 fn pull_to_refresh_spinner_rotates_in_draw_phase() {
     let refreshing = mutableStateOf(false);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             PullToRefresh(
@@ -193,9 +193,9 @@ fn pull_to_refresh_spinner_rotates_in_draw_phase() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 400.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
 
-    let (target, _, _) = hit_test(root, 10.0, 10.0).expect("应命中列表节点");
+    let (target, _, _) = hit_test(root.clone(), 10.0, 10.0).expect("应命中列表节点");
     assert!(dispatch_pull_down(target, 10.0));
     assert!(
         pull_move_global(200.0),
@@ -210,11 +210,11 @@ fn pull_to_refresh_spinner_rotates_in_draw_phase() {
     );
 
     frames(2);
-    perform_layout(root, Constraints::tight(300.0, 400.0));
-    let a = format!("{:?}", draw_tree(root));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let a = format!("{:?}", draw_tree(root.clone()));
     frames(8);
     assert!(probe(1)[0], "刷新态应持续请求续帧（旋转）");
-    perform_layout(root, Constraints::tight(300.0, 400.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
     let b = format!("{:?}", draw_tree(root));
     assert_ne!(a, b, "刷新中的旋转弧应逐帧变化");
 
@@ -231,7 +231,7 @@ fn pull_to_refresh_spinner_rotates_in_draw_phase() {
 fn pull_to_refresh_collapses_and_sleeps() {
     let refreshing = mutableStateOf(false);
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             PullToRefresh(
@@ -245,7 +245,7 @@ fn pull_to_refresh_collapses_and_sleeps() {
             );
         });
     });
-    perform_layout(root, Constraints::tight(300.0, 400.0));
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
 
     let (target, _, _) = hit_test(root, 10.0, 10.0).expect("应命中列表节点");
     assert!(dispatch_pull_down(target, 10.0));

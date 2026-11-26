@@ -2,7 +2,7 @@
 
 use compose::layout::{
     Column, create_root_node, dispatch_click, dispatch_click_at, hit_test, Alignment, Arrangement,
-    CrossAxisAlignment, Modifier, NodeId, TextStyle,
+    CrossAxisAlignment, Modifier, NodeRef, TextStyle,
 };
 use compose::prelude::*;
 use compose_material::{Button, Text};
@@ -25,17 +25,17 @@ fn reset() {
     RUN_LOG.with(|l| l.borrow_mut().clear());
 }
 
-fn find_clickables(rt: &RuntimeData, id: NodeId, out: &mut Vec<NodeId>) {
-    if rt.nodes[id.index()].on_click.is_some() {
-        out.push(id);
+fn find_clickables(rt: &RuntimeData, id: NodeRef, out: &mut Vec<NodeRef>) {
+    if id.clone().borrow().on_click.is_some() {
+        out.push(id.clone());
     }
-    let ch = rt.nodes[id.index()].children.clone();
+    let ch: Vec<NodeRef> = rt.node(id).borrow().children.iter().map(|c| c.id()).collect();
     for c in ch {
         find_clickables(rt, c, out);
     }
 }
 
-fn clickables(root: NodeId) -> Vec<NodeId> {
+fn clickables(root: NodeRef) -> Vec<NodeRef> {
     with_runtime(|rt| {
         let mut v = Vec::new();
         find_clickables(rt, root, &mut v);
@@ -48,7 +48,7 @@ fn clickables(root: NodeId) -> Vec<NodeId> {
 fn targeted_recomposition_and_remember_stability() {
     reset();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
 
     let count = mutableStateOf(0i32);
     let count2 = count;
@@ -78,18 +78,46 @@ fn targeted_recomposition_and_remember_stability() {
     assert_eq!(logged(), vec!["label:0"]);
 
     // 点击 → 定向重组：只有 label 作用域重跑
-    let btns = clickables(root);
+    let btns = clickables(root.clone());
     assert_eq!(btns.len(), 1);
-    dispatch_click(btns[0]);
+    dispatch_click(btns[0].clone());
     Recomposer::recompose_pending();
     assert_eq!(logged(), vec!["label:0", "label:1"]);
 
     // remember 身份：节点句柄跨重组稳定（这里通过再次点击仍工作验证）
     let btns2 = clickables(root);
     assert_eq!(btns2.len(), 1);
-    dispatch_click(btns2[0]);
+    dispatch_click(btns2[0].clone());
     Recomposer::recompose_pending();
     assert_eq!(logged().last().unwrap(), "label:2");
+}
+
+#[test]
+fn pending_parent_and_child_recompose_each_once() {
+    reset();
+    let root = create_root_node(Alignment::TopStart);
+    let comp = Composition::new(root);
+    let trigger = mutableStateOf(0u32);
+    let parent_trigger = trigger;
+    let child_trigger = trigger;
+
+    comp.set_content(move || {
+        parent_trigger.get();
+        log("parent");
+        compose::runtime::emit_scope(move || {
+            child_trigger.get();
+            log("child");
+        });
+    });
+    assert_eq!(logged(), vec!["parent", "child"]);
+
+    trigger.set(1);
+    Recomposer::recompose_pending();
+    assert_eq!(
+        logged(),
+        vec!["parent", "child", "parent", "child"],
+        "父作用域重组已经执行子作用域时，同一批次的子作用域不能再次执行"
+    );
 }
 
 /// remember 槽位身份：重组后返回同一 state。
@@ -159,7 +187,7 @@ fn derived_state_recomputes() {
 fn hit_test_and_click_dispatch() {
     reset();
     let root = create_root_node(Alignment::TopStart);
-    let comp = Composition::new(root);
+    let comp = Composition::new(root.clone());
 
     thread_local! {
         static CLICKED: Cell<u32> = const { Cell::new(0) };
@@ -181,10 +209,10 @@ fn hit_test_and_click_dispatch() {
     });
 
     // 布局：先 measure（窗口 300x300）
-    compose::layout::perform_layout(root, Constraints::tight(300.0, 300.0));
+    compose::layout::perform_layout(root.clone(), Constraints::tight(300.0, 300.0));
 
     // 点击 (10, 10)（在按钮区域内）
-    let hit = hit_test(root, 10.0, 10.0);
+    let hit = hit_test(root.clone(), 10.0, 10.0);
     assert!(hit.is_some(), "should hit something at (10,10)");
     let (target, lx, ly) = hit.unwrap();
     dispatch_click_at(target, lx, ly);

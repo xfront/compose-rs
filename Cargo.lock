@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "examples"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "rustmp",
@@ -949,12 +949,23 @@ dependencies = [
  "byteorder-lite",
  "color_quant",
  "gif",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -1750,12 +1761,6 @@ dependencies = [
 
 [[package]]
 name = "pollster"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
-
-[[package]]
-name = "pollster"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc6355899e1c9462875b6757c79f3caa011a1fdae12bbb1a2e72dd1f234f8336"
@@ -1927,33 +1932,6 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rfd"
-version = "0.17.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20dafead71c16a34e1ff357ddefc8afc11e7d51d6d2b9fbd07eaa48e3e540220"
-dependencies = [
- "block2 0.6.2",
- "dispatch2",
- "js-sys",
- "libc",
- "log",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "percent-encoding",
- "pollster 0.4.0",
- "raw-window-handle",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "web-sys",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rfd"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4b9d4857b10297ffb0f64cae711e983a7aeaee561848d56d429d3858bd8ed93"
@@ -1969,7 +1947,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers 0.3.2",
  "percent-encoding",
- "pollster 1.0.1",
+ "pollster",
  "raw-window-handle",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2029,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "android-activity",
  "arboard",
@@ -2037,9 +2015,9 @@ dependencies = [
  "console_error_panic_hook",
  "log",
  "ndk",
- "pollster 1.0.1",
+ "pollster",
  "raw-window-handle",
- "rfd 0.18.0",
+ "rfd",
  "rustmp-material",
  "tokio",
  "valo",
@@ -2052,10 +2030,9 @@ dependencies = [
 
 [[package]]
 name = "rustmp-material"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
- "rfd 0.17.2",
  "rustmp",
 ]
 
@@ -2479,9 +2456,9 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "valo"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1977642b87099c761f65b7d571a08508de2606f59456fea6d7aa281e9958259"
+checksum = "0f8ece771f22d2abdde59e8f299e056c6f34cbc4931cf93bca96379664698c36"
 dependencies = [
  "futures-channel",
  "objc2 0.6.5",
@@ -2497,9 +2474,9 @@ dependencies = [
 
 [[package]]
 name = "valo-dl"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8976e92320be0b247a00f784cf0f77b6678ab67afc859a17c1f5ea835c41963a"
+checksum = "be891fbd446d9478a3f430c181ca274b45e59fba02c4430a13d460de1ae51dc0"
 dependencies = [
  "naga",
  "valo-geometry",
@@ -2509,9 +2486,9 @@ dependencies = [
 
 [[package]]
 name = "valo-geometry"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45a27191288737f04f20295146a0d5e11ae08e79a2c7d0ff3bda997a7ab62343"
+checksum = "aba63a0c101924b103937bcfac8abf22bbfa2343aa84f7f23dcfe39d057dea93"
 dependencies = [
  "glam",
  "valo-pathops",
@@ -2519,9 +2496,9 @@ dependencies = [
 
 [[package]]
 name = "valo-paragraph"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18ab031d022851cf64c8caf3fdd0e1e5fb6047ae9bd04cdc65c13bd78e7ab594"
+checksum = "6de8fc5d149bad06d3db5e089a7c34943a505654f50fb33f365ada9d95ae1026"
 dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
@@ -2533,15 +2510,15 @@ dependencies = [
 
 [[package]]
 name = "valo-pathops"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1cbf8542bff956a2562310ccb680d5893956ec2a1812e34f788d7136ce58f900"
+checksum = "b6c6851f102493f920c73cba96699a441d925418e3d3895663aa52d809c559f6"
 
 [[package]]
 name = "valo-renderer"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "852e261167ada7fa89248d4f3895563bd25464df958c9bb0eb88781576e95fa3"
+checksum = "de3ad545c3a702e7db76eae94b97c0f79638e150cfc9e3bf10332b99770cf9cb"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -2557,9 +2534,9 @@ dependencies = [
 
 [[package]]
 name = "valo-text"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0f57b3946d085862520398822059585f71414e17052c0c9813b66fd41121a67"
+checksum = "2574f69fc39f02996f97aef0e45db81dec3f762982a4697831e83cde67b515d8"
 dependencies = [
  "harfrust",
  "skrifa 0.42.1",
@@ -2874,9 +2851,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-wasm"
-version = "30.0.1"
+version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d260ca2ca8adc654f513a869bf3cac0b47f5b8d3f87803d6942015f8de597aae"
+checksum = "b20f43aeb9962d05e61e3ccb717e2e27ba1b04e979d4ca7e361384f8ee03db56"
 dependencies = [
  "wgpu-hal",
 ]

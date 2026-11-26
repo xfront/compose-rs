@@ -6,7 +6,7 @@ use crate::prelude::*;
 thread_local! {
     /// 顶部菜单栏各标签的锚点节点（按 `MENUS` 下标）：`menu_bar` 每次组合刷新，
     /// `dropdown_overlay` 据此把库的 `menu_panel` 钉在当前打开菜单标签正下方。
-    pub(crate) static MENU_ANCHORS: std::cell::RefCell<Vec<compose::layout::NodeId>> =
+    pub(crate) static MENU_ANCHORS: std::cell::RefCell<Vec<compose::layout::NodeRef>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// 当前 Snackbar 宿主句柄（`story_shell` 创建后写入）：`render` 统一为 `fn()`
     /// 签名，个别需要宿主的页（如 `d_snackbar`）从这里取同一句柄。
