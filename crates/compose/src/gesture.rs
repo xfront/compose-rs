@@ -2,8 +2,9 @@
 //!
 //! Compose 的 `Modifier.pointerInput(key) { detectTapGestures { ... } }` 把指针事件流
 //! 暴露给挂在该节点上的协程作用域，检测器用 `awaitPointerEvent` 消费事件。
-//! 本工程零 `Rc`/`unsafe`，故采用同步状态机：节点上挂一个 `PointerInputHandler`
-//! （`FnMut(PointerEvent)`），由分发入口把 Down/Move/Up/Cancel 喂给沿祖先链注册的处理器。
+//! 本工程无 `Arc`/`unsafe`，故采用同步状态机：节点上挂一个 `PointerInputHandler`
+//! （`FnMut(PointerEvent)`），由分发入口把 Down/Move/Up/Cancel 喂给沿祖先链注册的处理器；
+//! 注册表 / 捕获 / 按压起点均存于当前 `RuntimeData`，不再跨窗口共享线程全局。
 //!
 //! 提供的检测器：
 //! - [`detect_tap_gestures`]：tap / doubleTap / longPress（带 tap slop 与超时）
@@ -11,7 +12,6 @@
 //!
 //! 时间由 `now_nanos()` 注入（测试可确定性驱动），与 Compose 的 `MonotonicFrameClock` 对应。
 
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -60,23 +60,35 @@ pub fn now_nanos() -> u64 {
 /// 节点上的指针输入处理器（由 `Modifier.pointerInput` 注册）。
 pub type PointerInputHandler = Box<dyn FnMut(PointerEvent)>;
 
-thread_local! {
-    /// 各节点的 pointerInput 处理器（按**稳定身份** NodeKey 索引；
-    /// NodeRef 是 arena 下标，重组即复用，绝不能作为长期 key）。
-    static HANDLERS: RefCell<Vec<(NodeKey, PointerInputHandler)>> = const { RefCell::new(Vec::new()) };
+/// pointerInput 的运行时状态：随 RuntimeData 存活，关窗/重建运行时一并释放，
+/// 不再是跨窗口共享的线程全局。
+pub(crate) struct GestureState {
+    /// 各节点的 pointerInput 处理器（按稳定身份 NodeKey 索引）。
+    pub(crate) handlers: Vec<(NodeKey, PointerInputHandler)>,
     /// 仍处于活动状态的 handler；take-put 执行期间注销不能被恢复操作复活。
-    static HANDLER_ACTIVE: RefCell<HashSet<NodeKey>> = RefCell::new(HashSet::new());
+    pub(crate) active: HashSet<NodeKey>,
     /// 当前指针捕获：Press 后固定目标，Move/Release/Cancel 不再按抬起位置重新路由。
-    static CAPTURE: RefCell<Option<PointerCapture>> = const { RefCell::new(None) };
+    pub(crate) capture: Option<PointerCapture>,
     /// 每个检测器实例的按压起点（按稳定身份）。
-    static STARTS: RefCell<Vec<(NodeKey, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    pub(crate) starts: Vec<(NodeKey, f32, f32)>,
 }
 
-struct PointerCapture {
-    key: NodeKey,
-    node: crate::layout::NodeRef,
-    start_x: f32,
-    start_y: f32,
+impl Default for GestureState {
+    fn default() -> Self {
+        Self {
+            handlers: Vec::new(),
+            active: HashSet::new(),
+            capture: None,
+            starts: Vec::new(),
+        }
+    }
+}
+
+pub(crate) struct PointerCapture {
+    pub(crate) key: NodeKey,
+    pub(crate) node: crate::layout::NodeRef,
+    pub(crate) start_x: f32,
+    pub(crate) start_y: f32,
 }
 
 use crate::layout::NodeKey;
@@ -95,16 +107,13 @@ fn live_node(key: NodeKey, fallback: crate::layout::NodeRef) -> crate::layout::N
 /// 在节点上注册 pointerInput 处理器（组合期调用；同节点重复注册覆盖）。
 pub fn register(node: crate::layout::NodeRef, handler: PointerInputHandler) {
     let key = key_of(node);
-    HANDLERS.with(|h| {
-        let mut h = h.borrow_mut();
-        if let Some(slot) = h.iter_mut().find(|(k, _)| *k == key) {
+    crate::runtime::with_rt_pub(|rt| {
+        if let Some(slot) = rt.gesture.handlers.iter_mut().find(|(k, _)| *k == key) {
             slot.1 = handler;
         } else {
-            h.push((key, handler));
+            rt.gesture.handlers.push((key, handler));
         }
-    });
-    HANDLER_ACTIVE.with(|active| {
-        active.borrow_mut().insert(key);
+        rt.gesture.active.insert(key);
     });
 }
 
@@ -115,27 +124,25 @@ pub fn unregister(node: crate::layout::NodeRef) {
 
 /// 按**稳定身份**移除处理器（跨重组持有 key 的调用方用这个）。
 pub fn unregister_key(key: NodeKey) {
-    HANDLER_ACTIVE.with(|active| {
-        active.borrow_mut().remove(&key);
-    });
-    HANDLERS.with(|h| h.borrow_mut().retain(|(k, _)| *k != key));
-    CAPTURE.with(|capture| {
-        if capture.borrow().as_ref().is_some_and(|c| c.key == key) {
-            *capture.borrow_mut() = None;
+    crate::runtime::with_rt_pub(|rt| {
+        rt.gesture.active.remove(&key);
+        rt.gesture.handlers.retain(|(k, _)| *k != key);
+        if rt.gesture.capture.as_ref().is_some_and(|c| c.key == key) {
+            rt.gesture.capture = None;
         }
+        rt.gesture.starts.retain(|(k, _, _)| *k != key);
     });
-    STARTS.with(|s| s.borrow_mut().retain(|(k, _, _)| *k != key));
 }
 
 /// 是否有节点注册了 pointerInput（供分发入口快速判断）。
 pub fn has_handlers() -> bool {
-    HANDLERS.with(|h| !h.borrow().is_empty())
+    crate::runtime::with_rt_pub(|rt| !rt.gesture.handlers.is_empty())
 }
 
 /// 指定节点是否注册了 pointerInput 处理器（命中测试判定"该点是否有本地手势节点"）。
 pub fn node_has_handler(node: crate::layout::NodeRef) -> bool {
     let key = key_of(node);
-    HANDLERS.with(|h| h.borrow().iter().any(|(k, _)| *k == key))
+    crate::runtime::with_rt_pub(|rt| rt.gesture.handlers.iter().any(|(k, _)| *k == key))
 }
 
 /// 向指定节点派发一个事件（take-put 防重入）。
@@ -145,20 +152,20 @@ pub fn dispatch_to(node: crate::layout::NodeRef, event: PointerEvent) {
 
 /// 按稳定身份派发（捕获期间重组后仍路由到同一逻辑控件）。
 fn dispatch_key(key: NodeKey, event: PointerEvent) {
-    let handler = HANDLERS.with(|h| {
-        let mut h = h.borrow_mut();
-        let index = h.iter().position(|(k, _)| *k == key)?;
-        Some(h.remove(index).1)
+    let mut handler = crate::runtime::with_rt_pub(|rt| {
+        let index = rt.gesture.handlers.iter().position(|(k, _)| *k == key)?;
+        Some(rt.gesture.handlers.remove(index).1)
     });
-    if let Some(mut handler) = handler {
-        handler(event);
-        let restore = HANDLER_ACTIVE.with(|active| active.borrow().contains(&key))
-            && !HANDLERS.with(|h| h.borrow().iter().any(|(k, _)| *k == key));
+    if let Some(h) = handler.as_mut() {
+        h(event);
+    }
+    if let Some(handler) = handler {
+        let restore = crate::runtime::with_rt_pub(|rt| {
+            rt.gesture.active.contains(&key)
+                && !rt.gesture.handlers.iter().any(|(k, _)| *k == key)
+        });
         if restore {
-            HANDLERS.with(|h| {
-                let mut h = h.borrow_mut();
-                h.push((key, handler));
-            });
+            crate::runtime::with_rt_pub(|rt| rt.gesture.handlers.push((key, handler)));
         }
     }
 }
@@ -166,22 +173,20 @@ fn dispatch_key(key: NodeKey, event: PointerEvent) {
 /// 记录/读取按压起点（检测器内部用）。
 pub(crate) fn set_start(node: crate::layout::NodeRef, x: f32, y: f32) {
     let key = key_of(node);
-    STARTS.with(|s| {
-        let mut s = s.borrow_mut();
-        if let Some(slot) = s.iter_mut().find(|(k, _, _)| *k == key) {
+    crate::runtime::with_rt_pub(|rt| {
+        if let Some(slot) = rt.gesture.starts.iter_mut().find(|(k, _, _)| *k == key) {
             slot.1 = x;
             slot.2 = y;
         } else {
-            s.push((key, x, y));
+            rt.gesture.starts.push((key, x, y));
         }
     });
 }
 pub(crate) fn take_start(node: crate::layout::NodeRef) -> Option<(f32, f32)> {
     let key = key_of(node);
-    STARTS.with(|s| {
-        let mut s = s.borrow_mut();
-        s.iter().position(|(k, _, _)| *k == key).map(|i| {
-            let (_, x, y) = s.remove(i);
+    crate::runtime::with_rt_pub(|rt| {
+        rt.gesture.starts.iter().position(|(k, _, _)| *k == key).map(|i| {
+            let (_, x, y) = rt.gesture.starts.remove(i);
             (x, y)
         })
     })
@@ -360,8 +365,8 @@ pub fn dispatch_pointer_press(
     let Some(node) = nearest_handler(target) else {
         return false;
     };
-    CAPTURE.with(|capture| {
-        *capture.borrow_mut() = Some(PointerCapture {
+    crate::runtime::with_rt_pub(|rt| {
+        rt.gesture.capture = Some(PointerCapture {
             key: key_of(node.clone()),
             node: node.clone(),
             start_x: gx,
@@ -374,8 +379,8 @@ pub fn dispatch_pointer_press(
 
 /// 派发 Move 事件；存在按压捕获时不再按当前 hit target 改投。
 pub fn dispatch_pointer_move(target: crate::layout::NodeRef, gx: f32, gy: f32) -> bool {
-    let captured = CAPTURE.with(|capture| {
-        capture.borrow().as_ref().map(|c| (c.key, c.node.clone(), c.start_x, c.start_y))
+    let captured = crate::runtime::with_rt_pub(|rt| {
+        rt.gesture.capture.as_ref().map(|c| (c.key, c.node.clone(), c.start_x, c.start_y))
     });
     let Some((key, node, sx, sy)) = captured
         .map(|(key, node, sx, sy)| (key, live_node(key, node), sx, sy))
@@ -395,7 +400,7 @@ pub fn dispatch_pointer_release(
     gx: f32,
     gy: f32,
 ) -> bool {
-    let captured = CAPTURE.with(|capture| capture.borrow_mut().take())
+    let captured = crate::runtime::with_rt_pub(|rt| rt.gesture.capture.take())
         .map(|c| (c.key, c.node, c.start_x, c.start_y));
     let Some((key, _node, sx, sy)) = captured
         .map(|(key, node, sx, sy)| (key, live_node(key, node), sx, sy))
@@ -411,7 +416,7 @@ pub fn dispatch_pointer_release(
 
 /// 取消当前 pointerInput 捕获（窗口失焦 / 指针离开 / 新 Press）。
 pub fn dispatch_pointer_cancel() -> bool {
-    let captured = CAPTURE.with(|capture| capture.borrow_mut().take());
+    let captured = crate::runtime::with_rt_pub(|rt| rt.gesture.capture.take());
     let Some(captured) = captured else {
         return false;
     };

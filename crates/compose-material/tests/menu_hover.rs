@@ -10,7 +10,7 @@ use compose::layout::{
     perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer};
+use compose::runtime::{Composition, Recomposer, current_node};
 use compose_material::widgets::input::{menu_panel, set_menu_callback};
 
 const KEY: u64 = 0x4D45_4E55;
@@ -20,6 +20,7 @@ fn setup() -> compose::layout::NodeRef {
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
+            set_menu_callback(&current_node().expect("组合上下文"), |_| {});
             let anchor = add_node(
                 Policy::Leaf,
                 Modifier::new().fill_max_width().height(40.0),
@@ -73,7 +74,6 @@ fn menu_layout_pass_does_not_reenter_runtime_borrow() {
 
 #[test]
 fn menu_item_hover_paints_state_layer() {
-    set_menu_callback(KEY, |_| {});
     let root = setup();
     let targets = hoverable_nodes(&root);
     assert!(

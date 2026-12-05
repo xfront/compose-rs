@@ -10,10 +10,10 @@ use compose::layout::{
     Row, ScrollInfo, Spacer, TextStyle, add_node, focusable_full, measure_text_with_measurer,
     with_content_scope,
 };
-use compose::material::{IconName, glass_spec, icon, theme_colors};
+use compose::material::{IconName, glass_spec, icon, liquid_glass_enabled, theme_colors};
 use compose::runtime::{
-    MutableState, NavKey, add_frame_driver, current_scope_id, disposable_effect, focused_scope,
-    keyed_remember, mutableStateOf, remember, remove_frame_driver, with_rt_pub,
+    MutableState, NavKey, add_frame_driver, current_node, current_scope_id, disposable_effect,
+    focused_scope, keyed_remember, mutableStateOf, remember, remove_frame_driver, with_rt_pub,
 };
 
 use crate::tokens;
@@ -359,10 +359,10 @@ impl SidebarSection {
     }
 }
 
-thread_local! {
-    /// type-ahead 缓冲（Sidebar 聚焦时逐字前缀搜索，1s 超时清空）。
-    static TA_BUF: RefCell<String> = const { RefCell::new(String::new()) };
-    static TA_LAST_MS: Cell<u128> = const { Cell::new(0) };
+compose::node_data! {
+    /// Sidebar 的 type-ahead 缓冲（逐字前缀搜索，1s 超时清空）挂在侧栏节点上。
+    TA_BUF: RefCell<String>;
+    TA_LAST_MS: Cell<u128>;
 }
 
 fn ta_now_ms() -> u128 {
@@ -448,6 +448,12 @@ pub fn Sidebar(
     let rail_on = rail.get();
     let st_sel = selected;
     let st_col = collapsed;
+    let ta_node = current_node().expect("Sidebar 必须在组合上下文中调用");
+    if ta_node.data(&TA_BUF).is_none() {
+        ta_node.put_data(&TA_BUF, RefCell::new(String::new()));
+        ta_node.put_data(&TA_LAST_MS, Cell::new(0));
+    }
+    let ta_data_node = ta_node.clone();
 
     // 含选中项的分组强制展开 → 选中项始终可见
     let sel_sec = section_of(&secs, cur);
@@ -502,15 +508,17 @@ pub fn Sidebar(
         },
         Some(move |ch: char| {
             let now = ta_now_ms();
-            let q = TA_BUF.with(|b| {
-                let mut buf = b.borrow_mut();
-                if now.saturating_sub(TA_LAST_MS.with(|l| l.get())) > 1000 {
+            let q = {
+                let buf_cell = ta_data_node.data(&TA_BUF).expect("Sidebar TA 缓冲");
+                let last_cell = ta_data_node.data(&TA_LAST_MS).expect("Sidebar TA 时间戳");
+                let mut buf = buf_cell.borrow_mut();
+                if now.saturating_sub(last_cell.get()) > 1000 {
                     buf.clear();
                 }
                 buf.push(ch);
-                TA_LAST_MS.with(|l| l.set(now));
+                last_cell.set(now);
                 buf.to_lowercase()
-            });
+            };
             if vis_ta.is_empty() {
                 return;
             }
@@ -886,9 +894,14 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
             let list = list.clone();
             let tab_ids = tab_ids.clone();
             let last_sel = last_sel.clone();
+            let row_bg = if liquid_glass_enabled() {
+                Color::TRANSPARENT
+            } else {
+                colors.Surface
+            };
             let row_mod = Modifier::new()
                 .height(tokens::TAB_HEIGHT)
-                .background(colors.Surface, 0.0);
+                .background(row_bg, 0.0);
             let row_mod = if overflowing {
                 row_mod.fill_max_width()
             } else {
@@ -1243,7 +1256,8 @@ pub fn TabStrip(
             arrangement: Arrangement::Start,
             cross: CrossAxisAlignment::Center,
         },
-        modifier.height(height).background(colors.Surface, 0.0),
+        // 调用方已用 GlassOrBg 提供底层；这里不能再铺不透明 Surface 盖掉毛玻璃。
+        modifier.height(height),
     );
     {
         let mut n = strip_id.borrow_mut();
@@ -1312,7 +1326,11 @@ pub fn TabStrip(
                         let on = i == cur;
                         let hovered = keyed_remember(i as u64, || mutableStateOf(false));
                         let bg = if on {
-                            color.Surface
+                            if liquid_glass_enabled() {
+                                Color::TRANSPARENT
+                            } else {
+                                color.Surface
+                            }
                         } else if hovered.get() {
                             color.on_surface.with_alpha(0.08)
                         } else {
@@ -1733,10 +1751,7 @@ pub fn Carousel(
 pub fn Breadcrumb(items: &[String], modifier: Modifier, on_navigate: Option<Box<dyn Fn(usize)>>) {
     let colors = theme_colors();
     let list: Vec<String> = items.to_vec();
-    let key = crate::widgets::overlay::RememberOverlayKey();
-    if let Some(f) = on_navigate {
-        crate::widgets::overlay::PutIndexedAction(key, f);
-    }
+    let on_navigate = on_navigate.map(|f| Rc::new(f) as Rc<dyn Fn(usize)>);
     Row(
         modifier,
         Arrangement::Start,
@@ -1761,9 +1776,13 @@ pub fn Breadcrumb(items: &[String], modifier: Modifier, on_navigate: Option<Box<
                         tokens::SPACE_XS,
                     ),
                 );
+                if let Some(f) = on_navigate.clone() {
+                    crate::widgets::overlay::PutIndexedAction(&id, move |i| f.as_ref()(i));
+                }
+                let nav_node = id.clone();
                 with_rt_pub(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || {
-                        crate::widgets::overlay::RunIndexedAction(key, i)
+                        crate::widgets::overlay::RunIndexedAction(&nav_node, i)
                     }));
                     let s = it.clone();
                     id.clone().borrow_mut().draw =

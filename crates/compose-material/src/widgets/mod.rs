@@ -248,7 +248,9 @@ pub use input::{
     InputScroll, InputSelectAll, InputUndo, OtpInput, OutlinedTextField, PasswordField,
     PopupMenuButton, RadioGroup, RatingBar, RichTextEdit, SetShiftState, Slider, SpinBox, Switch,
     SwitchRow, TextField, TimePicker, TokenInput, TriState, TriStateCheckbox,
-    dropdown_menu_sections, menu_panel, menu_panel_auto_width, menu_panel_sections,
+    set_field_accent_selection,
+    dropdown_menu_sections, menu_panel, menu_panel_auto_width, menu_panel_auto_width_on,
+    menu_panel_sections,
     run_menu_callback, set_menu_callback, set_menu_close, set_on_submit,
 };
 pub use rich_text_editor::{RichTextEditor, RichTextEditorHandle, rich_editor_focus};
@@ -268,7 +270,7 @@ pub use layout::{
     AppBarAction, AspectRatio, BottomAppBar, Expandable, FlowRow, Grid, Scaffold, SizedBox,
     SplitColumn, SplitRow, TopAppBar,
 };
-pub use lazy_list::{LazyColumn, LazyRow};
+pub use lazy_list::{LazyColumn, LazyGrid, LazyListHandle, LazyRow, active_lazy};
 pub use transition::{
     AnimatedContent, AnimatedVisibilityEx, ContentTransform, VisibilityTransition,
 };

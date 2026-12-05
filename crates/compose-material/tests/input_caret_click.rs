@@ -100,3 +100,47 @@ fn click_positions_caret_between_chars() {
     Recomposer::recompose_pending();
     assert_eq!(value.read_clone(), "abcd", "退格应删除光标前一位");
 }
+
+fn fast_click(root: compose::layout::NodeRef, x: f32) {
+    let (t, _, _) = hit_test(root.clone(), x, 22.0).expect("应命中输入框");
+    assert!(dispatch_click_at(t, x, 22.0), "点击应被消费");
+    Recomposer::recompose_pending();
+    perform_layout(root, Constraints::tight(400.0, 200.0));
+}
+
+/// 选区高亮矩形 `(x, w)`；非重命名字段用 primary 28% alpha。
+fn selection_rect(root: compose::layout::NodeRef) -> Option<(f32, f32)> {
+    let hl = ColorScheme::light().primary.with_alpha(0.28);
+    draw_tree(root).into_iter().find_map(|c| match c {
+        DrawCmd::FillRect { x, w, color, .. } if color == hl => Some((x, w)),
+        _ => None,
+    })
+}
+
+/// 连续双击在「全选」与「选中词」之间切换。
+#[test]
+fn double_click_toggles_select_all_and_word() {
+    let (root, _) = setup("hello world");
+
+    // 首次点击聚焦（单击），其后 400ms 内每次点击都是双击。
+    fast_click(root.clone(), 40.0);
+    fast_click(root.clone(), 40.0);
+    let all = selection_rect(root.clone()).expect("首次双击应全选");
+    assert!(all.1 > 30.0, "全选高亮应覆盖整串，实际 {all:?}");
+
+    // 第二次双击：切到选中词（点击处落在 'hello' 内）。
+    fast_click(root.clone(), 40.0);
+    let word = selection_rect(root.clone()).expect("再次双击应选词");
+    assert!(
+        word.1 < all.1 && word.1 > 0.0,
+        "选词高亮应窄于全选：word={word:?} all={all:?}"
+    );
+
+    // 第三次双击：回到全选。
+    fast_click(root.clone(), 40.0);
+    let all_again = selection_rect(root).expect("第三次双击应回到全选");
+    assert!(
+        (all_again.1 - all.1).abs() < 1.0,
+        "再次切换应恢复全选宽度：{all_again:?} vs {all:?}"
+    );
+}

@@ -268,7 +268,10 @@ pub use widgets::{
     LinearProgress,
     Link,
     LazyColumn,
+    LazyGrid,
+    LazyListHandle,
     LazyRow,
+    active_lazy,
     LiquidGlassWallpaper,
     List,
     ListCustom,
@@ -423,6 +426,7 @@ pub use widgets::{
     nice_linear_domain,
     nice_step,
     series_palette,
+    set_field_accent_selection,
     set_on_submit,
 };
 

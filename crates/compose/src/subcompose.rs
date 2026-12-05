@@ -17,7 +17,7 @@ struct Request {
     content: Box<dyn Fn() + 'static>,
 }
 
-thread_local! {
+crate::rt_local! {
     static REQUESTS: RefCell<Vec<Request>> = const { RefCell::new(Vec::new()) };
 }
 

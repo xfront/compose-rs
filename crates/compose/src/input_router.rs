@@ -40,7 +40,7 @@ pub struct Handlers {
     pub blur: fn(),
 }
 
-thread_local! {
+crate::rt_local! {
     static HANDLERS: core::cell::Cell<Option<&'static Handlers>> = const { core::cell::Cell::new(None) };
 }
 

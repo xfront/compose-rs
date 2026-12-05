@@ -457,7 +457,7 @@ impl SemanticsTree {
             SemanticsAction::Focus => {
                 let owner = crate::runtime::with_rt_pub(|rt| rt.node(source.clone()).borrow().owner_scope);
                 self.focused.set(Some(id));
-                TREE.with(|tree| tree.borrow().focused.set(Some(id)));
+                with_tree_mut(|tree| tree.focused.set(Some(id)));
                 if let Some(scope) = owner {
                     crate::runtime::set_focus(scope);
                 } else {
@@ -652,15 +652,16 @@ pub fn build_tree(root: NodeRef) -> SemanticsTree {
     let mut tree = SemanticsTree::new();
     let root_id = build_node(root, &texts, &mut tree, None);
     tree.set_roots(root_id.into_iter().collect());
-    let focused_source = TREE.with(|tree| tree.borrow().focus_source());
+    let focused_source = with_tree(|tree| tree.focus_source());
     if let Some(source) = focused_source {
         if let Some(node) = tree.nodes.iter().find(|node| node.source == Some(source.clone())) {
             tree.set_focus(node.id);
         }
     }
-    // 写入线程局部，供 `with_tree` / 平台桥接读取（对齐 Compose SemanticsOwner 持有当前树）。
-    TREE.with(|t| *t.borrow_mut() = tree);
-    with_tree(|t| clone_tree(t))
+    let cloned = clone_tree(&tree);
+    // 写入 runtime，供 `with_tree` / 平台桥接读取（对齐 Compose SemanticsOwner 持有当前树）。
+    replace_tree(tree);
+    cloned
 }
 
 /// 克隆语义树（供 build_tree 返回；SemanticsTree 本身含 Box<dyn Any> 需逐节点克隆）。
@@ -838,15 +839,22 @@ fn build_node(
     Some(sid)
 }
 
-/// 当前语义树（线程局部，构建后供平台桥接读取）。
-thread_local! {
-    static TREE: RefCell<SemanticsTree> = RefCell::new(SemanticsTree::new());
-}
-
+/// 当前语义树（随 `RuntimeData` 生命周期释放，不再跨窗口共享线程全局）。
+///
+/// 注意：闭包在**快照**上执行。语义 action（点击/滚动/设值）会回调分发层，若直接把
+/// `RuntimeData` 的可变借用贯穿闭包就会 RefCell 重入；因此这里先克隆出树，执行完再写回。
 pub fn with_tree<R>(f: impl FnOnce(&SemanticsTree) -> R) -> R {
-    TREE.with(|t| f(&t.borrow()))
+    let tree = crate::runtime::with_rt_pub(|rt| clone_tree(&rt.semantics_tree));
+    f(&tree)
 }
 
 pub fn with_tree_mut<R>(f: impl FnOnce(&mut SemanticsTree) -> R) -> R {
-    TREE.with(|t| f(&mut t.borrow_mut()))
+    let mut tree = crate::runtime::with_rt_pub(|rt| clone_tree(&rt.semantics_tree));
+    let result = f(&mut tree);
+    replace_tree(tree);
+    result
+}
+
+pub(crate) fn replace_tree(tree: SemanticsTree) {
+    crate::runtime::with_rt_pub(|rt| rt.semantics_tree = tree);
 }

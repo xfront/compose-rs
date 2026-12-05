@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "examples"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
  "rustmp",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "android-activity",
  "arboard",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-material"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
  "rustmp",

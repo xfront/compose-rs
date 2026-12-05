@@ -15,11 +15,11 @@ use compose::layout::{
     NodeRef, Row, TextStyle, hoverable, viewport_size,
 };
 use compose::material::theme_colors;
-use compose::runtime::{MutableState, remember};
+use compose::runtime::{MutableState, current_node, remember};
 
 use crate::tokens;
 use crate::widgets::overlay::RememberOverlayKey;
-use crate::widgets::{InkWellR, Overlay, Text, menu_panel_auto_width, set_menu_callback};
+use crate::widgets::{InkWellR, Overlay, Text, menu_panel_auto_width_on, set_menu_callback};
 
 /// 菜单栏单个菜单：标签 + 下拉项。
 #[derive(Clone, Debug, PartialEq)]
@@ -220,12 +220,13 @@ pub fn MenuBar(
                     move || {
                         if let Some(a) = anchor_panel.clone() {
                             let cb3 = cb2.clone();
-                            set_menu_callback(key_overlay, move |i| {
+                            let cb_node = current_node().expect("菜单面板必须在组合上下文中调用");
+                            set_menu_callback(&cb_node, move |i| {
                                 let cb = cb3.clone();
                                 cb(menu_idx, i);
                                 open_for_overlay.set(CLOSED);
                             });
-                            menu_panel_auto_width(key_overlay, a, &items_cell);
+                            menu_panel_auto_width_on(cb_node.clone(), key_overlay, a, &items_cell);
                         }
                     },
                 );

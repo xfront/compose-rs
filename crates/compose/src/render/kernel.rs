@@ -23,7 +23,8 @@ use compose::layout::{
     drag_2d_move_global, drag_end_global,
     drag_move_global, draw_tree_tagged, hit_test,
     perform_layout, pull_end_global, pull_move_global, scrollbar_end_global,
-    scrollbar_move_global, set_last_pointer_global, set_text_measurer, set_viewport_for, Alignment,
+    scrollbar_hit, scrollbar_move_global, set_last_pointer_global, set_text_measurer,
+    set_viewport_for, Alignment,
     heuristic_text_at, TextMeasurer, TextStyle,
 };
 use compose::material::ColorScheme;
@@ -514,13 +515,27 @@ impl Kernel {
         std::sync::Arc::new(b.build())
     }
 
+    /// 该坐标是否落在滚动条命中区。宿主在「无边框窗口边缘缩放」之前查询，
+    /// 避免右侧滚动条被 OS 的 resize 热区抢走。
+    pub fn scrollbar_at(&self, x: f32, y: f32) -> bool {
+        let _root = RootCtx::enter(self.root.clone());
+        let target = hit_test(self.root.clone(), x, y)
+            .map(|(target, _, _)| target)
+            .unwrap_or_else(|| self.root.clone());
+        scrollbar_hit(target, x, y).is_some()
+    }
+
     /// 指针按下（宿主触摸/鼠标 down）。
     pub fn pointer_down(&self, x: f32, y: f32) -> bool {
         let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
-        let Some((target, _, _)) = hit_test(self.root.clone(), x, y) else { return false };
+        let target = hit_test(self.root.clone(), x, y)
+            .map(|(target, _, _)| target)
+            .unwrap_or_else(|| self.root.clone());
         dispatch_hover_at(target.clone());
-        // 滚动条拖拽优先（桌面，命中右侧/底部滚动条区域则接管，不再透传点击）
+        // 滚动条拖拽优先（桌面，命中右侧/底部滚动条区域则接管，不再透传点击）。
+        // 轨道最右缘可能没有任何内容节点，hit_test 会返回 None；此时仍要拿根去试一次，
+        // 否则那几像素就成了「点了没反应」的死区。
         if dispatch_scrollbar_down(target.clone(), x, y) {
             return true;
         }
@@ -560,6 +575,11 @@ impl Kernel {
         let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
         dispatch_press_move(x, y);
+        // 滚动条拖拽在 pointer_down 时已消费事件并独占手势；这里也优先推进，
+        // 否则会被 pointerInput / 其它拖拽处理器抢走 Move，表现为「拖不动」。
+        if scrollbar_move_global(x, y) {
+            return true;
+        }
         let pointer_target = hit_test(self.root.clone(), x, y)
             .map(|(target, _, _)| target)
             .unwrap_or(self.root.clone());
@@ -573,9 +593,6 @@ impl Kernel {
             return true;
         }
         if pull_move_global(y) {
-            return true;
-        }
-        if scrollbar_move_global(x, y) {
             return true;
         }
         match hit_test(self.root.clone(), x, y) {

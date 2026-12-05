@@ -18,6 +18,7 @@
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use crate::foundation::Constraints;
@@ -68,6 +69,36 @@ enum ReaderKey {
 enum ReadCtx {
     Scope(ScopeId),
     Observer(u64),
+}
+
+/// 组合期的调用帧。把原来的 `scope_stack` / `parent_stack` 合并成带标签栈：
+/// - `Scope`：真实作用域 + 内容落点节点（node 可空）；
+/// - `ScopeHint`：定向重组时从节点父链重建的祖先，只供 CompositionLocal 查找；
+/// - `Node`：detached scope 建锚节点等只有落点、没有对应作用域的临时帧。
+#[derive(Clone)]
+enum CompositionFrame {
+    Scope { sid: ScopeId, node: Option<NodeRef> },
+    ScopeHint { sid: ScopeId },
+    Node { node: NodeRef },
+}
+
+impl CompositionFrame {
+    #[inline]
+    fn scope_id(&self) -> Option<ScopeId> {
+        match self {
+            CompositionFrame::Scope { sid, .. } | CompositionFrame::ScopeHint { sid } => Some(*sid),
+            CompositionFrame::Node { .. } => None,
+        }
+    }
+
+    #[inline]
+    fn node(&self) -> Option<NodeRef> {
+        match self {
+            CompositionFrame::Scope { node, .. } => node.clone(),
+            CompositionFrame::Node { node } => Some(node.clone()),
+            CompositionFrame::ScopeHint { .. } => None,
+        }
+    }
 }
 
 /// 协程任务句柄。
@@ -153,8 +184,7 @@ pub struct RuntimeData {
     pub(crate) observers: Vec<Option<ObserverSlot>>,
     pub(crate) observer_reads: HashMap<u64, HashSet<u32>>,
     pub(crate) tasks: Vec<Option<TaskSlot>>,
-    pub(crate) scope_stack: Vec<ScopeId>,
-    pub(crate) parent_stack: Vec<NodeRef>,
+    pub(crate) frames: Vec<CompositionFrame>,
     pub(crate) read_stack: Vec<ReadCtx>,
     pub(crate) pending: Vec<ScopeId>,
     pub(crate) pending_set: HashSet<ScopeId>,
@@ -190,10 +220,37 @@ pub struct RuntimeData {
     /// 上一帧 perform_layout 使用的约束（按根记录：多窗口各自尺寸独立，
     /// 用于检测单个窗口尺寸变化 → 该根整体失效重布局）。
     pub(crate) last_constraints: HashMap<ScopeId, Constraints>,
+
+    // ── 交互会话：从 thread_local 收拢到运行时，随窗口/组合生命周期一起释放 ──
+    /// 最近一次点击的节点内局部坐标（Slider / 富文本读取）。
+    pub(crate) last_click: (f32, f32),
+    /// 最近一次指针的窗口全局坐标（拖拽释放结算用）。
+    pub(crate) last_pointer: (f32, f32),
+    /// 一维比例拖拽会话（分隔条 / 滑杆）。
+    pub(crate) drag_session: Option<crate::layout::DragSession>,
+    /// 二维拖拽会话（取色器 / 停靠面板）。
+    pub(crate) drag_2d: Option<crate::layout::Drag2D>,
+    /// 下拉刷新目标：稳定 key → 目标节点 + 回调。
+    pub(crate) pull_targets: HashMap<u64, crate::layout::PullTarget>,
+    /// 活动下拉会话。
+    pub(crate) pull_session: Option<crate::layout::PullSession>,
+    /// 下拉目标 key 序号。
+    pub(crate) pull_key_seq: u64,
+    /// 活动滚动条拖拽会话。
+    pub(crate) scrollbar_session: Option<crate::layout::ScrollbarSession>,
+    /// 纯修饰符滚动容器的跨重组偏移暂存（按稳定 NodeKey）。
+    pub(crate) scroll_carry: HashMap<crate::layout::NodeKey, f32>,
+    /// pointerInput 处理器、捕获与按压起点（原来是四个 thread_local）。
+    pub(crate) gesture: crate::gesture::GestureState,
+    /// 当前组合根的语义树（随 runtime 生命周期释放，不再跨窗口共享）。
+    pub semantics_tree: crate::semantics::SemanticsTree,
 }
 
 thread_local! {
     static RUNTIME: RefCell<RuntimeData> = RefCell::new(RuntimeData::new());
+    /// `rt_local!` 的唯一容器（Runtime 基础设施级，widget 文件里不再各自声明 thread_local）。
+    /// key 是 `RtLocal` 静态地址，值为 `Rc<RefCell<T>>`，可在 runtime 借用内安全取出。
+    static RT_LOCALS: RefCell<HashMap<usize, Box<dyn Any>>> = RefCell::new(HashMap::new());
     /// `run_frame_drivers` 的 (id, 归属作用域) 快照缓冲：逐帧复用，避免每帧一次 `Vec` 分配。
     /// 归属作用域在注册时确定、之后不变，故快照即权威 —— 省掉逐驱动一次哈希查找。
     static DRIVER_IDS: RefCell<Vec<(u64, Option<ScopeId>)>> = const { RefCell::new(Vec::new()) };
@@ -270,8 +327,7 @@ impl RuntimeData {
             observers: Vec::new(),
             observer_reads: HashMap::new(),
             tasks: Vec::new(),
-            scope_stack: Vec::new(),
-            parent_stack: Vec::new(),
+            frames: Vec::new(),
             read_stack: Vec::new(),
             pending: Vec::new(),
             pending_set: HashSet::new(),
@@ -291,7 +347,43 @@ impl RuntimeData {
             press: None,
             ripples: Vec::new(),
             last_constraints: HashMap::new(),
+            last_click: (0.0, 0.0),
+            last_pointer: (0.0, 0.0),
+            drag_session: None,
+            drag_2d: None,
+            pull_targets: HashMap::new(),
+            pull_session: None,
+            pull_key_seq: 0,
+            scrollbar_session: None,
+            scroll_carry: HashMap::new(),
+            gesture: crate::gesture::GestureState::default(),
+            semantics_tree: crate::semantics::SemanticsTree::new(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn current_scope_id(&self) -> Option<ScopeId> {
+        self.frames.iter().rev().find_map(CompositionFrame::scope_id)
+    }
+
+    #[inline]
+    pub(crate) fn current_node_ref(&self) -> Option<NodeRef> {
+        self.frames.iter().rev().find_map(CompositionFrame::node)
+    }
+
+    #[inline]
+    pub(crate) fn has_scope_frame(&self, sid: ScopeId) -> bool {
+        self.frames
+            .iter()
+            .any(|f| f.scope_id() == Some(sid))
+    }
+
+    #[inline]
+    pub(crate) fn scope_frames_rev(&self) -> impl Iterator<Item = ScopeId> + '_ {
+        self.frames
+            .iter()
+            .rev()
+            .filter_map(CompositionFrame::scope_id)
     }
 }
 
@@ -364,6 +456,91 @@ pub fn with_runtime<R>(f: impl FnOnce(&mut RuntimeData) -> R) -> R {
     with_rt(f)
 }
 
+/// 当前组合函数所在的作用域挂载节点（Composition Context）。
+/// 组合期读它即可拿到当前节点，再用 `NodeRef::put_data/data` 读写随节点生命周期释放的状态。
+pub fn current_node() -> Option<NodeRef> {
+    with_rt(|rt| rt.current_node_ref())
+}
+
+/// `thread_local!` 的集中替代：所有 `rt_local!` 状态统一放在 Runtime 基础设施的
+/// `RT_LOCALS` 中，以 `Rc<RefCell<T>>` 取出后闭包在 runtime 借用之外执行。
+///
+/// widget 文件里不再各自声明 thread_local；真正节点归属的状态应优先用
+/// [`crate::layout::NodeData`] + [`current_node`] 挂到当前组合节点上。
+pub struct RtLocal<T> {
+    init: fn() -> T,
+    // 用 fn() -> T 而非 T：RtLocal 本身要能放进 static（Sync），
+    // 但 T 多为 Cell/RefCell，不能是 Sync。
+    _marker: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> RtLocal<T> {
+    pub const fn new(init: fn() -> T) -> Self {
+        Self {
+            init,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn cell(&'static self) -> Rc<RefCell<T>> {
+        let key = self as *const Self as usize;
+        // 唯一容器放在 Runtime 基础设施层：`rt_local!` 的读写可能发生在 runtime 借用内
+        // （组合/布局回调），任何「先 runtime 再 fallback」的方案都会分裂成两份状态。
+        // 这里始终按静态地址取同一个 Rc<RefCell<T>>，widget 文件里不再散落 thread_local。
+        RT_LOCALS.with(|m| {
+            m.borrow_mut()
+                .entry(key)
+                .or_insert_with(|| Box::new(Rc::new(RefCell::new((self.init)()))))
+                .downcast_ref::<Rc<RefCell<T>>>()
+                .expect("rt_local key 冲突")
+                .clone()
+        })
+    }
+
+    #[inline]
+    pub fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
+        let cell = self.cell();
+        f(&cell.borrow())
+    }
+
+    #[inline]
+    pub fn with_mut<R>(&'static self, f: impl FnOnce(&mut T) -> R) -> R {
+        let cell = self.cell();
+        f(&mut cell.borrow_mut())
+    }
+
+    #[inline]
+    pub fn try_with<R>(&'static self, f: impl FnOnce(&T) -> R) -> Result<R, ()> {
+        Ok(self.with(f))
+    }
+}
+
+/// 声明一个挂在 `RuntimeData` 上的类型化状态（替代 `thread_local!`）。
+#[macro_export]
+macro_rules! rt_local {
+    ($(
+        $(#[$meta:meta])*
+        static $name:ident: $ty:ty = const { $init:expr };
+    )*) => {
+        $(
+            $(#[$meta])*
+            static $name: $crate::runtime::RtLocal<$ty> =
+                $crate::runtime::RtLocal::new(|| $init);
+        )*
+    };
+    ($(
+        $(#[$meta:meta])*
+        static $name:ident: $ty:ty = $init:expr;
+    )*) => {
+        $(
+            $(#[$meta])*
+            static $name: $crate::runtime::RtLocal<$ty> =
+                $crate::runtime::RtLocal::new(|| $init);
+        )*
+    };
+}
+
 pub(crate) fn snapshot_version() -> u64 {
     with_rt(|rt| rt.state_version)
 }
@@ -405,7 +582,7 @@ pub fn drain_main_tasks() {
 
 /// 当前组合作用域（浮层注册 / 动画帧驱动注册用）。
 pub fn current_scope_id() -> Option<ScopeId> {
-    with_rt(|rt| rt.scope_stack.last().copied())
+    with_rt(|rt| rt.current_scope_id())
 }
 
 /// 键盘导航方向键（与 winit 解耦，核心库不依赖窗口后端）。
@@ -901,19 +1078,16 @@ pub fn subcompose_scope(parent: ScopeId, key: u64, content: impl Fn() + 'static)
             .and_then(|s| s.node.clone())
     });
     with_rt(|rt| {
-        rt.scope_stack.push(parent);
-        if let Some(n) = node.clone() {
-            rt.parent_stack.push(n);
-        }
+        rt.frames.push(CompositionFrame::Scope {
+            sid: parent,
+            node: node.clone(),
+        });
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         emit_subcompose_scope(key, content)
     }));
     with_rt(|rt| {
-        if node.is_some() {
-            rt.parent_stack.pop();
-        }
-        rt.scope_stack.pop();
+        rt.frames.pop();
     });
     match result {
         Ok(sid) => sid,
@@ -963,7 +1137,9 @@ pub fn create_detached_scope(
     content: impl Fn() + 'static,
 ) -> ScopeId {
     let sid = alloc_scope();
-    crate::runtime::with_rt_pub(|rt| rt.parent_stack.push(parent_node));
+    crate::runtime::with_rt_pub(|rt| {
+        rt.frames.push(CompositionFrame::Node { node: parent_node });
+    });
     let node_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::layout::add_node(
             crate::layout::Policy::Box(crate::layout::Alignment::TopStart),
@@ -975,7 +1151,7 @@ pub fn create_detached_scope(
         )
     }));
     crate::runtime::with_rt_pub(|rt| {
-        rt.parent_stack.pop();
+        rt.frames.pop();
     });
     let node = match node_result {
         Ok(node) => node,
@@ -1167,7 +1343,7 @@ fn emit_scope_impl(
     reuse_when_touched: bool,
     content: impl Fn() + 'static,
 ) -> ScopeId {
-    let parent = with_rt(|rt| rt.scope_stack.last().copied());
+    let parent = with_rt(|rt| rt.current_scope_id());
 
     let scope: ScopeId = match parent {
         Some(p) => {
@@ -1352,17 +1528,17 @@ fn run_scope(sid: ScopeId) {
                 root = Some(top);
                 // 收集顺序是 leaf→root，压栈需要 root→leaf。
                 for s in chain.iter().rev() {
-                    if !rt.scope_stack.contains(s) {
-                        rt.scope_stack.push(*s);
+                    if !rt.has_scope_frame(*s) {
+                        rt.frames.push(CompositionFrame::ScopeHint { sid: *s });
                         extra += 1;
                     }
                 }
             }
-            rt.scope_stack.push(sid);
+            rt.frames.push(CompositionFrame::Scope {
+                sid,
+                node: node.clone(),
+            });
             rt.read_stack.push(ReadCtx::Scope(sid));
-            if let Some(n) = node.clone() {
-                rt.parent_stack.push(n);
-            }
             let root_key = root.as_ref().map(|r| crate::layout::root_scope(rt, r.id()));
             (extra, root, root_key)
         });
@@ -1390,12 +1566,11 @@ fn run_scope(sid: ScopeId) {
             crate::layout::set_current_root(prev_root);
         }
         with_rt(|rt| {
-            rt.parent_stack.pop();
-            rt.read_stack.pop();
-            rt.scope_stack.pop();
-            for _ in 0..extra_ancestors {
-                rt.scope_stack.pop();
+            // 本轮压入：extra 个 ScopeHint + 1 个 Scope（node 可空，始终成对）。
+            for _ in 0..extra_ancestors + 1 {
+                rt.frames.pop();
             }
+            rt.read_stack.pop();
             let s = rt.scopes[sid.0 as usize].as_mut().unwrap();
             if content_result.is_ok() {
                 let (finished, forgotten) = finish_composer_pass(s);
@@ -1842,7 +2017,7 @@ pub fn frame_time_nanos() -> f64 {
 
 /// 帧时钟 + 当前组合作用域一次读出（动画采样每帧都要两者，合并省一次借用）。
 pub(crate) fn frame_time_and_scope() -> (f64, Option<ScopeId>) {
-    with_rt(|rt| (rt.frame_time_nanos, rt.scope_stack.last().copied()))
+    with_rt(|rt| (rt.frame_time_nanos, rt.current_scope_id()))
 }
 
 /// 上一帧的帧间隔（秒）。
@@ -2081,7 +2256,7 @@ impl<T: Clone + 'static> CompositionLocal<T> {
     pub fn try_current(&self) -> Option<T> {
         let tid = TypeId::of::<T>();
         with_rt(|rt| {
-            for sid in rt.scope_stack.iter().rev() {
+            for sid in rt.scope_frames_rev() {
                 if let Some(s) = rt.scopes[sid.0 as usize].as_ref() {
                     if let Some(v) = s.locals.get(&tid) {
                         return Some(v.downcast_ref::<T>().unwrap().clone());

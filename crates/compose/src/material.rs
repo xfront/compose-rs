@@ -248,7 +248,7 @@ impl LocalTheme {
 }
 
 /// 当前主题色（全局线程级镜像，渲染层 `draw_node` 等无 `Composer` 处读取）。
-thread_local! {
+crate::rt_local! {
     static CURRENT_COLORS: std::cell::RefCell<Option<ColorScheme>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -1719,7 +1719,7 @@ pub fn icon(name: IconName, size: f32, color: Color, modifier: Modifier) {
 
 // ══════════════════════════════ 液态玻璃开关 ══════════════════════════════
 
-thread_local! {
+crate::rt_local! {
     /// 全局液态玻璃开关（可观察状态，惰性创建）。
     static LIQUID_GLASS: Cell<Option<MutableState<bool>>> = const { Cell::new(None) };
 }

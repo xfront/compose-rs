@@ -35,8 +35,7 @@ use compose::layout::{
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::render::image_cache;
 use compose::runtime::{
-    add_frame_driver, disposable_effect, mutableStateOf, remember, remove_frame_driver, with_rt_pub,
-    MutableState,
+    add_frame_driver, disposable_effect, mutableStateOf, remember, remove_frame_driver, MutableState,
 };
 
 use super::basic::TextButton;
@@ -251,7 +250,11 @@ pub struct VideoBackendRegistration {
     pub platform_decoder: bool,
 }
 
-thread_local! {
+// 平台后端注册与偏好是进程级状态，不是 UI 状态：`register_video_backend` /
+// `set_video_backend_preference` 由宿主在启动期（无组合上下文）调用，`video_capabilities`
+// 与 `create_backend` 也在组合外读取，单测更是在无 runtime 环境下直接查 catalog。
+// 没有可归属的 UI 节点，故保留集中式 rt_local!（与 DOCK_THEME / MEM_LAYOUTS 同类保留项）。
+compose::rt_local! {
     static PREFERENCE: Cell<VideoBackendPreference> = const { Cell::new(VideoBackendPreference::Auto) };
     static REGISTRY: RefCell<Vec<VideoBackendRegistration>> = const { RefCell::new(Vec::new()) };
 }
@@ -1356,22 +1359,20 @@ fn VideoProgress(controller: VideoPlayerController, modifier: Modifier) {
     // 直接读控制器的原子位置/媒体信息，既无重入也不注册组合依赖。
     let draw_cmds = controller.cmds.clone();
     let draw_info = controller.info.clone();
-    with_rt_pub(|rt| {
-        id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
-            let pos = draw_cmds.position_us.load(Ordering::Relaxed);
-            let dur = draw_info.lock().unwrap().as_ref().map(|i| i.duration_us).unwrap_or(0);
-            let r = h * 0.5;
-            b.fill_rrect(x, y, w, h, r, Color::rgba(0.35, 0.38, 0.45, 1.0));
-            let ratio = if dur > 0 {
-                (pos as f64 / dur as f64).clamp(0.0, 1.0) as f32
-            } else {
-                0.0
-            };
-            if ratio > 0.0 {
-                b.fill_rrect(x, y, w * ratio, h, r, Color::rgb(0.26, 0.55, 0.92));
-            }
-        }));
-    });
+    id.borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
+        let pos = draw_cmds.position_us.load(Ordering::Relaxed);
+        let dur = draw_info.lock().unwrap().as_ref().map(|i| i.duration_us).unwrap_or(0);
+        let r = h * 0.5;
+        b.fill_rrect(x, y, w, h, r, Color::rgba(0.35, 0.38, 0.45, 1.0));
+        let ratio = if dur > 0 {
+            (pos as f64 / dur as f64).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        if ratio > 0.0 {
+            b.fill_rrect(x, y, w * ratio, h, r, Color::rgb(0.26, 0.55, 0.92));
+        }
+    }));
     let c_tap = controller.clone();
     let key = node_key_of(id.clone());
     register(

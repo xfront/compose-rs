@@ -6,12 +6,12 @@ use std::rc::Rc;
 use compose::animation::{animate_progress_on, clock_nanos, request_anim_frame_after};
 use compose::foundation::Color;
 use compose::layout::{
-    Alignment, Arrangement, Column, CrossAxisAlignment, DrawBuilder, Modifier, Policy, Row, Spacer,
-    add_node, measure_text_with_measurer, viewport_size, with_content_scope,
+    Alignment, Arrangement, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeRef, Policy, Row,
+    Spacer, add_node, measure_text_with_measurer, viewport_size, with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
 use compose::runtime::{
-    MutableState, add_frame_driver, disposable_effect, mutableStateOf, remember,
+    MutableState, add_frame_driver, current_node, disposable_effect, mutableStateOf, remember,
     remove_frame_driver, with_rt_pub,
 };
 
@@ -147,10 +147,6 @@ pub fn Snackbar(
     let colors = theme_colors();
     let msg = message.to_string();
     let act = action_label.map(|s| s.to_string()).unwrap_or_default();
-    let key = RememberOverlayKey();
-    if let Some(f) = on_action {
-        PutAction(key, f);
-    }
     let id = add_node(
         Policy::Leaf,
         modifier
@@ -164,6 +160,10 @@ pub fn Snackbar(
                 tokens::SPACE_MD,
             ),
     );
+    if let Some(f) = on_action {
+        PutAction(&id, f);
+    }
+    let action_node = id.clone();
     with_rt_pub(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
             b.draw_text(
@@ -185,30 +185,22 @@ pub fn Snackbar(
                 );
             }
         }));
-        id.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(key)));
+        id.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(&action_node)));
     });
 }
 
 // ══════════════════════════════ Dialog / Sheet / Drawer ══════════════════════════════
 
-thread_local! {
-    /// 对话框 / 浮层主体内容表（key → 内容闭包）。
-    static BODY_CB: std::cell::RefCell<std::collections::HashMap<u64, Box<dyn Fn()>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+compose::node_data! {
+    /// 浮层主体内容闭包挂在浮层内容节点上，随节点回收一起释放。
+    BODY: Rc<dyn Fn()>;
 }
 
-fn put_body(key: u64, f: impl Fn() + 'static) {
-    BODY_CB.with(|m| {
-        m.borrow_mut().insert(key, Box::new(f));
-    });
-}
-
-fn call_body(key: u64) {
-    BODY_CB.with(|m| {
-        if let Some(f) = m.borrow().get(&key) {
-            f();
-        }
-    });
+fn call_body(node: &NodeRef) {
+    let cb = node.data(&BODY).map(|g| g.clone());
+    if let Some(cb) = cb {
+        cb();
+    }
 }
 
 /// 浮层入场进度：M3 `fadeThrough`（medium2 + emphasized decelerate）+ scrim 淡入色。
@@ -288,7 +280,7 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
     let key = RememberOverlayKey();
     let is_open = open.get();
     let (vw, vh) = viewport_size();
-    put_body(key, content);
+    let content: Rc<dyn Fn()> = Rc::new(content);
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
@@ -334,7 +326,9 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
             },
             m,
         );
-        with_content_scope(id, move || call_body(key));
+        id.put_data(&BODY, content.clone());
+        let body_node = id.clone();
+        with_content_scope(id, move || call_body(&body_node));
     });
     OverlaySlot(key, is_open);
 }
@@ -348,8 +342,9 @@ pub fn AlertDialog(
     dismiss_label: &str,
     on_confirm: impl Fn() + 'static,
 ) {
-    let key = RememberOverlayKey();
-    PutAction(key, on_confirm);
+    let action_node = current_node().expect("AlertDialog 必须在组合上下文中调用");
+    PutAction(&action_node, on_confirm);
+    let confirm_node = action_node.clone();
     let t = title.to_string();
     let m = message.to_string();
     let cl = confirm_label.to_string();
@@ -370,6 +365,7 @@ pub fn AlertDialog(
             Modifier::new().weight(1.0, true),
         );
         Spacer(Modifier::new().height(tokens::SPACE_LG));
+        let confirm_row_node = confirm_node.clone();
         Row(
             Modifier::new().fill_max_width(),
             Arrangement::End,
@@ -377,12 +373,13 @@ pub fn AlertDialog(
             move || {
                 let dl2 = dl1.clone();
                 let cl2 = cl1.clone();
+                let confirm_node2 = confirm_row_node.clone();
                 crate::widgets::basic::TextButton(dl2.clone(), Modifier::new(), move || {
                     open.set(false);
                 });
                 Spacer(Modifier::new().width(tokens::SPACE_SM));
                 crate::widgets::basic::TextButton(cl2.clone(), Modifier::new(), move || {
-                    RunAction(key);
+                    RunAction(&confirm_node2);
                     open.set(false);
                 });
             },
@@ -395,7 +392,7 @@ pub fn BottomSheet(open: MutableState<bool>, height: f32, content: impl Fn() + '
     let key = RememberOverlayKey();
     let is_open = open.get();
     let (vw, vh) = viewport_size();
-    put_body(key, content);
+    let content: Rc<dyn Fn()> = Rc::new(content);
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
@@ -438,7 +435,9 @@ pub fn BottomSheet(open: MutableState<bool>, height: f32, content: impl Fn() + '
             },
             m,
         );
-        with_content_scope(id, move || call_body(key));
+        id.put_data(&BODY, content.clone());
+        let body_node = id.clone();
+        with_content_scope(id, move || call_body(&body_node));
     });
     OverlaySlot(key, is_open);
 }
@@ -448,7 +447,7 @@ pub fn ModalDrawer(open: MutableState<bool>, width: f32, content: impl Fn() + 's
     let key = RememberOverlayKey();
     let is_open = open.get();
     let (_vw, vh) = viewport_size();
-    put_body(key, content);
+    let content: Rc<dyn Fn()> = Rc::new(content);
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
@@ -483,7 +482,9 @@ pub fn ModalDrawer(open: MutableState<bool>, width: f32, content: impl Fn() + 's
             },
             m,
         );
-        with_content_scope(id, move || call_body(key));
+        id.put_data(&BODY, content.clone());
+        let body_node = id.clone();
+        with_content_scope(id, move || call_body(&body_node));
     });
     OverlaySlot(key, is_open);
 }
@@ -577,7 +578,7 @@ pub fn Popover(
     });
     with_content_scope(id.clone(), trigger);
     let open = expanded.get();
-    put_body(key, content);
+    let content: Rc<dyn Fn()> = Rc::new(content);
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
@@ -616,7 +617,9 @@ pub fn Popover(
             },
             m,
         );
-        with_content_scope(pid, move || call_body(key));
+        pid.put_data(&BODY, content.clone());
+        let body_node = pid.clone();
+        with_content_scope(pid, move || call_body(&body_node));
     });
     OverlaySlot(key, open);
 }
@@ -631,7 +634,7 @@ pub fn HoverCard(width: f32, trigger: impl Fn() + 'static, content: impl Fn() + 
     });
     with_content_scope(id.clone(), trigger);
     let on = hovered.get();
-    put_body(key, content);
+    let content: Rc<dyn Fn()> = Rc::new(content);
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
@@ -669,7 +672,9 @@ pub fn HoverCard(width: f32, trigger: impl Fn() + 'static, content: impl Fn() + 
             },
             m,
         );
-        with_content_scope(pid, move || call_body(key));
+        pid.put_data(&BODY, content.clone());
+        let body_node = pid.clone();
+        with_content_scope(pid, move || call_body(&body_node));
     });
     OverlaySlot(key, on);
 }
@@ -744,10 +749,7 @@ pub fn InlineAlert(kind: AlertKind, title: &str, message: &str) {
 pub fn Banner(message: &str, icon_name: IconName, on_close: Option<Box<dyn Fn()>>) {
     let colors = theme_colors();
     let msg = message.to_string();
-    let key = RememberOverlayKey();
-    if let Some(f) = on_close {
-        PutAction(key, f);
-    }
+    let on_close = on_close.map(|f| Rc::new(f) as Rc<dyn Fn()>);
     Row(
         Modifier::new()
             .fill_max_width()
@@ -786,8 +788,12 @@ pub fn Banner(message: &str, icon_name: IconName, on_close: Option<Box<dyn Fn()>
                 Policy::Box(Alignment::Center),
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
+            if let Some(f) = on_close.clone() {
+                PutAction(&cid, move || f.as_ref()());
+            }
+            let close_node = cid.clone();
             with_rt_pub(|rt| {
-                cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(key)));
+                cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(&close_node)));
             });
             with_content_scope(cid, move || {
                 icon(
@@ -867,10 +873,11 @@ pub fn EmptyState(
     let t = title.to_string();
     let d = description.to_string();
     let alabel = action_label.map(|s| s.to_string());
-    let key = RememberOverlayKey();
+    let action_node = current_node().expect("EmptyState 必须在组合上下文中调用");
     if let Some(f) = on_action {
-        PutAction(key, f);
+        PutAction(&action_node, f);
     }
+    let empty_action_node = action_node.clone();
     Column(
         Modifier::new().fill_max_width().padding_ltrb(
             tokens::SPACE_XXL,
@@ -901,9 +908,10 @@ pub fn EmptyState(
             );
             if let Some(al) = alabel.clone() {
                 Spacer(Modifier::new().height(tokens::SPACE_LG));
+                let btn_node = empty_action_node.clone();
                 crate::widgets::basic::FilledButton(
                     Modifier::new(),
-                    move || RunAction(key),
+                    move || RunAction(&btn_node),
                     move || {
                         Text(
                             al.clone(),
@@ -923,10 +931,7 @@ pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<B
     let (bg, _fg) = kind.colors();
     let t = title.to_string();
     let b = body.to_string();
-    let key = RememberOverlayKey();
-    if let Some(f) = on_close {
-        PutAction(key, f);
-    }
+    let on_close = on_close.map(|f| Rc::new(f) as Rc<dyn Fn()>);
     Row(
         Modifier::new()
             .fill_max_width()
@@ -994,8 +999,12 @@ pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<B
                 Policy::Box(Alignment::Center),
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
+            if let Some(f) = on_close.clone() {
+                PutAction(&cid, move || f.as_ref()());
+            }
+            let close_node = cid.clone();
             with_rt_pub(|rt| {
-                cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(key)));
+                cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(&close_node)));
             });
             with_content_scope(cid, move || {
                 icon(
@@ -1015,15 +1024,17 @@ pub fn NotificationStack(
     on_close: impl Fn(usize) + 'static,
 ) {
     let list: Vec<(String, String, AlertKind)> = items.to_vec();
-    let key = RememberOverlayKey();
-    PutIndexedAction(key, on_close);
+    let stack_node = current_node().expect("NotificationStack 必须在组合上下文中调用");
+    PutIndexedAction(&stack_node, on_close);
+    let close_node = stack_node.clone();
     Column(
         Modifier::new().fill_max_width(),
         Arrangement::Start,
         CrossAxisAlignment::Stretch,
         move || {
             for (i, (t, b, k)) in list.clone().into_iter().enumerate() {
-                Notification(&t, &b, k, Some(Box::new(move || RunIndexedAction(key, i))));
+                let node_for_item = close_node.clone();
+                Notification(&t, &b, k, Some(Box::new(move || RunIndexedAction(&node_for_item, i))));
                 Spacer(Modifier::new().height(tokens::SPACE_MD));
             }
         },
@@ -1039,7 +1050,8 @@ pub fn CommandPalette(
 ) {
     let key = RememberOverlayKey();
     let is_open = open.get();
-    crate::widgets::input::set_menu_callback(key, on_selected);
+    let cb_node = current_node().expect("CommandPalette 必须在组合上下文中调用");
+    crate::widgets::input::set_menu_callback(&cb_node, on_selected);
     let q = query.read_clone().to_lowercase();
     let filtered: Vec<(usize, String)> = items
         .iter()
@@ -1048,6 +1060,7 @@ pub fn CommandPalette(
         .map(|(i, s)| (i, s.clone()))
         .collect();
     let (vw, _vh) = viewport_size();
+    let cb_node_overlay = cb_node;
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
@@ -1095,6 +1108,7 @@ pub fn CommandPalette(
             m,
         );
         let fl = filtered.clone();
+        let cb_node_content = cb_node_overlay.clone();
         with_content_scope(id, move || {
             crate::widgets::basic::SearchBar(
                 query,
@@ -1115,9 +1129,10 @@ pub fn CommandPalette(
                         .height(tokens::MENU_ITEM_HEIGHT)
                         .padding_ltrb(tokens::SPACE_LG, 0.0, tokens::SPACE_LG, 0.0),
                 );
+                let item_cb_node = cb_node_content.clone();
                 with_rt_pub(|rt| {
                     cid.clone().borrow_mut().on_click = Some(Box::new(move || {
-                        crate::widgets::input::run_menu_callback(key, idx);
+                        crate::widgets::input::run_menu_callback(&item_cb_node, idx);
                         open.set(false);
                     }));
                 });

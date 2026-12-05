@@ -687,7 +687,11 @@ mod winit_host {
                 } => {
                     let (mx, my) = slot.mouse;
                     self.active = Some(handle);
-                    if !try_edge_resize(&mut slot, mx, my) {
+                    // 滚动条在右/下边缘时会被无边框窗口的 resize 热区覆盖：
+                    // 先让滚动条命中优先，剩下的边缘才交给 OS 缩放。
+                    let resized = !slot.kernel.scrollbar_at(mx, my)
+                        && try_edge_resize(&mut slot, mx, my);
+                    if !resized {
                         slot.kernel.pointer_down(mx, my);
                     }
                     slot.window.request_redraw();

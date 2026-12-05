@@ -2,9 +2,10 @@
 //!
 //! Compose 的 Modifier 不是被动值链，而是一条**有身份、有生命周期**的节点链：
 //! 每个 `ModifierNodeElement.create()` 产生一个 `Modifier.Node`，重组时 `update()`
-//! 就地更新、`detach()` 时释放。本工程零 `Rc`/`unsafe`，故节点存中央 arena
-//! （`MODIFIER_NODES`，句柄 `ModifierNodeId`），`Modifier` 链通过 `ModElem::Node`
-//! 持有句柄——与 `NodeRef` / `ScopeId` 的 arena 模型一致。
+//! 就地更新、`detach()` 时释放。Modifier 节点用轻量句柄 `ModifierNodeId`，
+//! `Modifier` 链通过 `ModElem::Node` 持有句柄；当前注册表 `NODES` 仍是线程局部的
+//! （measure/draw 会在 runtime 借用内查询它，直接迁入 `RuntimeData` 会重入），
+//! 与视觉节点的 `Rc<NodeCell>` 对象图分离。
 //!
 //! 节点按 `kind()` 参与阶段：
 //! - `Measure`：在 `apply_measure_mods` 中按链序收紧/放宽 `Constraints`；
@@ -52,7 +53,7 @@ struct Slot {
     alive: bool,
 }
 
-thread_local! {
+crate::rt_local! {
     static NODES: RefCell<Vec<Slot>> = const { RefCell::new(Vec::new()) };
 }
 

@@ -402,9 +402,6 @@ pub fn PullToRefresh(
     let ind_phase = remember(|| Rc::new(Cell::new(0.0f32)));
     let ind_node = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     let key = remember(next_pull_key);
-    crate::widgets::overlay::PutIndexedAction(key, move |_i: usize| {
-        on_refresh();
-    });
 
     // 指示器状态维护只在帧驱动里（重组路径绝不写状态——`set` 无同值去重，
     // 组合期写自己正读的 state 会自失效，重组无限不收敛）。
@@ -422,6 +419,10 @@ pub fn PullToRefresh(
         Policy::Box(Alignment::TopStart),
         modifier.fill_max_width().VerticalScroll(),
     );
+    crate::widgets::overlay::PutIndexedAction(&id, move |_i: usize| {
+        on_refresh();
+    });
+    let refresh_node = id.clone();
     with_rt_pub(|rt| {
         id.clone().borrow_mut().scroll = Some(ScrollInfo {
             vertical: true,
@@ -481,7 +482,7 @@ pub fn PullToRefresh(
                     ha.set(true);
                     hr.set(true); // 进入刷新态（调用方完成后置回 false）
                     ht.set(REST);
-                    crate::widgets::overlay::RunIndexedAction(hk, 0);
+                    crate::widgets::overlay::RunIndexedAction(&refresh_node, 0);
                 } else {
                     ht.set(0.0);
                 }

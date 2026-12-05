@@ -1,20 +1,23 @@
 //! 选择与输入控件 — Checkbox / Radio / Switch / Slider / TextField …
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use compose::animation::{animate_color_as_state, animate_float_as_state, animate_progress_on};
 use compose::foundation::Color;
 use compose::layout::{
     Alignment, Arrangement, Clickable, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeRef,
-    Policy, Row, Spacer, TextStyle, add_node, begin_drag_2d, begin_drag_session, last_click_local,
-    last_pointer_global, measure_text_with_measurer, node_abs_rect, with_content_scope,
+    Policy, Row, Spacer, TextStyle, add_node, begin_drag_2d, begin_drag_session,
+    create_root_node, last_click_local, last_pointer_global, measure_text_with_measurer,
+    node_abs_rect, with_content_scope,
 };
 use compose::material::{ColorScheme, IconName, glass_spec, icon, theme_colors};
 use compose::runtime::{
-    MutableState, NavKey, ScopeId, add_frame_driver, disposable_effect, mutableStateOf, remember,
-    remove_frame_driver, state_id, with_rt_pub,
+    MutableState, NavKey, ScopeId, add_frame_driver, current_node, disposable_effect,
+    mutableStateOf, remember, remove_frame_driver, state_id, with_rt_pub,
 };
 
 use crate::tokens;
@@ -30,56 +33,142 @@ use crate::widgets::{GlassOrBg, Overlay, RotatingChevron, Text, VerticalScroll};
 
 // ══════════════════════════════ TextField 焦点 ══════════════════════════════
 
-thread_local! {
-    // 焦点身份绑定在**状态句柄**上（重组会重建节点、NodeRef 必然变化，见 `add_node`），
-    // 因此用稳定的 state key 标识当前输入框，避免一次重组后焦点即失效。
-    static FOCUSED_FIELD: std::cell::Cell<Option<MutableState<String>>> =
-        const { std::cell::Cell::new(None) };
-    static PREEDIT: RefCell<String> = RefCell::new(String::new());
-    /// OTP 定位写入：`state key → (焦点格索引, 格子数, 行节点)`。
-    /// 焦点位用非响应式 `Rc<Cell>` 保存，便于在 draw 闭包里实时读取（不触发 RUNTIME 重入）；
-    /// 行节点随每次组合刷新，焦点位变化时由输入函数直接失效绘制
-    /// （光标只在闪烁相位翻转时重绘，不能等下一次相位唤醒才反映焦点移动）。
-    static OTP_INPUT: RefCell<
-        HashMap<u32, (std::rc::Rc<std::cell::Cell<usize>>, usize, std::rc::Rc<std::cell::RefCell<NodeRef>>)>,
-    > = RefCell::new(HashMap::new());
-    /// 普通输入框的光标位置（字符索引）：`state key → 光标索引`，支持点击落到任意字符处。
-    static FIELD_CARET: RefCell<HashMap<u32, MutableState<usize>>> = RefCell::new(HashMap::new());
-    /// 各输入框所在的组合作用域：`state key → scope`。焦点本身存在线程局部里，
-    /// 读它不会建立依赖，所以焦点变化必须自己调度新旧两个作用域重组。
-    static FIELD_SCOPE: RefCell<HashMap<u32, ScopeId>> = RefCell::new(HashMap::new());
-    /// 单行输入框的回车提交回调：`state key → 回调`。组合期经 `set_on_submit` 登记，
-    /// `InputEnter` 在聚焦单行框时按 key 命中并触发（富文本框不走此路）。
-    static FIELD_SUBMIT: RefCell<HashMap<u32, Box<dyn FnMut()>>> = RefCell::new(HashMap::new());
-    /// 单行输入框选区锚点（字符索引）：`state key -> Some(锚点)`。锚点与光标之间即选区，
-    /// `None` 表示无选区。双击 / Ctrl+A 全选时锚点=0、光标=末尾。
-    static FIELD_SEL: RefCell<HashMap<u32, MutableState<Option<usize>>>> = RefCell::new(HashMap::new());
-    /// 上一次单行框点击的墙钟毫秒（双击判定：聚焦态下两次点击间隔 <=400ms 视为双击）。
-    static FIELD_LAST_TAP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+type OtpEntry = (
+    Rc<std::cell::Cell<usize>>,
+    usize,
+    Rc<RefCell<NodeRef>>,
+);
+
+#[derive(Default)]
+struct FieldInputState {
+    /// 焦点身份绑定在状态句柄上（重组会重建节点），用 state key 识别输入框。
+    focused: Option<MutableState<String>>,
+    preedit: String,
+    otp: HashMap<u32, OtpEntry>,
+    caret: HashMap<u32, MutableState<usize>>,
+    nodes: HashMap<u32, NodeRef>,
+    scope: HashMap<u32, ScopeId>,
+    submit: HashMap<u32, Box<dyn FnMut()>>,
+    sel: HashMap<u32, MutableState<Option<usize>>>,
+    last_tap: u64,
+    /// 上次双击落在「全选」还是「选词」；连续双击在这两态间切换。
+    /// 独立于 `sel`：`on_press` 会先把锚点重置为点击位置，双击时已读不到旧选区。
+    last_sel_all: bool,
+    accent: HashSet<u32>,
+}
+
+compose::node_data! {
+    /// 单行输入框的路由状态挂在字段节点上；按 state key 区分具体字段。
+    FIELD_INPUT_STATE: Rc<RefCell<FieldInputState>>;
+}
+
+fn ensure_field_input(node: &NodeRef) -> Rc<RefCell<FieldInputState>> {
+    // remember 保证状态跨重组延续；节点每趟重建时重新挂上同一个 Rc。
+    let state: Rc<RefCell<FieldInputState>> =
+        remember(|| Rc::new(RefCell::new(FieldInputState::default())));
+    node.put_data(&FIELD_INPUT_STATE, state.clone());
+    state
+}
+
+fn try_field_input_state() -> Option<Rc<RefCell<FieldInputState>>> {
+    with_rt_pub(|rt| {
+        let mut fallback = None;
+        for node in rt.all_nodes() {
+            if let Some(state) = node.data(&FIELD_INPUT_STATE).map(|state| state.clone()) {
+                let focused_alive = {
+                    let guard = state.borrow();
+                    guard.focused.is_some()
+                        && guard
+                            .nodes
+                            .values()
+                            .any(|field_node| field_node.borrow().parent.is_some())
+                };
+                if focused_alive {
+                    return Some(state);
+                }
+                if fallback.is_none() {
+                    fallback = Some(state);
+                }
+            }
+        }
+        fallback
+    })
+}
+
+fn field_input_state() -> Rc<RefCell<FieldInputState>> {
+    if let Some(state) = try_field_input_state() {
+        return state;
+    }
+    // 纯输入路由测试可能还没有任何组合节点：建一个轻量根作为状态宿主。
+    let node = create_root_node(Alignment::TopStart);
+    let state = Rc::new(RefCell::new(FieldInputState::default()));
+    node.put_data(&FIELD_INPUT_STATE, state.clone());
+    state
+}
+
+/// 按字段 state key 定位其所属节点的路由状态，避免多窗口/多测试共享节点集合时串号。
+fn field_input_state_for(key: Option<u32>) -> Rc<RefCell<FieldInputState>> {
+    // 组合期调用（remember_caret / register_field_scope 等）优先用当前节点自己的状态。
+    if let Some(node) = compose::runtime::current_node() {
+        if let Some(state) = node.data(&FIELD_INPUT_STATE) {
+            return state.clone();
+        }
+    }
+    if let Some(key) = key {
+        let found = with_rt_pub(|rt| {
+            rt.all_nodes().find_map(|node| {
+                node.data(&FIELD_INPUT_STATE)
+                    .map(|state| state.clone())
+                    .filter(|state| {
+                        state.borrow().nodes.get(&key).is_some_and(|node| {
+                            node.borrow().parent.is_some()
+                        })
+                    })
+            })
+        });
+        if let Some(state) = found {
+            return state;
+        }
+    }
+    field_input_state()
+}
+
+/// 让某个输入框的选中文本使用实心主色高亮（蓝底白字）。
+pub fn set_field_accent_selection(value: MutableState<String>, on: bool) {
+    let id = state_id(value);
+    let state_rc = field_input_state();
+    let mut state = state_rc.borrow_mut();
+    if on {
+        state.accent.insert(id);
+    } else {
+        state.accent.remove(&id);
+    }
 }
 
 /// 是否存在获得焦点的 TextField（平台据此决定字符路由到输入框还是逐字搜索）。
 pub fn InputFocused() -> bool {
-    FOCUSED_FIELD.with(|f| f.get().is_some())
+    field_input_state().borrow().focused.is_some()
 }
 
 /// 当前聚焦字段是否就是 `st`（绘制时判断是否画光标）。
 fn is_focused(st: MutableState<String>) -> bool {
-    FOCUSED_FIELD.with(|f| {
-        f.get()
-            .map(state_id)
-            .map(|k| k == state_id(st))
-            .unwrap_or(false)
-    })
+    try_field_input_state()
+        .and_then(|state| state.borrow().focused)
+        .map(state_id)
+        .map(|k| k == state_id(st))
+        .unwrap_or(false)
 }
 
 /// 切换文本字段焦点，并让受影响的字段重组。
 ///
-/// `FOCUSED_FIELD` 是线程局部而非响应式状态：描边 2dp、标签上浮这些**组合期**读到的
-/// 焦点值不会自动失效，不手动调度的话，聚焦后要等第一次按键（光标状态变化）才换成
-/// 聚焦外观，失焦后更是长期停在 2dp 上。
+/// 焦点不是响应式状态：描边 2dp、标签上浮这些**组合期**读到的值不会自动失效，
+/// 不手动调度的话，聚焦后要等第一次按键才换成聚焦外观，失焦后更是长期停在 2dp 上。
 fn set_field_focus(next: Option<MutableState<String>>) {
-    let prev = FOCUSED_FIELD.with(|f| f.replace(next));
+    let state = field_input_state_for(next.map(state_id));
+    let prev = {
+        let mut guard = state.borrow_mut();
+        std::mem::replace(&mut guard.focused, next)
+    };
     let same = match (prev, next) {
         (Some(a), Some(b)) => state_id(a) == state_id(b),
         (None, None) => true,
@@ -90,12 +179,12 @@ fn set_field_focus(next: Option<MutableState<String>>) {
     }
     for st in [prev, next].into_iter().flatten() {
         let key = state_id(st);
-        let sid = FIELD_SCOPE.with(|m| m.borrow().get(&key).copied());
+        let sid = state.borrow().scope.get(&key).copied();
         match sid {
             Some(sid) if compose::runtime::scope_alive(sid) => compose::runtime::schedule_scope(sid),
             // 作用域已销毁（字段被条件移除）：顺手清掉登记，状态句柄会被复用
             Some(_) => {
-                FIELD_SCOPE.with(|m| m.borrow_mut().remove(&key));
+                state.borrow_mut().scope.remove(&key);
             }
             None => {}
         }
@@ -105,7 +194,11 @@ fn set_field_focus(next: Option<MutableState<String>>) {
 /// 焦点格变化后失效 OTP 行（含格子子树）。光标闪烁只在相位翻转时重绘，
 /// 若等下一次相位唤醒，方向键移动光标最多要 530ms 才可见。
 fn otp_invalidate(key: u32) {
-    let node = OTP_INPUT.with(|m| m.borrow().get(&key).map(|(_, _, n)| n.borrow().clone()));
+    let node = field_input_state()
+        .borrow()
+        .otp
+        .get(&key)
+        .map(|(_, _, n)| n.borrow().clone());
     if let Some(id) = node {
         compose::layout::invalidate_draw_node(id);
     }
@@ -113,25 +206,39 @@ fn otp_invalidate(key: u32) {
 
 /// 字段的光标索引状态（无登记时返回 None，退化为「末尾」语义）。
 fn field_caret(value: MutableState<String>) -> Option<MutableState<usize>> {
-    FIELD_CARET.with(|m| m.borrow().get(&state_id(value)).copied())
+    field_input_state()
+        .borrow()
+        .caret
+        .get(&state_id(value))
+        .copied()
 }
 
 /// 注册（并记住）字段光标索引状态；组合期读取即建立依赖，点击改索引会自动重组。
 fn remember_caret(value: MutableState<String>) -> MutableState<usize> {
     let caret = remember(|| mutableStateOf(0usize));
-    FIELD_CARET.with(|m| m.borrow_mut().insert(state_id(value), caret));
+    field_input_state_for(Some(state_id(value)))
+        .borrow_mut()
+        .caret
+        .insert(state_id(value), caret);
     caret
 }
 
 /// 字段选区锚点状态（无登记返回 None）。
 fn field_sel(value: MutableState<String>) -> Option<MutableState<Option<usize>>> {
-    FIELD_SEL.with(|m| m.borrow().get(&state_id(value)).copied())
+    field_input_state()
+        .borrow()
+        .sel
+        .get(&state_id(value))
+        .copied()
 }
 
 /// 注册（并记住）字段选区锚点；组合期读取即建立依赖，选区变化会自动重绘高亮。
 fn remember_sel(value: MutableState<String>) -> MutableState<Option<usize>> {
     let sel = remember(|| mutableStateOf(None::<usize>));
-    FIELD_SEL.with(|m| m.borrow_mut().insert(state_id(value), sel));
+    field_input_state_for(Some(state_id(value)))
+        .borrow_mut()
+        .sel
+        .insert(state_id(value), sel);
     sel
 }
 
@@ -197,20 +304,44 @@ fn caret_index_at(text: &str, dx: f32) -> usize {
     chars.len()
 }
 
+/// 双击选词：返回字符索引 `idx` 所在词的 `[start, end)`（字符索引，与 caret/sel 同单位）。
+/// 词字符为字母/数字/下划线；点在分隔符上时退化为该单字符。
+fn word_range_at(text: &str, idx: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    if n == 0 {
+        return (0, 0);
+    }
+    let i = idx.min(n - 1);
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    if !is_word(chars[i]) {
+        return (i, i + 1);
+    }
+    let mut start = i;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = i + 1;
+    while end < n && is_word(chars[end]) {
+        end += 1;
+    }
+    (start, end)
+}
+
 /// 平台键盘字符输入 → 聚焦的 TextField（OTP 为定位写入）。
 pub fn InputChar(ch: char) {
     if rich_editor_focused() {
         rich_char(ch);
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_insert_char(st, ch);
         return;
     }
-    let Some(st) = FOCUSED_FIELD.with(|f| f.get()) else {
+    let Some(st) = field_input_state().borrow().focused else {
         return;
     };
-    let otp = OTP_INPUT.with(|m| m.borrow().get(&state_id(st)).cloned());
+    let otp = field_input_state().borrow().otp.get(&state_id(st)).cloned();
     if let Some((sel, len, _)) = otp {
         let i = sel.get().min(len.saturating_sub(1));
         let mut v: Vec<char> = st.read_clone().chars().collect();
@@ -256,14 +387,14 @@ pub fn InputBackspace() {
         rte_backspace();
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_backspace_char(st);
         return;
     }
-    let Some(st) = FOCUSED_FIELD.with(|f| f.get()) else {
+    let Some(st) = field_input_state().borrow().focused else {
         return;
     };
-    let otp = OTP_INPUT.with(|m| m.borrow().get(&state_id(st)).cloned());
+    let otp = field_input_state().borrow().otp.get(&state_id(st)).cloned();
     if let Some((sel, len, _)) = otp {
         let i = sel.get().min(len.saturating_sub(1));
         let mut v: Vec<char> = st.read_clone().chars().collect();
@@ -319,14 +450,14 @@ pub fn InputKey(key: NavKey) {
         return;
     }
     // 富文本：完整方向键 / 选区 / Home/End/Delete
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_key(st, key);
         return;
     }
-    let Some(st) = FOCUSED_FIELD.with(|f| f.get()) else {
+    let Some(st) = field_input_state().borrow().focused else {
         return;
     };
-    let otp = OTP_INPUT.with(|m| m.borrow().get(&state_id(st)).cloned());
+    let otp = field_input_state().borrow().otp.get(&state_id(st)).cloned();
     if let Some((sel, len, _)) = otp {
         match key {
             NavKey::Left => {
@@ -382,61 +513,126 @@ pub fn InputCommit(s: &str) {
         rich_commit(s);
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_insert_text(st, s);
         return;
     }
-    if let Some(st) = FOCUSED_FIELD.with(|f| f.get()) {
-        // 提交文本写到光标处（而非一律末尾），并把光标移到提交文本之后；
-        // 否则中文（IME）提交后文本追加在末尾而光标不动，表现为「光标没后移」。
-        match field_caret(st) {
-            Some(caret) => {
-                let mut v: Vec<char> = st.read_clone().chars().collect();
-                let i = caret.get().min(v.len());
-                let ins: Vec<char> = s.chars().collect();
-                v.splice(i..i, ins);
-                st.set(v.into_iter().collect());
-                caret.set(i + s.chars().count());
+    if let Some(st) = field_input_state().borrow().focused {
+        // IME 落定同样遵循「有选区先替换，否则在光标处插入」。
+        let ins: Vec<char> = s.chars().collect();
+        let n = ins.len();
+        if let Some((a, b)) = field_sel_range(st) {
+            let mut v: Vec<char> = st.read_clone().chars().collect();
+            v.splice(a..b, ins);
+            st.set(v.into_iter().collect());
+            if let Some(caret) = field_caret(st) {
+                caret.set(a + n);
             }
-            None => st.update(|v| v.push_str(s)),
+            clear_field_sel(st);
+        } else {
+            match field_caret(st) {
+                Some(caret) => {
+                    let mut v: Vec<char> = st.read_clone().chars().collect();
+                    let i = caret.get().min(v.len());
+                    v.splice(i..i, ins);
+                    st.set(v.into_iter().collect());
+                    caret.set(i + n);
+                }
+                None => st.update(|v| v.push_str(s)),
+            }
         }
     }
-    PREEDIT.with(|p| p.borrow_mut().clear());
+    field_input_state().borrow_mut().preedit.clear();
 }
 
 /// 平台 IME 候选（preedit）预览 → 仅显示，不落定。
 pub fn InputPreedit(s: &str) {
-    PREEDIT.with(|p| *p.borrow_mut() = s.to_string());
+    field_input_state().borrow_mut().preedit = s.to_string();
 }
 
 /// 登记本字段所在的组合作用域（焦点变化时要用它调度重组）——每次组合刷新都要重跑，
 /// 作用域换代后旧句柄已失效。
 fn register_field_scope(value: MutableState<String>) {
     if let Some(sid) = compose::runtime::current_scope_id() {
-        FIELD_SCOPE.with(|m| m.borrow_mut().insert(state_id(value), sid));
+        field_input_state_for(Some(state_id(value)))
+            .borrow_mut()
+            .scope
+            .insert(state_id(value), sid);
     }
 }
 
 /// 绑定文本值 + 点击聚焦；`pad_l` 为绘制文本相对节点左边的内缩（用于把点击 x 换算成字符索引）。
 fn bind_text_value(id: NodeRef, value: MutableState<String>, pad_l: f32) {
+    ensure_field_input(&id)
+        .borrow_mut()
+        .nodes
+        .insert(state_id(value), id.clone());
     register_field_scope(value);
     let id_cap = id.clone();
     let id_cap2 = id.clone();
+    let press_id = id.clone();
+    let press_value = value;
     with_rt_pub(|rt| {
         id.clone().clone().borrow_mut().text_value = Some(value);
+        // 按下即固定选区锚点并开启拖拽：拖动时只移动光标，锚点不动即形成局部选区。
+        // 抬起且位移在 tap slop 内仍会走 on_click，那里会清掉这个零宽选区。
+        id.clone().clone().borrow_mut().on_press = Some(Box::new(move || {
+            let (ax, _, _, _) = node_abs_rect(press_id.clone());
+            let (gx, _) = last_pointer_global();
+            let idx = caret_index_at(&press_value.read_clone(), (gx - ax - pad_l).max(0.0));
+            set_field_focus(Some(press_value));
+            rich_input_state().borrow_mut().focused = None;
+            field_input_state().borrow_mut().preedit.clear();
+            if let Some(sel) = field_sel(press_value) {
+                sel.set(Some(idx));
+            }
+            if let Some(caret) = field_caret(press_value) {
+                caret.set(idx);
+            }
+            compose::layout::invalidate_draw_node(press_id.clone());
+
+            let move_id = press_id.clone();
+            let move_value = press_value;
+            begin_drag_2d(move |mx, _my| {
+                let (ax, _, _, _) = node_abs_rect(move_id.clone());
+                let idx = caret_index_at(&move_value.read_clone(), (mx - ax - pad_l).max(0.0));
+                if let Some(caret) = field_caret(move_value) {
+                    caret.set(idx);
+                }
+                compose::layout::invalidate_draw_node(move_id.clone());
+            });
+        }));
         id.clone().clone().borrow_mut().on_click = Some(Box::new(move || {
             let already = is_focused(value);
             let now = wall_clock_ms();
-            let prev = FIELD_LAST_TAP.with(|c| c.get());
-            // 聚焦态下两次点击间隔 <=400ms 视为双击 → 全选
+            let prev = field_input_state().borrow().last_tap;
+            // 聚焦态下两次点击间隔 <=400ms 视为双击：在「全选 / 选中词」间切换。
             let dbl = already && prev != 0 && now.saturating_sub(prev) <= 400;
-            FIELD_LAST_TAP.with(|c| c.set(now));
+            field_input_state().borrow_mut().last_tap = now;
             set_field_focus(Some(value));
-            FOCUSED_RICH.with(|r| r.set(None));
-            PREEDIT.with(|p| p.borrow_mut().clear());
+            rich_input_state().borrow_mut().focused = None;
+            field_input_state().borrow_mut().preedit.clear();
             if dbl {
-                field_select_all(value);
+                let st = field_input_state();
+                let to_all = !st.borrow().last_sel_all;
+                st.borrow_mut().last_sel_all = to_all;
+                if to_all {
+                    field_select_all(value);
+                } else {
+                    // 选词：锚点置词首、光标置词尾；点在分隔符上则选中该单字符。
+                    let text = value.read_clone();
+                    let (lx, _) = last_click_local();
+                    let idx = caret_index_at(&text, (lx - pad_l).max(0.0));
+                    let (s, e) = word_range_at(&text, idx);
+                    if let Some(sel) = field_sel(value) {
+                        sel.set(Some(s));
+                    }
+                    if let Some(caret) = field_caret(value) {
+                        caret.set(e);
+                    }
+                }
             } else {
+                field_input_state().borrow_mut().last_sel_all = false;
                 clear_field_sel(value);
                 // 单击定位光标：按点击处的字符边界确定索引
                 if let Some(caret) = field_caret(value) {
@@ -539,9 +735,15 @@ fn draw_field(
     caret_idx: usize,
     sel: Option<(usize, usize)>,
     lt: f32,
+    state: &Rc<RefCell<FieldInputState>>,
 ) {
-    let preedit = PREEDIT.with(|p| p.borrow().clone());
-    let focused = is_focused(fid);
+    let preedit = state.borrow().preedit.clone();
+    let focused = state
+        .borrow()
+        .focused
+        .map(state_id)
+        .map(|k| k == state_id(fid))
+        .unwrap_or(false);
     // 文本在字段内垂直居中（用 "Ag" 探针取行高，避免空文本时高度为 0 导致光标不可见）
     let style = field_style(c.on_surface);
     let (_, th) = measure_text_with_measurer("Ag", &style);
@@ -550,20 +752,27 @@ fn draw_field(
     let rest_y = y + ((h - th) / 2.0).max(0.0);
     let ty = rest_y + (y + tokens::FIELD_VALUE_TOP + (tokens::FIELD_VALUE_H - th) * 0.5 - rest_y) * lt;
     let tx = x + pad_l; // 自定义绘制拿到的是含 padding 的整框，需自行内缩
-    // 选区高亮（画在文字之下）：双击 / Ctrl+A 全选后出现
+    // 选区高亮（画在文字之下）：双击 / Ctrl+A 全选后出现。
+    // 重命名框使用实心主色 + 白字（set_field_accent_selection），其余字段仍是半透明高亮。
+    let accent_sel = focused && state.borrow().accent.contains(&state_id(fid));
+    let mut sel_seg: Option<(String, String, String, f32, f32)> = None;
     if focused {
         if let Some((s, e)) = sel {
             let chars: Vec<char> = shown.chars().collect();
             let sc = s.min(chars.len());
             let ec = e.min(chars.len());
             if ec > sc {
-                let pre_s: String = chars[..sc].iter().collect();
-                let pre_e: String = chars[..ec].iter().collect();
-                let (ws, _) = measure_text_with_measurer(&pre_s, &style);
-                let (we, _) = measure_text_with_measurer(&pre_e, &style);
+                let pre: String = chars[..sc].iter().collect();
+                let mid: String = chars[sc..ec].iter().collect();
+                let post: String = chars[ec..].iter().collect();
+                let (ws, _) = measure_text_with_measurer(&pre, &style);
+                let (we, _) = measure_text_with_measurer(&(pre.clone() + &mid), &style);
                 let lh = style.line_height.unwrap_or(th);
-                let hl = c.primary.with_alpha(0.28);
+                let hl = if accent_sel { c.primary } else { c.primary.with_alpha(0.28) };
                 b.fill_rect(tx + ws, ty + (th - lh) * 0.5 - 1.0, (we - ws).max(0.0), lh + 2.0, hl);
+                if accent_sel {
+                    sel_seg = Some((pre, mid, post, ws, we));
+                }
             }
         }
     }
@@ -579,6 +788,14 @@ fn draw_field(
         let po = c.on_surface_variant.with_alpha(c.on_surface_variant.a * (1.0 - lt));
         if lt < 0.999 {
             b.draw_text(tx, ty, ph, &field_style(po), f32::INFINITY);
+        }
+    } else if let Some((pre, mid, post, ws, we)) = sel_seg {
+        b.draw_text(tx, ty, &pre, &style, f32::INFINITY);
+        b.draw_text(tx + ws, ty, &mid, &field_style(Color::WHITE), f32::INFINITY);
+        b.draw_text(tx + we, ty, &post, &style, f32::INFINITY);
+        if !preedit.is_empty() {
+            let (sw, _) = measure_text_with_measurer(shown, &style);
+            b.draw_text(tx + sw, ty, &preedit, &field_style(c.primary), f32::INFINITY);
         }
     } else {
         b.draw_text(tx, ty, shown, &style, f32::INFINITY);
@@ -619,11 +836,13 @@ pub fn BareTextField(value: MutableState<String>, placeholder: &str, modifier: M
     let colors = theme_colors();
     let shown = value.read_clone();
     let ph = placeholder.to_string();
+    let id = add_node(Policy::Box(Alignment::CenterStart), modifier.height(24.0));
+    // 文本实际从 FIELD_PAD_L 开始画（draw_field 自行内缩），点击定位必须扣掉同样距离。
+    bind_text_value(id.clone(), value, FIELD_PAD_L);
+    let state = id.data(&FIELD_INPUT_STATE).expect("字段状态已挂载").clone();
     let caret = remember_caret(value);
     let caret_idx = caret.get();
     let sel_rng = sel_range_now(value, caret_idx);
-    let id = add_node(Policy::Box(Alignment::CenterStart), modifier.height(24.0));
-    bind_text_value(id.clone(), value, 0.0);
     caret_blink_driver(value, id.clone());
     with_rt_pub(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
@@ -639,7 +858,8 @@ pub fn BareTextField(value: MutableState<String>, placeholder: &str, modifier: M
                 value,
                 caret_idx,
                 sel_rng,
-                0.0,
+                 0.0,
+                &state,
             );
         }));
     });
@@ -669,11 +889,12 @@ pub fn TextField(value: MutableState<String>, placeholder: &str, modifier: Modif
         .padding_ltrb(FIELD_PAD_L, 0.0, FIELD_PAD_L, 0.0)
         .height(tokens::FIELD_HEIGHT);
     let id = add_node(Policy::Box(Alignment::CenterStart), m);
-    caret_blink_driver(value, id.clone());
+    bind_text_value(id.clone(), value, FIELD_PAD_L);
+    let state = id.data(&FIELD_INPUT_STATE).expect("字段状态已挂载").clone();
     let caret_idx = remember_caret(value).get();
     let sel_rng = sel_range_now(value, caret_idx);
     let ph = placeholder.to_string();
-    bind_text_value(id.clone(), value, FIELD_PAD_L);
+    caret_blink_driver(value, id.clone());
     with_rt_pub(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rect(x, y + h - ind_w, w, ind_w, ind_c);
@@ -690,6 +911,7 @@ pub fn TextField(value: MutableState<String>, placeholder: &str, modifier: Modif
                 caret_idx,
                 sel_rng,
                 lt,
+                &state,
             );
         }));
     });
@@ -750,10 +972,11 @@ pub fn OutlinedTextField(value: MutableState<String>, label: &str, modifier: Mod
     .height(tokens::FIELD_HEIGHT)
     .border(bw, bc, tokens::FIELD_RADIUS);
     let id = add_node(Policy::Box(Alignment::CenterStart), m);
-    caret_blink_driver(value, id.clone());
+    bind_text_value(id.clone(), value, FIELD_PAD_L);
+    let state = id.data(&FIELD_INPUT_STATE).expect("字段状态已挂载").clone();
     let caret_idx = remember_caret(value).get();
     let sel_rng = sel_range_now(value, caret_idx);
-    bind_text_value(id.clone(), value, FIELD_PAD_L);
+    caret_blink_driver(value, id.clone());
     with_rt_pub(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             draw_field(
@@ -769,6 +992,7 @@ pub fn OutlinedTextField(value: MutableState<String>, label: &str, modifier: Mod
                 caret_idx,
                 sel_rng,
                 lt,
+                &state,
             );
         }));
     });
@@ -804,6 +1028,7 @@ pub fn PasswordField(value: MutableState<String>, label: &str, modifier: Modifie
     let caret_idx = remember_caret(value).get();
     let sel_rng = sel_range_now(value, caret_idx);
     bind_text_value(id.clone(), value, FIELD_PAD_L);
+    let state = id.data(&FIELD_INPUT_STATE).expect("字段状态已挂载").clone();
     with_rt_pub(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rect(x, y + h - ind_w, w, ind_w, ind_c);
@@ -1429,63 +1654,77 @@ struct MenuCb {
     close: Option<Box<dyn Fn()>>,
 }
 
-thread_local! {
-    /// 菜单回调表（key = 浮层 key）。零 `Rc`：回调存线程局部表，
-    /// 多个菜单项通过 `key` 索引同一个 `FnMut`。
-    static MENU_CB: RefCell<HashMap<u64, MenuCb>> = RefCell::new(HashMap::new());
-}
-
-fn fire_menu_cb(key: u64, index: usize) {
-    // 先取出再调用（remove-call-reinsert）：select 可能写 compose state 触发重组，
-    // 重组内 set_menu_callback 会再次 borrow_mut(MENU_CB)，持锁调用会 panic。
-    let taken = MENU_CB.with(|m| m.borrow_mut().remove(&key));
-    if let Some(mut cb) = taken {
-        (cb.select)(index);
-        if let Some(c) = &cb.close {
-            c();
-        }
-        // 重组期间若已登记新回调则保留新的，否则放回原回调。
-        let reinsert = !MENU_CB.with(|m| m.borrow().contains_key(&key));
-        if reinsert {
-            MENU_CB.with(|m| {
-                m.borrow_mut().insert(key, cb);
-            });
+impl Default for MenuCb {
+    fn default() -> Self {
+        Self {
+            select: Box::new(|_| {}),
+            close: None,
         }
     }
 }
 
-fn put_menu_cb(key: u64, cb: impl FnMut(usize) + 'static) {
-    MENU_CB.with(|m| {
-        m.borrow_mut().insert(
-            key,
-            MenuCb {
-                select: Box::new(cb),
-                close: None,
-            },
-        );
-    });
+compose::node_data! {
+    /// 菜单回调挂在浮层内容节点上；`key` 只用于 Overlay 身份，不再索引全局表。
+    MENU_CB_NODE: Rc<RefCell<MenuCb>>;
 }
 
-/// 登记菜单项回调（供 CommandPalette 等复用同一套零 `Rc` 回调表）。
-pub fn set_menu_callback(key: u64, cb: impl FnMut(usize) + 'static) {
-    put_menu_cb(key, cb);
+fn menu_cb_cell(node: &NodeRef) -> Rc<RefCell<MenuCb>> {
+    if let Some(cell) = node.data(&MENU_CB_NODE) {
+        return cell.clone();
+    }
+    let cell = Rc::new(RefCell::new(MenuCb::default()));
+    node.put_data(&MENU_CB_NODE, cell.clone());
+    cell
+}
+
+fn fire_menu_cb(node: &NodeRef, index: usize) {
+    // take-put：select 可能写 state 触发重组；持 RefCell 借用调用会 panic。
+    let Some(cell) = node.data(&MENU_CB_NODE).map(|g| g.clone()) else {
+        return;
+    };
+    let (mut select, close) = {
+        let mut guard = cell.borrow_mut();
+        (
+            std::mem::replace(&mut guard.select, Box::new(|_| {})),
+            guard.close.take(),
+        )
+    };
+    select(index);
+    if let Some(c) = &close {
+        c();
+    }
+    // 重组期间若已登记新回调则保留新的，否则放回原回调。
+    let current = node.data(&MENU_CB_NODE).map(|g| g.clone());
+    if current.as_ref().is_some_and(|c| Rc::ptr_eq(c, &cell)) {
+        let mut guard = cell.borrow_mut();
+        guard.select = select;
+        guard.close = close;
+    }
+}
+
+fn put_menu_cb(node: &NodeRef, cb: impl FnMut(usize) + 'static) {
+    node.put_data(
+        &MENU_CB_NODE,
+        Rc::new(RefCell::new(MenuCb {
+            select: Box::new(cb),
+            close: None,
+        })),
+    );
+}
+
+/// 登记菜单项回调（供 CommandPalette 等复用）。
+pub fn set_menu_callback(node: &NodeRef, cb: impl FnMut(usize) + 'static) {
+    put_menu_cb(node, cb);
 }
 
 /// 触发菜单项回调（含关闭回调）。
-pub fn run_menu_callback(key: u64, index: usize) {
-    fire_menu_cb(key, index);
+pub fn run_menu_callback(node: &NodeRef, index: usize) {
+    fire_menu_cb(node, index);
 }
 
 /// 设置菜单关闭回调（点项后自动调用）。
-pub fn set_menu_close(key: u64, close: impl Fn() + 'static) {
-    MENU_CB.with(|m| {
-        let mut mm = m.borrow_mut();
-        let e = mm.entry(key).or_insert_with(|| MenuCb {
-            select: Box::new(|_| {}),
-            close: None,
-        });
-        e.close = Some(Box::new(close));
-    });
+pub fn set_menu_close(node: &NodeRef, close: impl Fn() + 'static) {
+    menu_cb_cell(node).borrow_mut().close = Some(Box::new(close));
 }
 
 /// 浮层菜单面板：锚定在 `anchor` 节点下方，点项触发回调并关闭。
@@ -1493,7 +1732,8 @@ pub fn set_menu_close(key: u64, close: impl Fn() + 'static) {
 /// M3 `Menu`：`surface_container` 底、4dp 圆角、elevation 3、上下 8dp 内边距，
 /// 菜单项 48dp 高 / 左右 12dp、文字 `bodyLarge`。
 pub fn menu_panel(key: u64, anchor: NodeRef, items: &[String]) {
-    menu_panel_impl(key, anchor, items, true);
+    let cb_node = current_node().expect("menu_panel 必须在组合上下文中调用");
+    menu_panel_impl(key, anchor, items, true, cb_node);
 }
 
 /// 同 [`menu_panel`]，但面板按内容**自然宽**展开（而非对齐锚点宽）。
@@ -1502,7 +1742,18 @@ pub fn menu_panel(key: u64, anchor: NodeRef, items: &[String]) {
 /// 对齐锚点宽会裁字。复用 `menu_panel` 的全部行为（滚动封顶 / 入场动画 / 边缘重定位 /
 /// 悬停高亮 / `fire_menu_cb(key, i)` 回调），仅宽度模式不同。
 pub fn menu_panel_auto_width(key: u64, anchor: NodeRef, items: &[String]) {
-    menu_panel_impl(key, anchor, items, false);
+    let cb_node = current_node().expect("menu_panel_auto_width 必须在组合上下文中调用");
+    menu_panel_auto_width_on(cb_node, key, anchor, items);
+}
+
+/// 显式传入回调挂载节点的版本：供工具栏/菜单栏把回调注册与面板绘制绑定到同一节点。
+pub fn menu_panel_auto_width_on(
+    cb_node: NodeRef,
+    key: u64,
+    anchor: NodeRef,
+    items: &[String],
+) {
+    menu_panel_impl(key, anchor, items, false, cb_node);
 }
 
 /// 按内容自然宽计算菜单面板宽度：最宽项文字 + 左右内边距 + 滚动条 gutter。
@@ -1531,9 +1782,15 @@ enum MenuRow {
 const MENU_SEP_H: f32 = 9.0;
 
 /// `menu_panel` 实现体：全部为普通项，转发到行序列实现 [`menu_panel_rows`]。
-fn menu_panel_impl(key: u64, anchor: NodeRef, items: &[String], match_width: bool) {
+fn menu_panel_impl(
+    key: u64,
+    anchor: NodeRef,
+    items: &[String],
+    match_width: bool,
+    cb_node: NodeRef,
+) {
     let rows: Vec<MenuRow> = items.iter().cloned().map(MenuRow::Item).collect();
-    menu_panel_rows(key, anchor, &rows, match_width);
+    menu_panel_rows(key, anchor, &rows, match_width, cb_node);
 }
 
 /// 把「分段标签列表」摊平成 [`MenuRow`] 序列：相邻非空段之间插一条 `Sep`（空段整体跳过，
@@ -1559,8 +1816,9 @@ fn build_section_rows(sections: &[Vec<String>]) -> Vec<MenuRow> {
 /// 溢出菜单面板（自然宽 + 段间分隔条）：`on_selected` 的扁平下标跨段连续编号，
 /// 与 [`build_section_rows`] 摊平后仅计 `Item` 的顺序一致。
 pub fn menu_panel_sections(key: u64, anchor: NodeRef, sections: &[Vec<String>]) {
+    let cb_node = current_node().expect("menu_panel_sections 必须在组合上下文中调用");
     let rows = build_section_rows(sections);
-    menu_panel_rows(key, anchor, &rows, false);
+    menu_panel_rows(key, anchor, &rows, false, cb_node);
 }
 
 /// 由 `expanded` 控制的「分段 + 分隔条」浮层菜单（TabRow 溢出）。行为同 [`DropdownMenu`]，
@@ -1572,20 +1830,24 @@ pub fn dropdown_menu_sections(
     expanded: MutableState<bool>,
     on_selected: impl FnMut(usize) + 'static,
 ) {
-    put_menu_cb(key, on_selected);
-    set_menu_close(key, move || expanded.set(false));
+    let cb_node = current_node().expect("dropdown_menu_sections 必须在组合上下文中调用");
+    put_menu_cb(&cb_node, on_selected);
+    set_menu_close(&cb_node, move || expanded.set(false));
     let is_open = expanded.get();
     let sections: Vec<Vec<String>> = sections.to_vec();
     let close = expanded.clone();
     let anchor_cap = anchor.clone();
+    let cb_node_overlay = cb_node;
     Overlay(key, is_open, move || {
         let sections = sections.clone();
         let anchor_panel = anchor_cap.clone();
+        let cb_node_panel = cb_node_overlay.clone();
         Clickable(
             Modifier::new().fill_max_size().no_indication(),
             move || close.set(false),
             move || {
-                menu_panel_sections(key, anchor_panel.clone(), &sections);
+                let rows = build_section_rows(&sections);
+                menu_panel_rows(key, anchor_panel.clone(), &rows, false, cb_node_panel.clone());
             },
         );
     });
@@ -1593,7 +1855,13 @@ pub fn dropdown_menu_sections(
 
 /// 菜单面板行序列实现：`Item` 绘制可点行（`fire_menu_cb(key, i)`，`i` 只数 Item 不数 Sep），
 /// `Sep` 绘制一条水平分隔条。`match_width` 决定宽度取锚点宽还是内容自然宽。
-fn menu_panel_rows(key: u64, anchor: NodeRef, rows: &[MenuRow], match_width: bool) {
+fn menu_panel_rows(
+    key: u64,
+    anchor: NodeRef,
+    rows: &[MenuRow],
+    match_width: bool,
+    cb_node: NodeRef,
+) {
     let colors = theme_colors();
     let g = glass_spec();
     // 可点项标签（不含分隔条）：用于算宽与行高。
@@ -1686,6 +1954,7 @@ fn menu_panel_rows(key: u64, anchor: NodeRef, rows: &[MenuRow], match_width: boo
                             .height(tokens::MENU_ITEM_HEIGHT)
                             .padding_ltrb(tokens::SPACE_MD, 0.0, tokens::SPACE_MD, 0.0),
                     );
+                    let item_cb_node = cb_node.clone();
                     // 依赖登记必须在 runtime 借用之外：绘制闭包由 `leaf_intrinsic` 在
                     // `perform_layout` 的 `borrow_mut` 里执行，闭包内 `get()` 嵌套可变借必 panic。
                     let is_hover = hovered.get();
@@ -1693,7 +1962,7 @@ fn menu_panel_rows(key: u64, anchor: NodeRef, rows: &[MenuRow], match_width: boo
                         let mut __n_h = cid.clone();
                         let mut n = __n_h.borrow_mut();
                         n.on_click = Some(Box::new(move || {
-                            fire_menu_cb(key, i);
+                            fire_menu_cb(&item_cb_node, i);
                         }));
                         n.hover_handler = Some(Box::new(move |enter| hovered.set(enter)));
                         n.draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
@@ -1732,8 +2001,9 @@ pub fn FloatingMenu(
     items: &[String],
     on_selected: impl FnMut(usize) + 'static,
 ) {
-    put_menu_cb(key, on_selected);
-    menu_panel(key, anchor, items);
+    let cb_node = current_node().expect("FloatingMenu 必须在组合上下文中调用");
+    put_menu_cb(&cb_node, on_selected);
+    menu_panel_impl(key, anchor, items, true, cb_node);
 }
 
 /// `DropdownMenu(anchor, key, items, expanded, match_width, onSelected)` — 由 `expanded` 控制开关的浮层菜单。
@@ -1747,21 +2017,24 @@ pub fn DropdownMenu(
     match_width: bool,
     on_selected: impl FnMut(usize) + 'static,
 ) {
-    put_menu_cb(key, on_selected);
-    set_menu_close(key, move || expanded.set(false));
+    let cb_node = current_node().expect("DropdownMenu 必须在组合上下文中调用");
+    put_menu_cb(&cb_node, on_selected);
+    set_menu_close(&cb_node, move || expanded.set(false));
     let is_open = expanded.get();
     let items: Vec<String> = items.to_vec();
     let close = expanded.clone();
     let anchor_cap = anchor.clone();
+    let cb_node_overlay = cb_node;
     Overlay(key, is_open, move || {
         // 整屏可点：点浮层外（含触发框）即关闭；点菜单项由 item 的 on_click 优先消费。
         let items = items.clone();
         let anchor_panel = anchor_cap.clone();
+        let cb_node_panel = cb_node_overlay.clone();
         Clickable(
             Modifier::new().fill_max_size().no_indication(),
             move || close.set(false),
             move || {
-                menu_panel_impl(key, anchor_panel.clone(), &items, match_width);
+                menu_panel_impl(key, anchor_panel.clone(), &items, match_width, cb_node_panel.clone());
             },
         );
     });
@@ -2266,9 +2539,10 @@ pub fn OtpInput(code: MutableState<String>, len: usize, modifier: Modifier) {
     bind_text_value(id.clone(), code, 0.0);
     // 焦点格（点击 / 输入 / 方向键后更新；边框与光标在 draw 闭包里实时读取，无需重组）；
     // 行节点每次组合刷新，输入函数改焦点后据此直接失效绘制。
-    let focus = OTP_INPUT.with(|m| {
-        let mut m = m.borrow_mut();
-        let e = m.entry(state_id(code)).or_insert_with(|| {
+    let state_rc = field_input_state_for(Some(state_id(code)));
+    let focus = {
+        let mut state = state_rc.borrow_mut();
+        let e = state.otp.entry(state_id(code)).or_insert_with(|| {
             (
                 std::rc::Rc::new(std::cell::Cell::new(0usize)),
                 len,
@@ -2278,7 +2552,7 @@ pub fn OtpInput(code: MutableState<String>, len: usize, modifier: Modifier) {
         e.1 = len;
         *e.2.borrow_mut() = id.clone();
         e.0.clone()
-    });
+    };
     caret_blink_driver(code, id.clone());
     with_content_scope(id.clone(), move || {
         for i in 0..len {
@@ -2299,15 +2573,21 @@ pub fn OtpInput(code: MutableState<String>, len: usize, modifier: Modifier) {
                 let row = id.clone();
                 cid.clone().borrow_mut().on_click = Some(Box::new(move || {
                     set_field_focus(Some(code));
-                    PREEDIT.with(|p| p.borrow_mut().clear());
+                    field_input_state().borrow_mut().preedit.clear();
                     focus_on.set(i.min(len.saturating_sub(1)));
                     compose::layout::invalidate_draw_node(row.clone());
                 }));
                 // 边框（聚焦主色 2px / 其余 outline 1px）与光标（聚焦空格的竖线）实时反映焦点
                 let focus_draw = focus.clone();
+                let focus_state = state_rc.clone();
                 cid.clone().borrow_mut().draw =
                     Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
-                        let focused = is_focused(code);
+                        let focused = focus_state
+                            .borrow()
+                            .focused
+                            .map(state_id)
+                            .map(|k| k == state_id(code))
+                            .unwrap_or(false);
                         let fidx = if focused { focus_draw.get() } else { len + 1 };
                         let is_focus = i == fidx;
                         b.stroke_rrect(
@@ -2450,20 +2730,48 @@ pub fn TokenInput(
 // 焦点与光标沿用现有 TextField 的线程局部机制：文本存于 `MutableState<String>`
 // （含 `\n`），光标/选区存于 `RICHTEXT_CARET`（按 state_id 索引）。
 
-thread_local! {
-    /// 当前聚焦的富文本字段（用于把按键/字符/剪贴板操作路由给它）。
-    static FOCUSED_RICH: std::cell::Cell<Option<MutableState<String>>> =
-        const { std::cell::Cell::new(None) };
-    /// 富文本字段的光标 + 选区状态（按文本 state_id 索引）。
-    static RICHTEXT_CARET: RefCell<HashMap<u32, MutableState<CaretSel>>> =
-        RefCell::new(HashMap::new());
-    /// 富文本字段的滚动偏移（非响应式 `Rc<Cell>`，在 draw 闭包内实时调整）。
-    static RICHTEXT_SCROLL: RefCell<HashMap<u32, std::rc::Rc<std::cell::Cell<f32>>>> =
-        RefCell::new(HashMap::new());
-    /// 线程局部剪贴板（无系统剪贴板依赖）。
-    static CLIPBOARD: RefCell<String> = RefCell::new(String::new());
-    /// 当前是否按住 Shift（方向键据此扩展选区）。
-    static SHIFT_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+#[derive(Default)]
+struct RichInputState {
+    focused: Option<MutableState<String>>,
+    caret: HashMap<u32, MutableState<CaretSel>>,
+    scroll: HashMap<u32, Rc<std::cell::Cell<f32>>>,
+    clipboard: String,
+    shift: bool,
+}
+
+compose::node_data! {
+    /// 富文本路由状态挂在 RichText 字段节点上；平台事件按节点集合查找。
+    RICH_INPUT_STATE: Rc<RefCell<RichInputState>>;
+}
+
+fn ensure_rich_input(node: &NodeRef) -> Rc<RefCell<RichInputState>> {
+    if let Some(state) = node.data(&RICH_INPUT_STATE) {
+        return state.clone();
+    }
+    let state = Rc::new(RefCell::new(RichInputState::default()));
+    node.put_data(&RICH_INPUT_STATE, state.clone());
+    state
+}
+
+fn rich_input_state() -> Rc<RefCell<RichInputState>> {
+    with_rt_pub(|rt| {
+        if let Some(state) = rt
+            .all_nodes()
+            .find_map(|node| node.data(&RICH_INPUT_STATE).map(|state| state.clone()))
+        {
+            return state;
+        }
+        // 纯 TextField 页面没有 RichText 节点：把路由状态挂到任一现存节点，
+        // 仍然是节点生命周期语义，而不是退回全局 thread_local。
+        let node = rt
+            .all_nodes()
+            .next()
+            .cloned()
+            .expect("输入路由需要至少一个组合节点");
+        let state = Rc::new(RefCell::new(RichInputState::default()));
+        node.put_data(&RICH_INPUT_STATE, state.clone());
+        state
+    })
 }
 
 /// 富文本编辑器正文排版（与 `TextField` 同轴：`bodyLarge` 16/24）。
@@ -2684,7 +2992,7 @@ pub(crate) fn rich_select_all(chars: &[char], sel: &mut CaretSel) {
 // ───────────────────────── MutableState 包装（事件入口调用） ─────────────────────────
 
 fn rich_caret_state(st: MutableState<String>) -> Option<MutableState<CaretSel>> {
-    RICHTEXT_CARET.with(|m| m.borrow().get(&state_id(st)).copied())
+    rich_input_state().borrow().caret.get(&state_id(st)).copied()
 }
 
 /// 在文本 + 光标状态上应用一次编辑，并回写。
@@ -2715,7 +3023,7 @@ fn rich_key(st: MutableState<String>, key: NavKey) {
     match key {
         NavKey::Delete => with_rich(st, |chars, sel| rich_delete(chars, sel)),
         _ => {
-            let shift = SHIFT_HELD.with(|s| s.get());
+            let shift = rich_input_state().borrow().shift;
             with_rich(st, move |chars, sel| rich_move(chars, sel, key, shift));
         }
     }
@@ -2724,9 +3032,9 @@ fn rich_key(st: MutableState<String>, key: NavKey) {
 fn rich_copy_to_clipboard(st: MutableState<String>) {
     if let Some(cs) = rich_caret_state(st) {
         let chars: Vec<char> = st.read_clone().chars().collect();
-        let mut clip = CLIPBOARD.with(|c| c.borrow().clone());
+        let mut clip = rich_input_state().borrow().clipboard.clone();
         rich_copy(&chars, &cs.get(), &mut clip);
-        CLIPBOARD.with(|c| *c.borrow_mut() = clip);
+        rich_input_state().borrow_mut().clipboard = clip;
     }
 }
 
@@ -2734,16 +3042,16 @@ fn rich_cut_to_clipboard(st: MutableState<String>) {
     if let Some(cs) = rich_caret_state(st) {
         let mut chars: Vec<char> = st.read_clone().chars().collect();
         let mut sel = cs.get();
-        let mut clip = CLIPBOARD.with(|c| c.borrow().clone());
+        let mut clip = rich_input_state().borrow().clipboard.clone();
         rich_cut(&mut chars, &mut sel, &mut clip);
-        CLIPBOARD.with(|c| *c.borrow_mut() = clip);
+        rich_input_state().borrow_mut().clipboard = clip;
         st.set(chars.into_iter().collect());
         cs.set(sel);
     }
 }
 
 fn rich_paste_from_clipboard(st: MutableState<String>) {
-    let clip = CLIPBOARD.with(|c| c.borrow().clone());
+    let clip = rich_input_state().borrow().clipboard.clone();
     with_rich(st, |chars, sel| rich_paste(chars, sel, &clip));
 }
 
@@ -2757,25 +3065,31 @@ pub fn InputEnter() {
         rich_enter();
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_insert_text(st, "\n");
         return;
     }
-    if let Some(st) = FOCUSED_FIELD.with(|f| f.get()) {
+    // 先把 focused 拷出来：if-let 的临时 borrow 会活到整个分支末尾，
+    // 分支里再 borrow_mut() 取 submit 回调会触发 RefCell already borrowed。
+    let focused = field_input_state().borrow().focused;
+    if let Some(st) = focused {
         let key = state_id(st);
-        FIELD_SUBMIT.with(|m| {
-            if let Some(f) = m.borrow_mut().get_mut(&key) {
-                f();
-            }
-        });
+        let mut submit = field_input_state().borrow_mut().submit.remove(&key);
+        if let Some(f) = submit.as_mut() {
+            f();
+        }
+        if let Some(f) = submit {
+            field_input_state().borrow_mut().submit.insert(key, f);
+        }
     }
 }
 
 /// 给单行输入框登记「按回车触发」的提交回调（组合期调用，同一字段重复登记覆盖旧的）。
 pub fn set_on_submit(value: MutableState<String>, f: impl FnMut() + 'static) {
-    FIELD_SUBMIT.with(|m| {
-        m.borrow_mut().insert(state_id(value), Box::new(f));
-    });
+    field_input_state()
+        .borrow_mut()
+        .submit
+        .insert(state_id(value), Box::new(f));
 }
 
 // 单行 TextField 无选区模型（只有 FIELD_CARET 光标索引），故 copy/cut 作用于整段值，
@@ -2855,11 +3169,11 @@ pub fn InputCopy() {
         rte_copy();
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_copy_to_clipboard(st);
         return;
     }
-    if let Some(st) = FOCUSED_FIELD.with(|f| f.get()) {
+    if let Some(st) = field_input_state().borrow().focused {
         field_copy(st);
     }
 }
@@ -2870,11 +3184,11 @@ pub fn InputCut() {
         rte_cut();
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_cut_to_clipboard(st);
         return;
     }
-    if let Some(st) = FOCUSED_FIELD.with(|f| f.get()) {
+    if let Some(st) = field_input_state().borrow().focused {
         field_cut(st);
     }
 }
@@ -2885,11 +3199,11 @@ pub fn InputPaste() {
         rte_paste();
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_paste_from_clipboard(st);
         return;
     }
-    if let Some(st) = FOCUSED_FIELD.with(|f| f.get()) {
+    if let Some(st) = field_input_state().borrow().focused {
         field_paste(st);
     }
 }
@@ -2900,13 +3214,13 @@ pub fn InputSelectAll() {
         rte_select_all();
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
+    if let Some(st) = rich_input_state().borrow().focused {
         rich_select_all_field(st);
         return;
     }
     // 单行 TextField：全选（OTP 有自己的定位模型，跳过）
-    if let Some(st) = FOCUSED_FIELD.with(|f| f.get()) {
-        if OTP_INPUT.with(|m| m.borrow().contains_key(&state_id(st))) {
+    if let Some(st) = field_input_state().borrow().focused {
+        if field_input_state().borrow().otp.contains_key(&state_id(st)) {
             return;
         }
         field_select_all(st);
@@ -2936,7 +3250,7 @@ pub fn InputFindNext() {
 
 /// 平台每帧按键时回报 Shift 状态（方向键据此扩展选区）。
 pub fn SetShiftState(shift: bool) {
-    SHIFT_HELD.with(|s| s.set(shift));
+    rich_input_state().borrow_mut().shift = shift;
 }
 
 // ── 供 `rich_text_editor` 模块复用的焦点 / 剪贴板 / IME 辅助（pub(crate)） ──
@@ -2944,39 +3258,39 @@ pub fn SetShiftState(shift: bool) {
 /// 清空所有输入焦点（普通 TextField + RichTextEdit + Quill 富文本编辑器 + IME 合成）。
 pub(crate) fn blur_fields() {
     set_field_focus(None);
-    FOCUSED_RICH.with(|r| r.set(None));
+    rich_input_state().borrow_mut().focused = None;
     rich_editor_blur();
-    PREEDIT.with(|p| p.borrow_mut().clear());
+    field_input_state().borrow_mut().preedit.clear();
 }
 
 /// 读取线程局部剪贴板。
 pub(crate) fn clipboard_get() -> String {
-    CLIPBOARD.with(|c| c.borrow().clone())
+    rich_input_state().borrow().clipboard.clone()
 }
 
 /// 写入线程局部剪贴板。
 pub(crate) fn clipboard_set(s: &str) {
-    CLIPBOARD.with(|c| *c.borrow_mut() = s.to_string());
+    rich_input_state().borrow_mut().clipboard = s.to_string();
 }
 
 /// 公开：将文本写入线程局部剪贴板（供程序化「复制」按钮等使用）。
 pub fn copy_text(s: &str) {
-    CLIPBOARD.with(|c| *c.borrow_mut() = s.to_string());
+    rich_input_state().borrow_mut().clipboard = s.to_string();
 }
 
 /// 当前 IME 合成预览文本。
 pub(crate) fn preedit_text() -> String {
-    PREEDIT.with(|p| p.borrow().clone())
+    field_input_state().borrow().preedit.clone()
 }
 
 /// 清除 IME 合成预览文本。
 pub(crate) fn preedit_reset() {
-    PREEDIT.with(|p| p.borrow_mut().clear());
+    field_input_state().borrow_mut().preedit.clear();
 }
 
 /// 当前是否按住 Shift（方向键据此扩展选区）。
 pub(crate) fn shift_held() -> bool {
-    SHIFT_HELD.with(|s| s.get())
+    rich_input_state().borrow().shift
 }
 
 /// 滚轮：调整当前聚焦 RichTextEdit 的垂直滚动偏移（像素，向下为正）。
@@ -2986,8 +3300,8 @@ pub fn InputScroll(dy_px: f32) {
         rich_scroll(dy_px);
         return;
     }
-    if let Some(st) = FOCUSED_RICH.with(|f| f.get()) {
-        if let Some(cell) = RICHTEXT_SCROLL.with(|m| m.borrow().get(&state_id(st)).cloned()) {
+    if let Some(st) = rich_input_state().borrow().focused {
+        if let Some(cell) = rich_input_state().borrow().scroll.get(&state_id(st)).cloned() {
             cell.set(cell.get() + dy_px);
         }
     }
@@ -3120,7 +3434,7 @@ fn draw_rich(
         let prefix: String = chars[line_start..cs.caret].iter().collect();
         let (pw, _) = measure_text_with_measurer(&prefix, &style);
         let ly = y + pad_t + cl as f32 * line_h - sy;
-        let pre = PREEDIT.with(|p| p.borrow().clone());
+        let pre = field_input_state().borrow().preedit.clone();
         if !pre.is_empty() {
             // 对齐 TextField：合成文本以 secondary 色绘制并加下划线
             let (prw, prh) = measure_text_with_measurer(&pre, &style);
@@ -3169,17 +3483,20 @@ pub fn RichTextEdit(value: MutableState<String>, placeholder: &str, modifier: Mo
         m = m.border(1.5, colors.outline, 8.0);
     }
     let id = add_node(Policy::Box(Alignment::TopStart), m);
+    let rich_state = ensure_rich_input(&id);
 
     let caret = remember(|| mutableStateOf(CaretSel::default()));
-    RICHTEXT_CARET.with(|mm| {
-        mm.borrow_mut().insert(state_id(value), caret);
-    });
-    let scroll = RICHTEXT_SCROLL.with(|mm| {
-        mm.borrow_mut()
-            .entry(state_id(value))
-            .or_insert_with(|| std::rc::Rc::new(std::cell::Cell::new(0.0f32)))
-            .clone()
-    });
+    rich_state.borrow_mut().caret.insert(state_id(value), caret);
+    let scroll = rich_state
+        .borrow_mut()
+        .scroll
+        .entry(state_id(value))
+        .or_insert_with(|| std::rc::Rc::new(std::cell::Cell::new(0.0f32)))
+        .clone();
+    ensure_field_input(&id)
+        .borrow_mut()
+        .nodes
+        .insert(state_id(value), id.clone());
     let cs = caret.get();
     let shown = value.read_clone();
     let ph = placeholder.to_string();
@@ -3192,8 +3509,8 @@ pub fn RichTextEdit(value: MutableState<String>, placeholder: &str, modifier: Mo
         id.clone().clone().borrow_mut().text_value = Some(value);
         id.clone().borrow_mut().on_click = Some(Box::new(move || {
             set_field_focus(Some(value));
-            FOCUSED_RICH.with(|r| r.set(Some(value)));
-            PREEDIT.with(|p| p.borrow_mut().clear());
+            rich_input_state().borrow_mut().focused = Some(value);
+            field_input_state().borrow_mut().preedit.clear();
             let (lx, ly) = last_click_local();
             let chars: Vec<char> = value.read_clone().chars().collect();
             if chars.is_empty() {
@@ -3373,5 +3690,38 @@ mod richtext_tests {
         assert_eq!(line_len_at(&v, 1), 2);
         assert_eq!(idx_of_line_col(&v, 1, 1), 4);
         assert_eq!(line_col(&v, 4), (1, 1));
+    }
+
+    #[test]
+    fn input_enter_submit_does_not_reborrow_field_state() {
+        use compose::material::MaterialTheme;
+        use compose::runtime::{Composition, Recomposer, advance_frame};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let root = create_root_node(Alignment::TopStart);
+        let comp = Composition::new(root.clone());
+        let st = mutableStateOf("name".to_string());
+        let field_st = st;
+        comp.set_content(move || {
+            MaterialTheme(ColorScheme::light(), move || {
+                BareTextField(field_st, "", Modifier::new().width(120.0));
+            });
+        });
+        let tight = compose::foundation::Constraints::tight(200.0, 60.0);
+        compose::layout::perform_layout(root.clone(), tight);
+        advance_frame(1.0 / 60.0);
+        Recomposer::recompose_pending();
+        compose::layout::perform_layout(root.clone(), tight);
+
+        // 先固定输入路由状态宿主，避免无组合上下文时每次 field_input_state() 新建根。
+        let _ = field_input_state();
+        let fired = Rc::new(Cell::new(false));
+        let f = fired.clone();
+        set_on_submit(st, move || f.set(true));
+        set_field_focus(Some(st));
+        InputEnter();
+        assert!(fired.get(), "回车应触发登记的提交回调");
+        set_field_focus(None);
     }
 }

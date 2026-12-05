@@ -103,6 +103,116 @@ fn scrollbar_drag_scrolls_content() {
     assert!(ty1 > ty0, "向下拖拽滑块应下移（ty0={ty0}, ty1={ty1}）");
 }
 
+#[test]
+fn scrollbar_track_press_then_drag_scrolls() {
+    let root = setup(20, 100.0);
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let ty0 = scrollbar_thumb_y(&draw_tree(root.clone())).expect("溢出时应有滑块");
+
+    let (target, _, _) = hit_test(root.clone(), 10.0, 10.0).expect("应命中列表内节点");
+    // 点在 thumb 下方的轨道：先翻一屏，同时必须开启拖拽会话。
+    let press_y = 80.0;
+    assert!(
+        dispatch_scrollbar_down(target, 295.0, press_y),
+        "轨道按下应命中滚动条"
+    );
+    // 再拖 30px：ratio = 400/100 = 4 → offset 90+120=210（未到上限 300）。
+    assert!(
+        scrollbar_move_global(295.0, press_y + 30.0),
+        "轨道按下后拖动应被消费"
+    );
+    assert!(scrollbar_end_global(), "抬起应结束拖拽");
+
+    let ty1 = scrollbar_thumb_y(&draw_tree(root.clone())).expect("溢出时应有滑块");
+    // 只翻页 offset=90 → thumb_y≈23.6；拖动生效 offset=210 → thumb_y≈52.4。
+    assert!(
+        ty1 > ty0 + 30.0,
+        "轨道按下后继续拖动应额外滚动（ty0={ty0}, ty1={ty1}）"
+    );
+}
+
+#[test]
+fn scrollbar_track_click_with_outer_target_scrolls() {
+    use compose::layout::{current_root, set_current_root};
+    let root = setup(20, 100.0);
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+
+    let prev = current_root();
+    set_current_root(Some(root.clone()));
+    let before = compose::layout::scroll_metrics(find_scroll(&root)).unwrap().0;
+    // 把根当 target：hit_test 落在轨道空白区时常返回外层节点，
+    // 上溯不到滚动容器，必须靠从根 DFS 的兜底命中。
+    assert!(dispatch_scrollbar_down(root.clone(), 295.0, 80.0), "轨道空白区应命中滚动条");
+    let after = compose::layout::scroll_metrics(find_scroll(&root)).unwrap().0;
+    let _ = scrollbar_end_global();
+    set_current_root(prev);
+    assert!(after > before, "轨道点击应翻页（{before} -> {after}）");
+}
+
+fn find_scroll(root: &NodeRef) -> NodeRef {
+    fn dfs(id: NodeRef) -> Option<NodeRef> {
+        let (has, kids): (bool, Vec<NodeRef>) = compose::runtime::with_rt_pub(|_rt| {
+            let h = id.clone();
+            let n = h.borrow();
+            (n.scroll.is_some(), n.children.iter().map(|c| c.id()).collect())
+        });
+        if has { Some(id) } else { kids.into_iter().find_map(dfs) }
+    }
+    dfs(root.clone()).expect("应找到滚动节点")
+}
+
+#[test]
+fn scrollbar_thumb_ends_are_draggable() {
+    let root = setup(20, 100.0);
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let cmds = draw_tree(root.clone());
+    let thumb_color = expected().1;
+    let (tx, ty, tw, th) = cmds.iter().find_map(|c| match c {
+        DrawCmd::FillRRect { color, x, y, w, h, .. } if *color == thumb_color => {
+            Some((*x, *y, *w, *h))
+        }
+        _ => None,
+    }).expect("溢出时应有滑块");
+
+    // 拇指是圆角胶囊：顶/底端头的圆角处也必须能拖，不能被判成轨道翻页。
+    for (label, px, py) in [
+        ("顶缘", tx + tw / 2.0, ty + 1.0),
+        ("底缘", tx + tw / 2.0, ty + th - 1.0),
+        ("左缘", tx + 0.5, ty + th / 2.0),
+        ("右缘", tx + tw - 0.5, ty + th / 2.0),
+    ] {
+        let (target, _, _) = hit_test(root.clone(), px, py).expect("应命中滚动条");
+        assert!(dispatch_scrollbar_down(target, px, py), "{label} 应开启拖拽");
+        assert!(scrollbar_move_global(px, py + 8.0), "{label} 拖动应被消费");
+        assert!(scrollbar_end_global());
+    }
+}
+
+#[test]
+fn scrollbar_strip_right_edge_is_hittable() {
+    use compose::layout::{current_root, set_current_root};
+    let root = setup(20, 100.0);
+    perform_layout(root.clone(), Constraints::tight(300.0, 400.0));
+    let ty = scrollbar_thumb_y(&draw_tree(root.clone())).expect("溢出时应有滑块");
+    let prev = current_root();
+    set_current_root(Some(root.clone()));
+    // 视口宽 300：轨道视觉右缘在 298，节点右缘在 300。
+    // 用根当 target 模拟 hit_test 落空，最右两像素也必须能开启拖拽。
+    assert!(
+        dispatch_scrollbar_down(root.clone(), 299.0, ty + 2.0),
+        "滚动条最右缘应命中"
+    );
+    assert!(scrollbar_end_global());
+
+    // 容器右边还有一段空白外边距，视觉上仍属于滚动条区，也应能开启拖拽。
+    assert!(
+        dispatch_scrollbar_down(root.clone(), 320.0, ty + 2.0),
+        "滚动容器右侧空白区应命中"
+    );
+    assert!(scrollbar_end_global());
+    set_current_root(prev);
+}
+
 /// 复现 story「无显式高度、由父级约束」的嵌套滚动场景。
 #[test]
 fn scrollbar_in_nested_bounded_column() {

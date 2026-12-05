@@ -19,7 +19,10 @@ use compose_material::{InputUndo, RichTextEditor, RichTextEditorHandle};
 
 /// 构造一份文档并返回共享 `Ed`（供 focus + direct 调用）。
 fn make_ed(html: &str) -> Ed {
-    Rc::new(RefCell::new(EdState::from_blocks(parse_html(html))))
+    let root = create_root_node(Alignment::TopStart);
+    let mut state = EdState::from_blocks(parse_html(html));
+    state.node = Some(root);
+    Rc::new(RefCell::new(state))
 }
 
 #[test]

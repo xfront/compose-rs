@@ -29,7 +29,7 @@ pub enum Cursor {
     NotAllowed,
 }
 
-thread_local! {
+crate::rt_local! {
     static WANT: Cell<Cursor> = const { Cell::new(Cursor::Default) };
     static APPLIED: Cell<Cursor> = const { Cell::new(Cursor::Default) };
 }

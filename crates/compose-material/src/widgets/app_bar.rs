@@ -8,17 +8,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use compose::WindowHandle;
 use compose::layout::{
     Alignment, Arrangement, Clickable, ComposeNode, CrossAxisAlignment, Modifier, NodeRef, Policy,
     Spacer, viewport_size,
 };
 use compose::foundation::Color;
 use compose::material::{IconName, icon, theme_colors};
-use compose::runtime::{MutableState, mutableStateOf, remember};
+use compose::runtime::{
+    MutableState, current_node, mutableStateOf, remember, with_rt_pub,
+};
 
 use crate::widgets::overlay::{Overlay, PutIndexedAction, RememberOverlayKey, RunIndexedAction};
-use crate::widgets::{menu_panel_auto_width, set_menu_callback, set_menu_close, Text};
+use crate::widgets::{menu_panel_auto_width_on, set_menu_callback, set_menu_close, Text};
 
 /// 单个动作的下拉菜单：项文字 + 选择回调（下标从 0 起）。
 #[derive(Clone)]
@@ -83,35 +84,46 @@ impl AppBarAction {
     }
 }
 
-thread_local! {
-    /// 当前窗口是否有应用栏菜单打开（`AutoHideToolbar` 据此抑制自动收回）。
-    static MENU_OPEN: RefCell<Vec<(Option<WindowHandle>, MutableState<bool>)>> =
-        const { RefCell::new(Vec::new()) };
+compose::node_data! {
+    /// 应用栏菜单打开状态挂在宿主节点上（`AutoHideToolbar` 据此抑制自动收回）。
+    MENU_OPEN_STATE: MutableState<bool>;
 }
 
-/// 是否有任意窗口的应用栏菜单处于打开态。
+/// 是否有任意应用栏菜单处于打开态。
 /// 宿主的输入转发器用它避免菜单打开期间自动收起工具栏（收起会让菜单项点击丢失）。
 pub fn any_menu_open() -> bool {
-    MENU_OPEN.with(|m| m.borrow().iter().any(|(_, st)| st.get()))
-}
-
-/// 当前窗口的「菜单打开」共享状态；读它会注册依赖，写它会定向重组关心的控件。
-pub(crate) fn menu_open_state() -> MutableState<bool> {
-    let win = compose::current_window();
-    MENU_OPEN.with(|m| {
-        let mut m = m.borrow_mut();
-        if let Some((_, st)) = m.iter().find(|(w, _)| *w == win) {
-            return *st;
-        }
-        let st = mutableStateOf(false);
-        m.push((win, st));
-        st
+    with_rt_pub(|rt| {
+        rt.all_nodes().any(|n| {
+            n.data(&MENU_OPEN_STATE)
+                .map(|st| st.get())
+                .unwrap_or(false)
+        })
     })
 }
 
-fn close_menu(open: MutableState<Option<usize>>) {
+fn root_node(node: &NodeRef) -> NodeRef {
+    let mut cur = node.clone();
+    while let Some(parent) = cur.parent_ref() {
+        cur = parent;
+    }
+    cur
+}
+
+/// 当前组合根的「菜单打开」共享状态；读它会注册依赖，写它会定向重组关心的控件。
+pub(crate) fn menu_open_state() -> MutableState<bool> {
+    let here = current_node().expect("menu_open_state 必须在组合上下文中调用");
+    let node = root_node(&here);
+    if let Some(st) = node.data(&MENU_OPEN_STATE) {
+        return *st;
+    }
+    let st = mutableStateOf(false);
+    node.put_data(&MENU_OPEN_STATE, st);
+    st
+}
+
+fn close_menu(open: MutableState<Option<usize>>, menu_st: MutableState<bool>) {
     open.set(None);
-    menu_open_state().set(false);
+    menu_st.set(false);
     // 菜单关闭后 AutoHideToolbar 需要一帧来重启「离开 2 秒收回」倒计时。
     compose::animation::request_anim_frames();
 }
@@ -142,28 +154,32 @@ pub fn app_bar_actions(actions: Vec<AppBarAction>, size: f32, color: Color) {
     }
 
     let key = RememberOverlayKey();
+    let action_node = current_node().expect("Toolbar 必须在组合上下文中调用");
     let open = remember(|| mutableStateOf(None::<usize>));
+    let menu_st = menu_open_state();
     let anchors: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
 
-    // 动作表每趟组合刷新：节点上的 handler 只持有 key + 下标，避免闭包陈旧。
+    // 动作表挂在组合节点上：handler 只持有节点句柄 + 下标，避免闭包陈旧。
     let open_click = open;
+    let menu_st_click = menu_st;
     let menus_click = menus.clone();
-    PutIndexedAction(key, move |i| {
+    PutIndexedAction(&action_node, move |i| {
         if menus_click.get(i).and_then(|m| m.as_ref()).is_some() {
             // Toggle: clicking the pill that is already open must close it.
             // Otherwise `set(Some(i))` is a no-op (same value), leaving the menu
             // permanently open when the full-screen scrim click is lost (e.g.
             // raw-input hosts where pointer down/up straddle an overlay rebuild).
             if open_click.get() == Some(i) {
-                close_menu(open_click);
+                close_menu(open_click, menu_st_click);
             } else {
                 open_click.set(Some(i));
-                menu_open_state().set(true);
+                menu_st_click.set(true);
             }
         } else if let Some(f) = clicks.get(i) {
             f();
         }
     });
+    let action_click_node = action_node.clone();
 
     anchors.borrow_mut().clear();
     for (i, ic) in icons.into_iter().enumerate() {
@@ -184,9 +200,10 @@ pub fn app_bar_actions(actions: Vec<AppBarAction>, size: f32, color: Color) {
                 Modifier::new().size(size, size),
             )
         };
+        let node_for_click = action_click_node.clone();
         let id = ComposeNode(
             policy,
-            base.clickable(move || RunIndexedAction(key, i)),
+            base.clickable(move || RunIndexedAction(&node_for_click, i)),
             move || match label.clone() {
                 Some(t) => {
                     Text(t, crate::tokens::body_small(color), Modifier::new());
@@ -210,18 +227,21 @@ pub fn app_bar_actions(actions: Vec<AppBarAction>, size: f32, color: Color) {
     let open_overlay = open;
     let menus_overlay = menus;
     let anchors_overlay = anchors;
+    let menu_st_overlay = menu_st;
     Overlay(key, idx.is_some(), move || {
         let Some(i) = idx else { return };
         let Some(menu) = menus_overlay.get(i).and_then(|m| m.as_ref()).cloned() else {
             return;
         };
-        set_menu_callback(key, {
+        let cb_node = current_node().expect("Toolbar 菜单必须在组合上下文中调用");
+        set_menu_callback(&cb_node, {
             let cb = menu.on_selected.clone();
             move |n| cb(n)
         });
-        set_menu_close(key, {
+        set_menu_close(&cb_node, {
             let close = open_overlay;
-            move || close_menu(close)
+            let menu_st_close = menu_st_overlay;
+            move || close_menu(close, menu_st_close)
         });
         let items = menu.items.clone();
         let anchor = anchors_overlay.borrow_mut().get(i).cloned().map(|r| r.id());
@@ -237,12 +257,14 @@ pub fn app_bar_actions(actions: Vec<AppBarAction>, size: f32, color: Color) {
             None => Modifier::new().fill_max_size(),
         };
         let close_scrim = open_overlay;
+        let menu_st_scrim = menu_st_overlay;
+        let cb_node_panel = cb_node.clone();
         Clickable(
             scrim_mod.no_indication(),
-            move || close_menu(close_scrim),
+            move || close_menu(close_scrim, menu_st_scrim),
             move || {
                 if let Some(a) = &anchor_cap {
-                    menu_panel_auto_width(key, a.clone(), &items);
+                    menu_panel_auto_width_on(cb_node_panel.clone(), key, a.clone(), &items);
                 }
             },
         );

@@ -11,6 +11,7 @@
 //! - `GraphicsLayer`：`Modifier.graphicsLayer/alpha/rotate/scale` 生成 `SaveLayer/Transform/
 //!   Restore` 命令，子树整体图层合成（对齐 Compose `GraphicsLayer`）
 
+use std::any::Any;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -50,7 +51,10 @@ pub fn node_key(rt: &Rt, id: NodeRef) -> NodeKey {
 
 /// 公开版 `node_key`（组合期调用，用 `Rc<Cell<Option<NodeKey>>>` 持有即可）。
 pub fn node_key_of(id: NodeRef) -> NodeKey {
-    crate::runtime::with_rt_pub(|rt| node_key(rt, id))
+    // 只读节点自身即可，绝不能进 runtime —— gesture 等会在 runtime 借用内调用它。
+    id.borrow()
+        .identity
+        .unwrap_or_else(|| NodeKey::fallback(id.clone()))
 }
 
 /// 公开版 `resolve_node_key`（回调/帧驱动里把稳定身份换回当前节点）。
@@ -73,7 +77,7 @@ pub fn resolve_node_key(rt: &Rt, key: NodeKey) -> Option<NodeRef> {
 /// 对象节点单元：节点身份与生命周期完全由 `Rc<NodeCell>` 决定。
 pub type NodeCell = RefCell<Node>;
 
-thread_local! {
+crate::rt_local! {
     /// `NodeKey → 当前对象节点`：手势捕获/按身份解析走 O(1) 查表，不再每帧全 arena 扫描。
     static NODE_KEY_INDEX: RefCell<HashMap<NodeKey, NodeRef>> = RefCell::new(HashMap::new());
 }
@@ -111,6 +115,37 @@ impl From<&NodeRef> for NodeRef {
     }
 }
 
+/// 挂在节点上的某类数据的「类型化键」。用静态地址而非 `TypeId` 区分同类型多份状态。
+pub struct NodeData<T> {
+    _marker: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> NodeData<T> {
+    pub const fn new() -> Self {
+        Self {
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn key(&self) -> usize {
+        self as *const Self as usize
+    }
+}
+
+#[macro_export]
+macro_rules! node_data {
+    ($(
+        $(#[$meta:meta])*
+        $name:ident: $ty:ty;
+    )*) => {
+        $(
+            $(#[$meta])*
+            static $name: $crate::layout::NodeData<$ty> = $crate::layout::NodeData::new();
+        )*
+    };
+}
+
 impl NodeRef {
     pub(crate) fn new(node: Node) -> Self {
         Self(Rc::new(RefCell::new(node)))
@@ -142,9 +177,43 @@ impl NodeRef {
     pub fn key(&self) -> NodeKey {
         node_key_of(self.id())
     }
+
+    /// 读取挂在本节点上的类型化数据。
+    pub fn data<T: 'static>(&self, key: &NodeData<T>) -> Option<Ref<'_, T>> {
+        Ref::filter_map(self.borrow(), |node| {
+            node.data
+                .get(&key.key())
+                .and_then(|v| v.downcast_ref::<T>())
+        })
+        .ok()
+    }
+
+    /// 可变读取挂在本节点上的类型化数据。
+    pub fn data_mut<T: 'static>(&self, key: &NodeData<T>) -> Option<RefMut<'_, T>> {
+        RefMut::filter_map(self.borrow_mut(), |node| {
+            node.data
+                .get_mut(&key.key())
+                .and_then(|v| v.downcast_mut::<T>())
+        })
+        .ok()
+    }
+
+    /// 写入挂在本节点上的类型化数据（同键覆盖）。
+    pub fn put_data<T: 'static>(&self, key: &NodeData<T>, value: T) {
+        self.borrow_mut().data.insert(key.key(), Box::new(value));
+    }
+
+    /// 移除并返回挂在本节点上的类型化数据。
+    pub fn remove_data<T: 'static>(&self, key: &NodeData<T>) -> Option<T> {
+        self.borrow_mut()
+            .data
+            .remove(&key.key())
+            .and_then(|v| v.downcast::<T>().ok())
+            .map(|v| *v)
+    }
 }
 
-thread_local! {
+crate::rt_local! {
     static NODE_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -183,7 +252,7 @@ pub struct PopupPosition {
     pub provider: Box<dyn PopupPositionProvider>,
 }
 
-/// 节点数据（存于中央 arena，禁止跨线程）。
+/// 节点数据（由 `Rc<NodeCell>` 持有，`NodeRef` 即身份；禁止跨线程）。
 pub struct Node {
     /// 槽位是否存活（`add_node` 复用槽位时重置；`free_subtree` 置否，兜底防重复释放）。
     pub alive: bool,
@@ -248,6 +317,9 @@ pub struct Node {
     /// 需重绘（内容/几何/时间相关变化）。布局 `dirty` 会在稳定后清脏，但绘制需保留该标记，
     /// 以驱动「回放失效」，避免缓存冻结时间相关节点（光标闪烁/Pulse）。
     pub draw_invalid: bool,
+    /// 挂在该节点上的类型化数据（组合期通过 `current_node()` + `NodeData` 读写）。
+    /// key 是 `NodeData` 静态地址，避免同类型多份状态互相覆盖。
+    pub data: HashMap<usize, Box<dyn Any>>,
 }
 
 /// 单个节点的绘制片段：前缀（背景/材质/裁剪/自身绘制）与后缀（滚动条/边框/ClipPop），
@@ -298,6 +370,7 @@ impl Node {
             last_scroll: 0.0,
             draw_cache: None,
             draw_invalid: false,
+            data: HashMap::new(),
         }
     }
 }
@@ -316,7 +389,7 @@ pub struct ScrollInfo {
 }
 
 /// 标记节点本身 + 全部祖先为脏（作用域重组 / 几何变化时，保证祖先不被「跳过」而漏掉本节点）。
-thread_local! {
+crate::rt_local! {
     /// 各组合根的绘制失效标记（对齐 Compose「layer 失效汇总」）。
     ///
     /// 按根分开记：多窗口下 A 窗口的绘制遍历不能消费 B 窗口的脏标记，否则 B 会走
@@ -1335,25 +1408,16 @@ impl Placeable {
 
 // ══════════════════════════════ 节点创建 ══════════════════════════════
 
-thread_local! {
-    /// `Modifier::VerticalScroll()/HorizontalScroll()` 这类「纯修饰符」滚动容器的偏移暂存。
-    /// material 的 `scroll_container` 用 `remember` 保住偏移；纯修饰符容器每帧随整棵子树
-    /// 重建、`node.scroll` 会被重置，故按节点 identity（作用域 + 序号，跨重组稳定）把偏移
-    /// 带过去，避免展开树节点 / 改选列表项时滚动位置跳回顶部。
-    static SCROLL_CARRY: std::cell::RefCell<std::collections::HashMap<NodeKey, f32>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
 /// 创建节点并挂到当前父节点。
 pub fn add_node(policy: Policy, modifier: Modifier) -> NodeRef {
     crate::runtime::with_rt_pub(|rt| {
-        let parent = rt.parent_stack.last().cloned();
+        let parent = rt.current_node_ref();
         let mut node = Node::new(policy, modifier);
         let explicit_key = node.modifier.elems.iter().find_map(|e| match e {
             ModElem::Key(k) => Some(*k),
             _ => None,
         });
-        node.identity = rt.scope_stack.last().copied().map(|scope| {
+        node.identity = rt.current_scope_id().map(|scope| {
             let ordinal = rt.scopes[scope.0 as usize]
                 .as_mut()
                 .expect("active composition scope")
@@ -1384,7 +1448,7 @@ pub fn add_node(policy: Policy, modifier: Modifier) -> NodeRef {
         if let Some(vertical) = scroll_axis {
             let offset = node
                 .identity
-                .and_then(|idv| SCROLL_CARRY.with(|m| m.borrow().get(&idv).copied()))
+                .and_then(|idv| rt.scroll_carry.get(&idv).copied())
                 .unwrap_or(0.0);
             node.scroll = Some(ScrollInfo {
                 vertical,
@@ -1675,7 +1739,7 @@ pub fn layout_node_counts() -> (u32, u32) {
     (MEASURED.with(|c| c.get()), PLACED.with(|c| c.get()))
 }
 
-thread_local! {
+crate::rt_local! {
     static MEASURED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static PLACED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -3149,7 +3213,7 @@ pub fn heuristic_text_at(text: &str, style: &TextStyle, max_w: f32) -> (f32, f32
     }
 }
 
-thread_local! {
+crate::rt_local! {
     static TEXT_MEASURER: RefCell<Option<Box<dyn TextMeasurer>>> = const { RefCell::new(None) };
 }
 
@@ -3586,7 +3650,7 @@ pub fn draw_tree_retained_into(
     walk_consumed(root.clone());
 }
 
-thread_local! {
+crate::rt_local! {
     /// 本轮 `draw_tree_tagged` 是否有节点的绘制输出真正改变（增量脏区判据）。
     /// 为空表示画面逐命令与上一帧一致，平台可据此跳过 DisplayList 重建与 GPU 上传。
     static SCENE_CHANGED: Cell<bool> = const { Cell::new(false) };
@@ -4074,44 +4138,32 @@ fn hit_node(rt: &Rt, id: NodeRef, px: f32, py: f32, ax: f32, ay: f32) -> Option<
     }
 }
 
-// 点击坐标（事件分发时记录，Slider 等读取局部坐标）。
-thread_local! {
-    static LAST_CLICK: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
-}
+// 点击坐标（事件分发时记录，Slider 等读取局部坐标）；归属当前运行时而非线程。
 
 pub(crate) fn set_last_click(x: f32, y: f32) {
-    LAST_CLICK.with(|c| c.set((x, y)));
+    crate::runtime::with_rt_pub(|rt| rt.last_click = (x, y));
 }
 
 /// 最近一次点击的节点内局部坐标。
 pub fn last_click_local() -> (f32, f32) {
-    LAST_CLICK.with(|c| c.get())
-}
-
-// 最近一次指针的**全局**坐标（按下/移动/抬起均记录，供拖拽起点计算）。
-thread_local! {
-    static LAST_POINTER: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
+    crate::runtime::with_rt_pub(|rt| rt.last_click)
 }
 
 pub fn set_last_pointer_global(x: f32, y: f32) {
-    LAST_POINTER.with(|p| p.set((x, y)));
+    crate::runtime::with_rt_pub(|rt| rt.last_pointer = (x, y));
 }
 
 pub fn last_pointer_global() -> (f32, f32) {
-    LAST_POINTER.with(|p| p.get())
+    crate::runtime::with_rt_pub(|rt| rt.last_pointer)
 }
 
 // 拖拽会话：`(container_x, container_y, container_w, container_h, 比例状态, 是否水平)`。
 //
 // 在按下分隔条时记录容器几何快照（容器几何在拖拽期间恒定），并持有可复制的比例
 // `MutableState`；后续 `pointer_move` 直接更新比例，**不依赖随重组变化的节点 id**。
-thread_local! {
-    static DRAG_SESSION: RefCell<Option<DragSession>> = RefCell::new(None);
-}
-
 /// 一次比例拖拽（分隔条 / 滑块）：全局指针 → 归属矩形内的 0..1，写回 `ratio`。
 #[derive(Clone)]
-struct DragSession {
+pub(crate) struct DragSession {
     x: f32,
     y: f32,
     w: f32,
@@ -4134,8 +4186,8 @@ pub fn begin_drag_session(
     lo: f32,
     hi: f32,
 ) {
-    DRAG_SESSION.with(|d| {
-        *d.borrow_mut() = Some(DragSession {
+    crate::runtime::with_rt_pub(|rt| {
+        rt.drag_session = Some(DragSession {
             x: cx,
             y: cy,
             w: cw,
@@ -4144,7 +4196,7 @@ pub fn begin_drag_session(
             horizontal,
             lo,
             hi,
-        })
+        });
     });
 }
 
@@ -4155,7 +4207,7 @@ pub fn node_abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
 
 /// 指针移动时驱动拖拽；返回是否有活动拖拽被处理。
 pub fn drag_move_global(x: f32, y: f32) -> bool {
-    let sess = DRAG_SESSION.with(|d| d.borrow().clone());
+    let sess = crate::runtime::with_rt_pub(|rt| rt.drag_session.clone());
     let Some(s) = sess else { return false };
     let nr = if s.horizontal {
         if s.w > 0.0 {
@@ -4174,9 +4226,7 @@ pub fn drag_move_global(x: f32, y: f32) -> bool {
 
 /// 指针抬起时结束拖拽；返回之前是否有活动拖拽。
 pub fn drag_end_global() -> bool {
-    let had = DRAG_SESSION.with(|d| d.borrow().is_some());
-    DRAG_SESSION.with(|d| *d.borrow_mut() = None);
-    had
+    crate::runtime::with_rt_pub(|rt| rt.drag_session.take().is_some())
 }
 
 // ── 通用二维拖拽（取色器 SV 方块 / 停靠面板拖放等需同时读 x/y 的手势）──
@@ -4185,26 +4235,21 @@ pub fn drag_end_global() -> bool {
 ///
 /// `on_end` 是 Docking 之类「拖到哪就放到哪」手势的提交点：没有它，控件只能知道
 /// 拖拽经过的位置，无法在释放那一刻结算放置目标。
-struct Drag2D {
-    on_move: Box<dyn FnMut(f32, f32)>,
-    on_end: Option<Box<dyn FnOnce(f32, f32)>>,
-    on_cancel: Option<Box<dyn FnOnce()>>,
-}
-
-thread_local! {
-    /// 活动二维拖拽会话（全局唯一）。
-    static DRAG_2D: RefCell<Option<Drag2D>> = const { RefCell::new(None) };
+pub(crate) struct Drag2D {
+    pub(crate) on_move: Box<dyn FnMut(f32, f32)>,
+    pub(crate) on_end: Option<Box<dyn FnOnce(f32, f32)>>,
+    pub(crate) on_cancel: Option<Box<dyn FnOnce()>>,
 }
 
 /// 开始一次二维拖拽（按下时调用）：`on_move` 在指针移动阶段收到全局 `(x, y)`。
 /// 与一维比例会话互斥使用（同一时刻只跑一个手势）。
 pub fn begin_drag_2d(on_move: impl FnMut(f32, f32) + 'static) {
-    DRAG_2D.with(|d| {
-        *d.borrow_mut() = Some(Drag2D {
+    crate::runtime::with_rt_pub(|rt| {
+        rt.drag_2d = Some(Drag2D {
             on_move: Box::new(on_move),
             on_end: None,
             on_cancel: None,
-        })
+        });
     });
 }
 
@@ -4225,19 +4270,19 @@ pub fn begin_drag_2d_full(
     on_end: impl FnOnce(f32, f32) + 'static,
     on_cancel: impl FnOnce() + 'static,
 ) {
-    DRAG_2D.with(|d| {
-        *d.borrow_mut() = Some(Drag2D {
+    crate::runtime::with_rt_pub(|rt| {
+        rt.drag_2d = Some(Drag2D {
             on_move: Box::new(on_move),
             on_end: Some(Box::new(on_end)),
             on_cancel: Some(Box::new(on_cancel)),
-        })
+        });
     });
 }
 
 /// 取消活动二维拖拽（Esc 等）：调用 `on_cancel` 并丢弃会话，**不**提交 `on_end`。
 /// 返回之前是否有活动会话。
 pub fn drag_2d_cancel_global() -> bool {
-    let sess = DRAG_2D.with(|d| d.borrow_mut().take());
+    let sess = crate::runtime::with_rt_pub(|rt| rt.drag_2d.take());
     let Some(s) = sess else {
         return false;
     };
@@ -4250,19 +4295,19 @@ pub fn drag_2d_cancel_global() -> bool {
 /// 指针移动时驱动二维拖拽；返回是否消费了本次移动。
 pub fn drag_2d_move_global(x: f32, y: f32) -> bool {
     // take-put：回调可能间接触及 runtime / 再次发起拖拽，不能持有 RefCell 借用。
-    let mut sess = DRAG_2D.with(|d| d.borrow_mut().take());
+    let mut sess = crate::runtime::with_rt_pub(|rt| rt.drag_2d.take());
     let Some(s) = sess.as_mut() else {
         return false;
     };
     (s.on_move)(x, y);
-    DRAG_2D.with(|d| *d.borrow_mut() = sess);
+    crate::runtime::with_rt_pub(|rt| rt.drag_2d = sess);
     true
 }
 
 /// 指针抬起结束二维拖拽；返回之前是否有活动会话。
 pub fn drag_2d_end_global() -> bool {
     let (gx, gy) = last_pointer_global();
-    let mut sess = DRAG_2D.with(|d| d.borrow_mut().take());
+    let mut sess = crate::runtime::with_rt_pub(|rt| rt.drag_2d.take());
     let Some(s) = sess.as_mut() else {
         return false;
     };
@@ -4284,7 +4329,7 @@ pub enum PullPhase {
 }
 
 /// 下拉目标（滚动容器 + 手势处理器）。
-struct PullTarget {
+pub(crate) struct PullTarget {
     /// 当前有效的节点 id（**每次组合都会变**，故随组合更新）。
     node: NodeRef,
     /// 手势处理器。
@@ -4292,7 +4337,7 @@ struct PullTarget {
 }
 
 /// 下拉会话（指针按下 → 移动 → 抬起）。
-struct PullSession {
+pub(crate) struct PullSession {
     /// 目标 key（稳定，跨重组不变）。
     key: u64,
     /// 按下时的全局 y。
@@ -4301,21 +4346,11 @@ struct PullSession {
     dist: f32,
 }
 
-thread_local! {
-    /// 下拉目标注册表：稳定 key → 目标（key 跨重组不变，节点 id 随组合更新）。
-    static PULL_TARGETS: RefCell<HashMap<u64, PullTarget>> = RefCell::new(HashMap::new());
-    /// 当前下拉会话（全局唯一）。
-    static PULL_SESSION: RefCell<Option<PullSession>> = RefCell::new(None);
-    /// 下拉目标 key 种子。
-    static PULL_KEY_SEED: Cell<u64> = const { Cell::new(0) };
-}
-
 /// 生成稳定的下拉目标 key（配合 `remember` 使用 → 跨重组不变）。
 pub fn next_pull_key() -> u64 {
-    PULL_KEY_SEED.with(|k| {
-        let v = k.get() + 1;
-        k.set(v);
-        v
+    crate::runtime::with_rt_pub(|rt| {
+        rt.pull_key_seq += 1;
+        rt.pull_key_seq
     })
 }
 
@@ -4324,15 +4359,15 @@ pub fn next_pull_key() -> u64 {
 /// `node` 为滚动容器节点；节点 id 随重组变化，故每次组合都要重新登记，
 /// 由**稳定 key** 关联，从而手势不依赖节点 id。
 pub fn register_pull_target(key: u64, node: NodeRef, handler: Box<dyn FnMut(PullPhase)>) {
-    PULL_TARGETS.with(|m| {
-        m.borrow_mut().insert(key, PullTarget { node, handler });
+    crate::runtime::with_rt_pub(|rt| {
+        rt.pull_targets.insert(key, PullTarget { node, handler });
     });
 }
 
 /// 注销下拉刷新目标（控件销毁时调用，避免注册表残留）。
 pub fn unregister_pull_target(key: u64) {
-    PULL_TARGETS.with(|m| {
-        m.borrow_mut().remove(&key);
+    crate::runtime::with_rt_pub(|rt| {
+        rt.pull_targets.remove(&key);
     });
 }
 
@@ -4352,10 +4387,10 @@ pub fn dispatch_pull_down(target: NodeRef, global_y: f32) -> bool {
         out
     });
     // 2) 链上第一个已注册的下拉目标
-    let found = PULL_TARGETS.with(|m| {
-        let mm = m.borrow();
+    let found = crate::runtime::with_rt_pub(|rt| {
         chain.iter().find_map(|id| {
-            mm.iter()
+            rt.pull_targets
+                .iter()
                 .find(|(_, t)| t.node == *id)
                 .map(|(k, _)| (*k, id.clone()))
         })
@@ -4374,8 +4409,8 @@ pub fn dispatch_pull_down(target: NodeRef, global_y: f32) -> bool {
     if !at_top {
         return false;
     }
-    PULL_SESSION.with(|s| {
-        *s.borrow_mut() = Some(PullSession {
+    crate::runtime::with_rt_pub(|rt| {
+        rt.pull_session = Some(PullSession {
             key,
             start_y: global_y,
             dist: 0.0,
@@ -4386,9 +4421,8 @@ pub fn dispatch_pull_down(target: NodeRef, global_y: f32) -> bool {
 
 /// 指针移动：推进下拉会话（返回是否消费了本次移动）。
 pub fn pull_move_global(global_y: f32) -> bool {
-    let sess = PULL_SESSION.with(|s| {
-        let mut g = s.borrow_mut();
-        match g.as_mut() {
+    let sess = crate::runtime::with_rt_pub(|rt| {
+        match rt.pull_session.as_mut() {
             Some(x) => {
                 x.dist = (global_y - x.start_y).max(0.0);
                 Some((x.key, x.dist))
@@ -4405,7 +4439,7 @@ pub fn pull_move_global(global_y: f32) -> bool {
 
 /// 指针抬起：结束下拉会话并通知（返回之前是否有活动会话）。
 pub fn pull_end_global() -> bool {
-    let sess = PULL_SESSION.with(|s| s.borrow_mut().take());
+    let sess = crate::runtime::with_rt_pub(|rt| rt.pull_session.take());
     let Some(sess) = sess else { return false };
     notify_pull(sess.key, PullPhase::Release(sess.dist));
     true
@@ -4413,13 +4447,22 @@ pub fn pull_end_global() -> bool {
 
 /// 向下拉目标派发手势阶段（就地调用；用 `try_borrow_mut` 避免回调内重入导致 panic）。
 fn notify_pull(key: u64, phase: PullPhase) {
-    let _ = PULL_TARGETS.try_with(|m| {
-        if let Ok(mut mm) = m.try_borrow_mut() {
-            if let Some(t) = mm.get_mut(&key) {
-                (t.handler)(phase);
-            }
-        }
+    // take-put：回调内可能重组 / 再次登记目标，绝不能在 runtime 借用中执行。
+    let mut handler = crate::runtime::with_rt_pub(|rt| {
+        rt.pull_targets.get_mut(&key).map(|t| {
+            std::mem::replace(&mut t.handler, Box::new(|_| {}))
+        })
     });
+    if let Some(h) = handler.as_mut() {
+        h(phase);
+    }
+    if let Some(h) = handler {
+        crate::runtime::with_rt_pub(|rt| {
+            if let Some(t) = rt.pull_targets.get_mut(&key) {
+                t.handler = h;
+            }
+        });
+    }
 }
 
 // ══════════════════════ 滚动条（非移动平台） ══════════════════════
@@ -4561,50 +4604,75 @@ fn scrollbar_geometry(rt: &Rt, id: NodeRef, ax: f32, ay: f32) -> Option<Scrollba
 }
 
 /// 自命中目标上溯，找命中滚动条区域（右侧 12px 竖条 / 底部 12px 横条）的滚动容器。
-fn scrollbar_hit(target: NodeRef, x: f32, y: f32) -> Option<NodeRef> {
+pub(crate) fn scrollbar_hit(target: NodeRef, x: f32, y: f32) -> Option<NodeRef> {
     crate::runtime::with_rt_pub(|rt| {
         let mut cur = Some(target.clone());
         while let Some(id) = cur {
-            // 隐藏滚动条的容器无可拖拽的条区，不参与滚动条命中。
-            if id.clone().clone().borrow_mut().modifier.scrollbar_hidden() {
-                cur = id.clone().parent_ref().map(|p| p.id());
-                continue;
+            if let Some(found) = scrollbar_strip_node(rt, id.clone(), x, y, false) {
+                return Some(found);
             }
-            let s = id.clone().clone().borrow().scroll.clone();
-            if let Some(s) = s {
-                let (ax, ay, w, h) = abs_rect(rt, id.clone());
-                let viewport = if s.vertical { h } else { w };
-                let overflow = s.content_size - viewport;
-                if overflow > 0.0 {
-                    let in_strip = if s.vertical {
-                        x >= ax + w - 12.0 && x <= ax + w && y >= ay && y <= ay + h
-                    } else {
-                        y >= ay + h - 12.0 && y <= ay + h && x >= ax && x <= ax + w
-                    };
-                    if in_strip {
-                        return Some(id.clone());
-                    }
-                }
-            }
-            cur = id.clone().clone().parent_ref().map(|p| p.id());
+            cur = id.clone().parent_ref().map(|p| p.id());
+        }
+        // 兜底：轨道最右缘常常「没有内容节点」——hit_test 命中的是外层容器甚至根，
+        // 从 target 上溯永远到不了兄弟子树里的滚动容器。从根 DFS 再找一次，
+        // 保证点在滚动条轨道空白区也能命中。
+        if let Some(root) = current_root() {
+            return scrollbar_strip_node(rt, root, x, y, true);
         }
         None
     })
 }
 
+/// `descend`=true 时同时向子树查找；上溯路径上只查自身。
+fn scrollbar_strip_node(
+    rt: &Rt,
+    id: NodeRef,
+    x: f32,
+    y: f32,
+    descend: bool,
+) -> Option<NodeRef> {
+    let hidden = id.clone().clone().borrow().modifier.scrollbar_hidden();
+    if !hidden {
+        let s = id.clone().clone().borrow().scroll.clone();
+        if let Some(s) = s {
+            let (ax, ay, w, h) = abs_rect(rt, id.clone());
+            let viewport = if s.vertical { h } else { w };
+            let overflow = s.content_size - viewport;
+            if overflow > 0.0 {
+                // 视觉轨道只有 8px，命中区向左多留一点；向右再放宽一截，覆盖滚动容器
+                // 右侧的空白外边距（那块地方 hit_test 命中的是外层节点，但视觉上仍是滚动条区）。
+                let strip = SCROLLBAR_GUTTER + 4.0;
+                let outside = 32.0;
+                let in_strip = if s.vertical {
+                    x >= ax + w - strip && x <= ax + w + outside && y >= ay && y <= ay + h
+                } else {
+                    y >= ay + h - strip && y <= ay + h + outside && x >= ax && x <= ax + w
+                };
+                if in_strip {
+                    return Some(id.clone());
+                }
+            }
+        }
+    }
+    if descend {
+        let kids: Vec<NodeRef> = id.clone().clone().borrow().children.iter().map(|c| c.id()).collect();
+        for ch in kids {
+            if let Some(found) = scrollbar_strip_node(rt, ch, x, y, true) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// 滚动条拖拽会话。
 #[derive(Clone)]
-struct ScrollbarSession {
+pub(crate) struct ScrollbarSession {
     node: NodeRef,
     vertical: bool,
     start_pos: f32,
     start_offset: f32,
     ratio: f32,
-}
-
-thread_local! {
-    /// 活动滚动条拖拽会话（全局唯一）。
-    static SCROLLBAR_SESSION: RefCell<Option<ScrollbarSession>> = const { RefCell::new(None) };
 }
 
 /// 指针按下：若落在滚动条区域则开启拖拽会话并消费事件（不再透传内容点击）。
@@ -4617,7 +4685,7 @@ pub fn dispatch_scrollbar_down(target: NodeRef, x: f32, y: f32) -> bool {
         let (ax, ay, _, _) = abs_rect(rt, node.clone());
         scrollbar_geometry(rt, node.clone(), ax, ay)
     });
-    if let Some(g) = geo {
+    if let Some(g) = geo.as_ref() {
         let (offset, viewport, vertical) = crate::runtime::with_rt_pub(|_rt| {
             let h = node.clone();
             let n = h.borrow();
@@ -4625,25 +4693,54 @@ pub fn dispatch_scrollbar_down(target: NodeRef, x: f32, y: f32) -> bool {
             let viewport = if s.vertical { n.height } else { n.width };
             (s.offset, viewport, s.vertical)
         });
+        // 拇指是圆角胶囊，视觉端头比矩形判定「胖」；给两端留容差，让按在端头
+        // 圆角上也算拖拇指，而不是触发整屏翻页（否则只有正中间那一小段拖得动）。
+        let pad = 3.0f32;
         let on_thumb = if vertical {
-            y >= g.thumb_y && y <= g.thumb_y + g.thumb_h
+            y >= g.thumb_y - pad && y <= g.thumb_y + g.thumb_h + pad
         } else {
-            x >= g.thumb_x && x <= g.thumb_x + g.thumb_w
+            x >= g.thumb_x - pad && x <= g.thumb_x + g.thumb_w + pad
         };
         if !on_thumb {
             let before = if vertical { y < g.thumb_y } else { x < g.thumb_x };
             let page = viewport * 0.9;
             set_scroll_offset(node.clone(), offset + if before { -page } else { page });
-            return true;
+            // 轨道按下同样要开启拖拽会话：先翻一屏，再按住拖动继续滚。
+            // 这里早退会让 thumb 之外的区域完全拖不动（大列表 thumb 只有 18px，
+            // 用户点轨道拖动是常态），表现就是「滚动条拖不动」。
         }
     }
+    // 拖动比例 = 可滚距离 / 拇指可移动距离。用 content/viewport 只是近似，
+    // 拇指被 clamp 到最小长度时会严重偏离，导致「拖一点、滚一大截」像拖不动。
+    // 用真实几何算出的比例，拇指始终精确跟手。
+    let ratio = if let Some(g) = geo {
+        let (track_len, thumb_len) = if g.thumb_w <= g.thumb_h {
+            (g.track_h, g.thumb_h)
+        } else {
+            (g.track_w, g.thumb_w)
+        };
+        let travel = (track_len - thumb_len).max(1.0);
+        crate::runtime::with_rt_pub(|_rt| {
+            let h = node.clone();
+            let n = h.borrow();
+            let s = n.scroll.as_ref().unwrap();
+            let viewport = if s.vertical { n.height } else { n.width };
+            (s.content_size - viewport).max(0.0) / travel
+        })
+    } else {
+        crate::runtime::with_rt_pub(|_rt| {
+            let h = node.clone();
+            let n = h.borrow();
+            let s = n.scroll.as_ref().unwrap();
+            let viewport = if s.vertical { n.height } else { n.width };
+            s.content_size / viewport.max(1.0)
+        })
+    };
     let session = crate::runtime::with_rt_pub(|rt| {
         let __n_handle = node.clone().clone();
         let n = __n_handle.borrow();
         let s = n.scroll.as_ref().unwrap();
         let vertical = s.vertical;
-        let viewport = if vertical { n.height } else { n.width };
-        let ratio = s.content_size / viewport.max(1.0);
         ScrollbarSession {
             node: node.clone(),
             vertical,
@@ -4652,13 +4749,13 @@ pub fn dispatch_scrollbar_down(target: NodeRef, x: f32, y: f32) -> bool {
             ratio,
         }
     });
-    SCROLLBAR_SESSION.with(|s| *s.borrow_mut() = Some(session));
+    crate::runtime::with_rt_pub(|rt| rt.scrollbar_session = Some(session));
     true
 }
 
 /// 指针移动：推进滚动条拖拽（返回是否消费）。
 pub fn scrollbar_move_global(x: f32, y: f32) -> bool {
-    let sess = SCROLLBAR_SESSION.with(|s| s.borrow().clone());
+    let sess = crate::runtime::with_rt_pub(|rt| rt.scrollbar_session.clone());
     let Some(sess) = sess else {
         return false;
     };
@@ -4686,7 +4783,7 @@ pub fn scrollbar_move_global(x: f32, y: f32) -> bool {
 
 /// 指针抬起：结束滚动条拖拽（返回之前是否有活动会话）。
 pub fn scrollbar_end_global() -> bool {
-    SCROLLBAR_SESSION.with(|s| s.borrow_mut().take().is_some())
+    crate::runtime::with_rt_pub(|rt| rt.scrollbar_session.take().is_some())
 }
 
 /// 处理器在 runtime 借用外执行（take-put，处理器内部可再入 runtime）。
@@ -4820,7 +4917,7 @@ pub const LONG_PRESS_MS: u64 = 500;
 /// 同时存活的最大波纹数（快速连点时旧的先让位，避免无上限增长）。
 const RIPPLE_MAX: usize = 6;
 
-thread_local! {
+crate::rt_local! {
     /// 按压计时基准。必须是**实时**单调钟而不是帧钟：空闲休眠时帧钟不前进，
     /// 按下时刻会停在很久以前，波纹一上来就已是「长大完毕」的状态。
     static PRESS_EPOCH: std::time::Instant = std::time::Instant::now();
@@ -5374,7 +5471,7 @@ pub fn dispatch_scroll(target: Option<NodeRef>, dy: f32) -> bool {
     })
 }
 
-thread_local! {
+crate::rt_local! {
     /// 各组合根的视口尺寸（多窗口：每个窗口一个根，各自独立视口）。
     static VIEWPORTS: RefCell<HashMap<ScopeId, (f32, f32)>> = RefCell::new(HashMap::new());
     /// 未指定根时的兜底视口（单根宿主 / 无头测试的 `set_viewport` 走这里）。
@@ -5528,8 +5625,9 @@ pub(crate) fn update_scroll_content(rt: &mut Rt, id: NodeRef) {
     id.clone().clone().borrow_mut().last_scroll = new_off;
     // 按 identity 暂存偏移：纯修饰符滚动容器（`Modifier::VerticalScroll()`）随子树重建
     // 时，`add_node` 会从这里读回偏移，滚动位置不跳回顶部（见 add_node 的 Scroll 翻译）。
-    if let Some(idv) = id.clone().clone().borrow_mut().identity {
-        SCROLL_CARRY.with(|m| m.borrow_mut().insert(idv, new_off));
+    let identity = id.borrow().identity;
+    if let Some(idv) = identity {
+        rt.scroll_carry.insert(idv, new_off);
     }
     if mark {
         mark_dirty_path(rt, id.clone());

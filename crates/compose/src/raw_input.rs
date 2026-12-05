@@ -60,7 +60,7 @@ pub fn modifiers() -> Modifiers {
     Modifiers { ctrl, shift, alt, meta }
 }
 
-thread_local! {
+crate::rt_local! {
     static HANDLERS: RefCell<Vec<(WindowHandle, RawHandler)>> = const { RefCell::new(Vec::new()) };
 }
 

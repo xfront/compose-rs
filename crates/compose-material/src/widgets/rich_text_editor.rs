@@ -16,12 +16,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use compose::foundation::Color;
 use compose::layout::{
-    Alignment, Arrangement, Column, CrossAxisAlignment, DrawBuilder, Modifier, Policy, Row,
+    Alignment, Arrangement, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeRef, Policy, Row,
     TextStyle, add_node, begin_drag_2d, last_click_local, measure_text_with_measurer,
     node_abs_rect,
 };
 use compose::material::{glass_spec, theme_colors};
-use compose::runtime::{MutableState, NavKey, mutableStateOf, remember, with_rt_pub};
+use compose::runtime::{
+    MutableState, NavKey, mutableStateOf, remember, with_rt_pub,
+};
 
 use crate::tokens;
 
@@ -158,6 +160,8 @@ pub struct EdState {
     pub find_matches: Vec<(usize, usize, usize)>,
     /// 当前高亮的查找命中下标（F3 循环）。
     pub find_idx: usize,
+    /// 该编辑器挂载的视觉节点（焦点状态挂在它上面）。
+    pub node: Option<NodeRef>,
 }
 
 pub type Ed = Rc<RefCell<EdState>>;
@@ -180,6 +184,7 @@ impl EdState {
             find: None,
             find_matches: Vec::new(),
             find_idx: 0,
+            node: None,
         }
     }
 
@@ -1139,30 +1144,50 @@ pub fn to_markdown(blocks: &[Block]) -> String {
 
 // ── 焦点与平台事件路由（input.rs 各入口优先调用） ────────────────────────────
 
-thread_local! {
-    static RICH_ED_FOCUS: RefCell<Option<Ed>> = const { RefCell::new(None) };
+compose::node_data! {
+    /// 焦点挂在编辑器视觉节点上；路由入口从节点集合中找当前聚焦的 Ed。
+    RICH_ED_FOCUS_NODE: Option<Ed>;
+}
+
+fn focused_ed() -> Option<Ed> {
+    with_rt_pub(|rt| {
+        rt.all_nodes().find_map(|node| {
+            node.data(&RICH_ED_FOCUS_NODE)
+                .and_then(|slot| slot.clone())
+        })
+    })
 }
 
 fn with_ed(f: impl FnOnce(&mut EdState)) {
-    let ed = RICH_ED_FOCUS.with(|f| f.borrow().clone());
-    if let Some(ed) = ed {
+    if let Some(ed) = focused_ed() {
         f(&mut ed.borrow_mut());
     }
 }
 
 /// 是否有 RichTextEditor 持有键盘焦点。
 pub fn rich_editor_focused() -> bool {
-    RICH_ED_FOCUS.with(|f| f.borrow().is_some())
+    focused_ed().is_some()
 }
 
 /// 失焦（点击普通输入框 / 单行 RichTextEdit 时由 input.rs 调用）。
 pub fn rich_editor_blur() {
-    RICH_ED_FOCUS.with(|f| *f.borrow_mut() = None);
+    with_rt_pub(|rt| {
+        for node in rt.all_nodes() {
+            if let Some(mut slot) = node.data_mut(&RICH_ED_FOCUS_NODE) {
+                *slot = None;
+            }
+        }
+    });
 }
 
 /// 将某个 `RichTextEditor` 实例设为键盘输入焦点（平台路由据此分发字符/键）。
 pub fn rich_editor_focus(ed: Ed) {
-    RICH_ED_FOCUS.with(|f| *f.borrow_mut() = Some(ed));
+    let node = ed
+        .borrow()
+        .node
+        .clone()
+        .expect("RichTextEditor 必须先组合出编辑区节点");
+    node.put_data(&RICH_ED_FOCUS_NODE, Some(ed));
 }
 
 /// 字符输入（平台路由）。
@@ -1947,6 +1972,7 @@ pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
                 m = m.border(1.5, ec.outline, 8.0);
             }
             let id = add_node(Policy::Box(Alignment::TopStart), m);
+            ed_col.borrow_mut().node = Some(id.clone());
             let ed_press = ed_col.clone();
             let ed_draw = ed_col.clone();
             let id_cap = id.clone();
@@ -1971,16 +1997,31 @@ pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
                 // 命中链要求：dispatch_press_down 靠 on_click 判定命中；按下已完成定位，
                 // 这里留空避免重复 click_to_caret 清掉刚建立的选区锚点。
                 id.clone().borrow_mut().on_click = Some(Box::new(|| {}));
+                let focus_node = id.clone();
                 id.clone().borrow_mut().draw =
                     Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                         let mut st = ed_draw.borrow_mut();
-                        draw_editor(b, x, y, w, h, &mut st, &ec, rich_editor_focused());
+                        // draw 在 runtime 借用内执行：只读节点自身的数据，避免重入。
+                        let focused = focus_node
+                            .data(&RICH_ED_FOCUS_NODE)
+                            .map(|slot| slot.is_some())
+                            .unwrap_or(false);
+                        draw_editor(b, x, y, w, h, &mut st, &ec, focused);
                     }));
             });
             // 焦点期间只在闪烁相位翻转时失效编辑区节点（含子树与祖先）：否则光标被绘制
             // 缓存冻结，且增量快路径会因根未脏而直接回放旧画面。id 经 `remember` 容器刷新，
             // 不会指向陈旧节点；闪烁走定点唤醒，不让聚焦把整个应用拖回满帧率。
-            crate::widgets::input::blink_caret_while(id, rich_editor_focused);
+            let blink_node = id.clone();
+            crate::widgets::input::blink_caret_while(
+                id,
+                move || {
+                    blink_node
+                        .data(&RICH_ED_FOCUS_NODE)
+                        .map(|slot| slot.is_some())
+                        .unwrap_or(false)
+                },
+            );
         },
     );
 

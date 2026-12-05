@@ -47,9 +47,10 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use compose::animation::{Tween, remember_animatable};
-use compose::layout::{Alignment, Box as LayoutBox, Modifier, viewport_size};
+use compose::layout::{Alignment, Box as LayoutBox, Modifier, NodeRef, viewport_size};
 use compose::runtime::{
-    MutableState, disposable_effect, emit_keyed_scope, mutableStateOf, remember,
+    MutableState, current_node, disposable_effect, emit_keyed_scope, mutableStateOf, remember,
+    with_rt_pub,
 };
 use compose::ui::window::{Dialog as WindowDialog, DialogProperties};
 
@@ -820,15 +821,24 @@ fn provide_scene<K: NavKey>(
 
 // ══════════════════════════ 返回分发 ══════════════════════════
 
+#[derive(Clone)]
 struct BackEntry {
     token: u64,
     callback: Rc<dyn Fn()>,
     alive: Rc<Cell<bool>>,
 }
 
-thread_local! {
-    static BACK_STACK: RefCell<Vec<BackEntry>> = const { RefCell::new(Vec::new()) };
-    static BACK_TOKEN: Cell<u64> = const { Cell::new(1) };
+compose::node_data! {
+    /// 每个组合根各持一份返回栈；`dispatch_back` 从所有节点里找最上层条目。
+    NAV_BACK_STACK: RefCell<Vec<BackEntry>>;
+}
+
+fn nav_root_node() -> NodeRef {
+    let mut node = current_node().expect("NavDisplay 必须在组合上下文中调用");
+    while let Some(parent) = node.parent_ref() {
+        node = parent;
+    }
+    node
 }
 
 /// 返回键（Escape / 系统返回）派发到最上层导航显示 —— 由 `NavDisplay` 自动登记。
@@ -836,10 +846,19 @@ thread_local! {
 /// 平台 `Escape` 的既有链路是「先关最上层弹层（对话框/菜单），再走本函数」，
 /// 因此对话框打开时返回键先关闭对话框（其 dismiss 回调本身也会弹栈）。
 pub fn dispatch_back() -> bool {
-    let callback = BACK_STACK.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        stack.retain(|entry| entry.alive.get());
-        stack.last().map(|entry| entry.callback.clone())
+    let callback = with_rt_pub(|rt| {
+        let mut best: Option<BackEntry> = None;
+        for node in rt.all_nodes() {
+            let Some(cell) = node.data(&NAV_BACK_STACK) else { continue };
+            let mut stack = cell.borrow_mut();
+            stack.retain(|entry| entry.alive.get());
+            for entry in stack.iter() {
+                if best.as_ref().is_none_or(|b| entry.token > b.token) {
+                    best = Some(entry.clone());
+                }
+            }
+        }
+        best.map(|entry| entry.callback)
     });
     match callback {
         Some(callback) => {
@@ -851,27 +870,34 @@ pub fn dispatch_back() -> bool {
 }
 
 fn register_back(token: u64, callback: Rc<dyn Fn()>, alive: Rc<Cell<bool>>) {
-    BACK_STACK.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        stack.retain(|entry| entry.alive.get());
-        // 已有同 token 条目只刷新回调：重组频繁（动画每帧），若删后重推会让
-        // 多个 NavDisplay 的层级顺序随重组翻转。
-        if let Some(existing) = stack.iter_mut().find(|entry| entry.token == token) {
-            existing.callback = callback;
-            existing.alive = alive;
-            return;
-        }
-        stack.push(BackEntry {
-            token,
-            callback,
-            alive,
-        });
+    let root = nav_root_node();
+    if root.data(&NAV_BACK_STACK).is_none() {
+        root.put_data(&NAV_BACK_STACK, RefCell::new(Vec::new()));
+    }
+    let cell = root.data(&NAV_BACK_STACK).expect("nav root back stack");
+    let mut stack = cell.borrow_mut();
+    stack.retain(|entry| entry.alive.get());
+    // 已有同 token 条目只刷新回调：重组频繁（动画每帧），若删后重推会让
+    // 多个 NavDisplay 的层级顺序随重组翻转。
+    if let Some(existing) = stack.iter_mut().find(|entry| entry.token == token) {
+        existing.callback = callback;
+        existing.alive = alive;
+        return;
+    }
+    stack.push(BackEntry {
+        token,
+        callback,
+        alive,
     });
 }
 
 fn unregister_back(token: u64) {
-    BACK_STACK.with(|stack| {
-        stack.borrow_mut().retain(|entry| entry.token != token);
+    with_rt_pub(|rt| {
+        for node in rt.all_nodes() {
+            if let Some(cell) = node.data(&NAV_BACK_STACK) {
+                cell.borrow_mut().retain(|entry| entry.token != token);
+            }
+        }
     });
 }
 
@@ -1076,11 +1102,11 @@ impl<K: NavKey> NavDisplayBuilder<K> {
 
         // ── 返回键登记（同一 token 每次组合只刷新回调，不改变层级顺序）────
         let back_token = remember(|| {
-            BACK_TOKEN.with(|token| {
-                let value = token.get();
-                token.set(value + 1);
-                value
-            })
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1)
+                .max(1)
         });
         let alive = remember(|| Rc::new(Cell::new(true)));
         {
