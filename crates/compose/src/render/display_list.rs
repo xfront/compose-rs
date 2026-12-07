@@ -75,7 +75,7 @@ impl TextContext {
     fn get_paragraph(&mut self, Text: &str, style: &TextStyle, max_w: f32) -> &(Paragraph, f32) {
         let key = format!(
             "{}\u{1}{}\u{1}{:02x}{:02x}{:02x}{:02x}\u{1}{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{}\u{1}{}",
-            Text, style.size,
+            Text, style.size.value(),
             (style.color.r * 255.0) as u8, (style.color.g * 255.0) as u8,
             (style.color.b * 255.0) as u8, (style.color.a * 255.0) as u8,
             style.family, style.weight, style.italic as u8,
@@ -91,11 +91,11 @@ impl TextContext {
                 families: if style.family.is_empty() { Vec::new() } else { vec![style.family.clone()] },
                 weight: style.weight,
                 italic: style.italic,
-                size: style.size,
+                size: style.size.value(),
                 color: to_valo_color(&style.color),
                 letter_spacing: style.letter_spacing,
                 // valo 的 `height` 是 size 的倍数；我方按绝对像素给排版令牌，这里换算。
-                height: style.line_height.map(|px| px / style.size),
+                height: style.line_height.map(|px| px / style.size.value()),
                 ..Default::default()
             };
             pb.add_text(Text, &vstyle);

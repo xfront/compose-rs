@@ -13,7 +13,7 @@
 use compose::foundation::Color;
 use compose::layout::{Alignment, Arrangement, Box, Column, CrossAxisAlignment, Modifier, Row};
 use compose::material::theme_colors;
-use compose::runtime::{MutableState, mutableStateOf, remember};
+use compose::runtime::{MutableState, mutable_state_of, remember};
 
 use crate::tokens;
 use crate::widgets::{InkWellR, Text, VerticalScroll};
@@ -267,6 +267,7 @@ fn align_of(a: GridSheetTextAlign) -> Alignment {
 /// * 点击表头排序（再次点击反转方向）；点击单元格把 `(显示行, 列)` 写入
 ///   `selected`（`None` 表示未选中）。
 /// * 条件格式规则按列 key 匹配，首条命中生效（背景/前景/加粗）。
+#[compose::composable]
 pub fn GridSheet(
     columns: Vec<GridSheetColumn>,
     rows: Vec<GridSheetRow>,
@@ -278,7 +279,7 @@ pub fn GridSheet(
     let colors = theme_colors();
     let cols = columns;
     let rows_st = remember(|| rows);
-    let sort = remember(|| mutableStateOf((usize::MAX, true)));
+    let sort = remember(|| mutable_state_of((usize::MAX, true)));
     let ncols = cols.len();
     let (sort_col, asc) = sort.get();
 
@@ -310,7 +311,7 @@ pub fn GridSheet(
     Column(
         modifier
             .fill_max_width()
-            .background(colors.Surface, tokens::SHAPE_EXTRA_SMALL)
+            .background(colors.surface, tokens::SHAPE_EXTRA_SMALL)
             .border(1.0, colors.outline_variant, tokens::SHAPE_EXTRA_SMALL),
         Arrangement::Start,
         CrossAxisAlignment::Stretch,

@@ -3,7 +3,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{Box, create_root_node, draw_tree, perform_layout, Alignment, DrawCmd, Modifier};
 use compose::material::{MaterialTheme, ColorScheme};
-use compose::runtime::{mutableStateOf, remember, Composer, Composition};
+use compose::runtime::{mutable_state_of, remember, Composer, Composition};
 use compose_material::{
     AnimatedVisibility, OpenContainer,
 };
@@ -52,7 +52,7 @@ fn animated_visibility_wires_content() {
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
-            let vis = remember(|| mutableStateOf(true));
+            let vis = remember(|| mutable_state_of(true));
             AnimatedVisibility(vis.get(),
                 56.0,
                 Modifier::new(),

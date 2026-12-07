@@ -6,7 +6,7 @@ use compose::layout::{
     Row, TextStyle, create_root_node, dispatch_click_at, hit_test, perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composer, Composition, Recomposer, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composer, Composition, Recomposer, mutable_state_of, with_runtime};
 use compose_material::{InkWell, Overlay, OverlayHost, Text};
 
 const MENUS: &[&str] = &["File", "View", "Theme", "Help"];
@@ -21,8 +21,8 @@ fn build() -> (
     compose::runtime::MutableState<usize>,
 ) {
     let root = create_root_node(Alignment::TopStart);
-    let open_menu = mutableStateOf(CLOSED);
-    let page = mutableStateOf(0usize);
+    let open_menu = mutable_state_of(CLOSED);
+    let page = mutable_state_of(0usize);
     let comp = Composition::new(root.clone());
     let (om, pg) = (open_menu, page);
     comp.set_content(move || {
@@ -177,7 +177,7 @@ fn dropdown_is_visible_under_menu_bar() {
     println!("[dbg] open_menu={} page={}", open_menu.get(), page.get());
 
     // 打印下拉浮层及其首项的绝对位置
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         fn dump(rt: &compose::runtime::RuntimeData, id: NodeRef, depth: usize, ax: f32, ay: f32) {
             let __node_h_1758_h = id.clone();
             let n = __node_h_1758_h.borrow();
@@ -200,7 +200,7 @@ fn dropdown_is_visible_under_menu_bar() {
     });
 
     // 浮层应落在菜单栏正下方、高度非零且在视口内
-    let (dx, dy, dw, dh, kids) = with_rt_pub(|rt| {
+    let (dx, dy, dw, dh, kids) = with_runtime(|rt| {
         // 浮层内容 = OverlayHost 的最后一个孩子 → 其首个孩子即下拉 Column
         let host = rt.node(&root).borrow().children[0].id();
         let host = rt.node(host).borrow().children[0].id();
@@ -240,9 +240,9 @@ fn dropdown_is_visible_under_menu_bar() {
 /// gallery.rs 的壳：菜单栏 + 内容区（`Row(fill_max_size)` 占满）+ 走 `Overlay` 的下拉。
 fn build_gallery() -> (NodeRef, compose::runtime::MutableState<i8>) {
     let root = create_root_node(Alignment::TopStart);
-    let open_menu = mutableStateOf(CLOSED);
+    let open_menu = mutable_state_of(CLOSED);
     let comp = Composition::new(root.clone());
-    let (om, pg) = (open_menu, mutableStateOf(0usize));
+    let (om, pg) = (open_menu, mutable_state_of(0usize));
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -377,7 +377,7 @@ fn gallery_dropdown_is_not_squeezed_to_zero_height() {
     assert_eq!(open_menu.get(), 1, "菜单应已打开");
 
     // 浮层 = OverlayHost 的最后一个孩子（包装）→ clickable 背景 → 带 offset 的下拉列
-    let (dx, dy, dw, dh, kids) = with_rt_pub(|rt| {
+    let (dx, dy, dw, dh, kids) = with_runtime(|rt| {
         let host = rt.node(root.clone()).borrow().children[0].id();
         let host = rt.node(host).borrow().children[0].id();
         let overlay = rt.node(host).borrow().children.last().unwrap().id();

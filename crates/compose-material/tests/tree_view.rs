@@ -8,7 +8,7 @@ use compose::layout::{
     Alignment, Modifier, NodeRef, create_root_node, perform_layout, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of, with_runtime};
 use compose_material::{OverlayHost, TreeView, TreeNode};
 
 fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
@@ -20,7 +20,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 }
 
 fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut chain = Vec::new();
         let mut cur = Some(id.clone());
         while let Some(n) = cur {
@@ -55,7 +55,7 @@ fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
 
 /// 行节点：带 `on_click`（点击选中/展开）但**不是** focusable 容器（无 `key_handler`）。
 fn tree_rows() -> Vec<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut out = Vec::new();
         for n in rt.all_nodes() {
             if n.borrow().on_click.is_some() && n.borrow().key_handler.is_none() {
@@ -85,8 +85,8 @@ fn boot_tree(expanded: Vec<String>) -> NodeRef {
     set_viewport(w, h);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let exp: MutableState<Vec<String>> = mutableStateOf(expanded);
-    let sel: MutableState<String> = mutableStateOf(String::new());
+    let exp: MutableState<Vec<String>> = mutable_state_of(expanded);
+    let sel: MutableState<String> = mutable_state_of(String::new());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {

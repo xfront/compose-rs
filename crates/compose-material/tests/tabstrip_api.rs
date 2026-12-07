@@ -8,12 +8,12 @@ use compose::layout::{
     Alignment, Modifier, NodeRef, create_root_node, dispatch_click_at, perform_layout,
 };
 use compose::material::{ColorScheme, IconName, MaterialTheme};
-use compose::runtime::{Composition, advance_frame, with_rt_pub};
+use compose::runtime::{Composition, advance_frame, with_runtime};
 use compose_material::widgets::overlay::OverlayHost;
 use compose_material::widgets::{TabCallbacks, TabItem, TabMoreMode, TabStrip, TabStripOptions};
 
 fn click(id: NodeRef) {
-    let (w, h) = with_rt_pub(|rt| {
+    let (w, h) = with_runtime(|rt| {
         let n = id.borrow();
         (n.width, n.height)
     });
@@ -21,7 +21,7 @@ fn click(id: NodeRef) {
 }
 
 fn left(id: &NodeRef) -> f32 {
-    with_rt_pub(|_| id.borrow().x)
+    with_runtime(|_| id.borrow().x)
 }
 
 fn pump(root: NodeRef, n: usize) {

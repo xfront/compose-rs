@@ -81,6 +81,8 @@ mod winit_host {
         pub decorations: bool,
         /// Border thickness (logical px) that starts an OS resize drag; 0 disables.
         pub resize_border: f32,
+        /// Window insets injected into `LocalWindowInsets` for this composition.
+        pub insets: crate::foundation::WindowInsets,
     }
 
     impl Default for WindowConfig {
@@ -91,6 +93,7 @@ mod winit_host {
                 height: None,
                 decorations: true,
                 resize_border: 0.0,
+                insets: crate::foundation::WindowInsets::none(),
             }
         }
     }
@@ -104,7 +107,14 @@ mod winit_host {
                 height: Some(height),
                 decorations: true,
                 resize_border: 0.0,
+                insets: crate::foundation::WindowInsets::none(),
             }
+        }
+
+        /// 注入窗口边距（Android/iOS 后端可把系统栏 / IME 高度传进来）。
+        pub fn with_insets(mut self, insets: crate::foundation::WindowInsets) -> Self {
+            self.insets = insets;
+            self
         }
         /// Borderless window: the app draws its own title bar / window controls.
         pub fn undecorated(mut self) -> Self {
@@ -384,7 +394,7 @@ mod winit_host {
         // 组合期也要能读到 current_window()（内容里可能直接引用自己的窗口句柄）。
         let ctx = WindowCtx::enter(handle);
         let mut app = app;
-        let kernel = Kernel::new_sized(theme, w, h, move || app.content());
+        let kernel = Kernel::new_sized_with_insets(theme, w, h, config.insets, move || app.content());
         // 注册组合根 → 窗口：全局帧的定向重组在 WindowCtx 之外运行时，
         // run_scope 据此恢复归属窗口，防止浮层/菜单串到别的窗口。
         crate::runtime::register_root_window(kernel.root.clone(), handle.0);

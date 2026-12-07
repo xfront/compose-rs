@@ -1,10 +1,10 @@
 //! Docking 对外 API 对齐 compose-docking 的回归测试：
-//! `DockingSettings` / `activeDockableId` / `show` / 窗口级操作 / `NamedLayouts` / `dockLayout {}` DSL。
+//! `DockingSettings` / `active_dockable_id` / `show` / 窗口级操作 / `NamedLayouts` / `dock_layout {}` DSL。
 
 use compose::foundation::Constraints;
 use compose::layout::{
     Alignment, DrawCmd, Modifier, TextStyle, create_root_node, dispatch_press_down,
-    drag_2d_end_global, drag_2d_move_global, draw_tree, hit_test, perform_layout,
+    drag_2dend_global, drag_2dmove_global, draw_tree, hit_test, perform_layout,
     set_last_pointer_global, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -138,8 +138,8 @@ fn settings_min_pane_size_clamps_splitter_drag() {
     let hit = hit_test(root, sx, sy).expect("应命中分割条");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起分割拖拽");
-    assert!(drag_2d_move_global(20.0, 150.0), "移动应由拖拽会话消费");
-    drag_2d_end_global();
+    assert!(drag_2dmove_global(20.0, 150.0), "移动应由拖拽会话消费");
+    drag_2dend_global();
     let r = root_ratio(&state);
     assert!(
         (r - 0.4).abs() < 1e-3,
@@ -174,8 +174,8 @@ fn per_panel_min_size_overrides_settings() {
     let hit = hit_test(root.clone(), sx, sy).expect("应命中分割条");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy));
-    assert!(drag_2d_move_global(20.0, 150.0));
-    drag_2d_end_global();
+    assert!(drag_2dmove_global(20.0, 150.0));
+    drag_2dend_global();
     let lo = root_ratio(&state);
     assert!(
         (lo - 260.0 / 400.0).abs() < 1e-3,
@@ -186,8 +186,8 @@ fn per_panel_min_size_overrides_settings() {
     let hit = hit_test(root, sx, sy).expect("分割条仍应可命中");
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy));
-    assert!(drag_2d_move_global(395.0, 150.0));
-    drag_2d_end_global();
+    assert!(drag_2dmove_global(395.0, 150.0));
+    drag_2dend_global();
     let hi = root_ratio(&state);
     assert!(hi > 0.9, "右窄侧应允许拖到 0.9 以上，实际 {hi}");
 }
@@ -548,7 +548,7 @@ fn state_can_be_seeded_from_spec_and_settings() {
 /// 状态句柄可跨重组保持（`MutableState` 语义抽查）。
 #[test]
 fn settings_state_is_reactive() {
-    let st: MutableState<DockingSettings> = compose::runtime::mutableStateOf(Default::default());
+    let st: MutableState<DockingSettings> = compose::runtime::mutable_state_of(Default::default());
     st.update(|s| s.min_pane_h = 42.0);
     assert_eq!(st.get().min_pane_h, 42.0);
 }

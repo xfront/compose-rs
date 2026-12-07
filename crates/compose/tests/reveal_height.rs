@@ -1,4 +1,4 @@
-//! 回归用例：`.reveal_height(frac)`（Compose `expandVertically` 的测量语义）。
+//! 回归用例：`.reveal_height(frac)`（Compose `expand_vertically` 的测量语义）。
 //!
 //! 关键点：内容必须按**自然高度**测量 —— 用 `max_height` 动画会把约束传给内容，
 //! 文字/行被压扁；`reveal_height` 只折算容器自身高度，配合 `.clip` 裁掉溢出。

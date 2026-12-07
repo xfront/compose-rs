@@ -19,15 +19,15 @@ use compose::layout::{
     create_root_node, dispatch_char, dispatch_hover_at, dispatch_hover_left, dispatch_key,
     dispatch_middle_click_at, dispatch_press_down, dispatch_press_move, dispatch_press_up, dispatch_pull_down,
     dispatch_scroll,
-    dispatch_scrollbar_down, dispatch_secondary_click_at, drag_2d_end_global,
-    drag_2d_move_global, drag_end_global,
+    dispatch_scrollbar_down, dispatch_secondary_click_at, drag_2dend_global,
+    drag_2dmove_global, drag_end_global,
     drag_move_global, draw_tree_tagged, hit_test,
     perform_layout, pull_end_global, pull_move_global, scrollbar_end_global,
     scrollbar_hit, scrollbar_move_global, set_last_pointer_global, set_text_measurer,
     set_viewport_for, Alignment,
     heuristic_text_at, TextMeasurer, TextStyle,
 };
-use compose::material::ColorScheme;
+use compose::palette::ColorScheme;
 use compose::runtime::{advance_frame, Composition, Composer, NavKey, Recomposer};
 
 use crate::render::display_list::{
@@ -155,7 +155,7 @@ fn trace_frame(s: FrameSample) {
             return;
         }
         // 对象节点总数：布局尾部的全表扫描（滚动结算）成本随它线性增长。
-        let nodes = compose::runtime::with_rt_pub(|rt| rt.node_count());
+        let nodes = compose::runtime::with_rt(|rt| rt.node_count());
         let anims = compose::animation::running_animations();
         let drivers = compose::runtime::frame_driver_count();
         let secs = acc.clock.elapsed().as_secs_f32().max(1e-6);
@@ -281,6 +281,26 @@ impl Kernel {
         let prev_root = compose::layout::current_root();
         compose::layout::set_current_root(Some(root.clone()));
         let composition = Composition::new(root.clone());
+        composition.set_content(content);
+        compose::layout::set_current_root(prev_root);
+        Self { root: root.clone(), composition, theme, last_frame: Instant::now(), has_rendered: false, retained: Default::default(), frame_draw: Default::default(), last_bg: None, cached_runs: Default::default(), used_chunks: Default::default(), last_w: 0.0, last_h: 0.0 }
+    }
+
+    /// 同 [`Self::new_sized`]，并在首次组合前注入 `LocalWindowInsets`。
+    pub fn new_sized_with_insets(
+        theme: ColorScheme,
+        width: f32,
+        height: f32,
+        insets: compose::foundation::WindowInsets,
+        content: impl Fn() + 'static,
+    ) -> Self {
+        let root = create_root_node(Alignment::TopStart);
+        set_text_measurer(Box::new(ValoTextMeasurer));
+        set_viewport_for(root.clone(), width, height);
+        let prev_root = compose::layout::current_root();
+        compose::layout::set_current_root(Some(root.clone()));
+        let composition = Composition::new(root.clone());
+        composition.provide_root_local(insets);
         composition.set_content(content);
         compose::layout::set_current_root(prev_root);
         Self { root: root.clone(), composition, theme, last_frame: Instant::now(), has_rendered: false, retained: Default::default(), frame_draw: Default::default(), last_bg: None, cached_runs: Default::default(), used_chunks: Default::default(), last_w: 0.0, last_h: 0.0 }
@@ -576,7 +596,7 @@ impl Kernel {
         set_last_pointer_global(x, y);
         dispatch_press_move(x, y);
         // 滚动条拖拽在 pointer_down 时已消费事件并独占手势；这里也优先推进，
-        // 否则会被 pointerInput / 其它拖拽处理器抢走 Move，表现为「拖不动」。
+        // 否则会被 pointer_input / 其它拖拽处理器抢走 Move，表现为「拖不动」。
         if scrollbar_move_global(x, y) {
             return true;
         }
@@ -589,7 +609,7 @@ impl Kernel {
         if drag_move_global(x, y) {
             return true;
         }
-        if drag_2d_move_global(x, y) {
+        if drag_2dmove_global(x, y) {
             return true;
         }
         if pull_move_global(y) {
@@ -606,7 +626,7 @@ impl Kernel {
         let _root = RootCtx::enter(self.root.clone());
         set_last_pointer_global(x, y);
         // 一次只可能有一个手势会话，三个 `*_end` 与旧实现同样首个真即结束。
-        let gesture = drag_end_global() || drag_2d_end_global() || pull_end_global()
+        let gesture = drag_end_global() || drag_2dend_global() || pull_end_global()
             || scrollbar_end_global();
         // 抬起结算点击：位移在 tap slop 内且抬起链上的可点击节点与按下时同一个才触发。
         // 拖拽/下拉期间指针必然越出 slop ⇒ 这里自然取消，不会误触。

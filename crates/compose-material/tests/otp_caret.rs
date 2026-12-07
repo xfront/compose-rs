@@ -11,7 +11,7 @@ use compose::layout::{
     perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composer, Composition, Recomposer, mutableStateOf};
+use compose::runtime::{Composer, Composition, Recomposer, mutable_state_of};
 use compose_material::{InputBackspace, InputChar, OtpInput};
 
 fn setup() -> (
@@ -19,7 +19,7 @@ fn setup() -> (
     compose::runtime::MutableState<String>,
 ) {
     let root = create_root_node(Alignment::TopStart);
-    let code = mutableStateOf(String::new());
+    let code = mutable_state_of(String::new());
     let c2 = code;
     Composition::new(root.clone()).set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {

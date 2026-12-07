@@ -3,9 +3,10 @@
 use crate::common::*;
 use crate::prelude::*;
 
+#[composable]
 pub(crate) fn page_buttons() {
     let colors = theme_colors();
-    let clicks = remember(|| mutableStateOf(0));
+    let clicks = remember(|| mutable_state_of(0));
     section("Buttons");
     Row(
         Modifier::new(),
@@ -63,10 +64,10 @@ pub(crate) fn page_buttons() {
     // 对齐 rui `advanced_widgets.rs`：ExpandType(Fan/Up/Side) × FabPosition(Right/Left/Center)
     // × ChildrenAnimation(None/Scale/Stagger) × distance/fan_angle/duration/disabled。
     section("ExpandableFab（Fan/Up/Side × Right/Left/Center × 子项动画）");
-    let fan = remember(|| mutableStateOf(false));
-    let up = remember(|| mutableStateOf(false));
-    let side = remember(|| mutableStateOf(false));
-    let cfg_fan = remember(|| mutableStateOf(false));
+    let fan = remember(|| mutable_state_of(false));
+    let up = remember(|| mutable_state_of(false));
+    let side = remember(|| mutable_state_of(false));
+    let cfg_fan = remember(|| mutable_state_of(false));
     Row(
         Modifier::new(),
         Arrangement::Start,
@@ -137,8 +138,8 @@ pub(crate) fn page_buttons() {
     );
     Spacer(Modifier::new().height(8.0));
     section("FabAction 独立回调 / Extended 尺寸 / 颜色覆盖");
-    let ext = remember(|| mutableStateOf(false));
-    let feedback = remember(|| mutableStateOf("未点击".to_string()));
+    let ext = remember(|| mutable_state_of(false));
+    let feedback = remember(|| mutable_state_of("未点击".to_string()));
     Row(
         Modifier::new(),
         Arrangement::Start,
@@ -206,7 +207,7 @@ pub(crate) fn page_buttons() {
                     actions: vec![FabAction::icon(IconName::Edit, "编辑")],
                     ..FabConfig::legacy(IconName::Add, FabExpandType::Up, vec![])
                 },
-                remember(|| mutableStateOf(false)),
+                remember(|| mutable_state_of(false)),
                 Modifier::new(),
             );
         },
@@ -219,10 +220,11 @@ pub(crate) fn page_buttons() {
     );
 }
 
+#[composable]
 pub(crate) fn page_toggles() {
-    let a = remember(|| mutableStateOf(true));
-    let b = remember(|| mutableStateOf(false));
-    let sel = remember(|| mutableStateOf(1usize));
+    let a = remember(|| mutable_state_of(true));
+    let b = remember(|| mutable_state_of(false));
+    let sel = remember(|| mutable_state_of(1usize));
     section("Toggles（Checkbox / Switch / radio）");
     CheckboxRow(a.clone(), "Enable feature", Modifier::new());
     SwitchRow(b.clone(), "Dark mode", Modifier::new());
@@ -237,10 +239,11 @@ pub(crate) fn page_toggles() {
     );
 }
 
+#[composable]
 pub(crate) fn page_sliders() {
     let colors = theme_colors();
-    let v = remember(|| mutableStateOf(0.4f32));
-    let n = remember(|| mutableStateOf(3));
+    let v = remember(|| mutable_state_of(0.4f32));
+    let n = remember(|| mutable_state_of(3));
     section("Value Input（Slider / progress / spinbox）");
     Slider(v.clone(), Modifier::new().fill_max_width());
     Spacer(Modifier::new().height(8.0));
@@ -252,15 +255,16 @@ pub(crate) fn page_sliders() {
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_text_input() {
     let colors = theme_colors();
-    let t = remember(|| mutableStateOf(String::from("Hello")));
-    let p = remember(|| mutableStateOf(String::new()));
-    let o = remember(|| mutableStateOf(String::new()));
-    let q = remember(|| mutableStateOf(String::new()));
-    let code = remember(|| mutableStateOf(String::new()));
-    let tokens = remember(|| mutableStateOf(vec!["rust".to_string(), "gui".to_string()]));
-    let draft = remember(|| mutableStateOf(String::new()));
+    let t = remember(|| mutable_state_of(String::from("Hello")));
+    let p = remember(|| mutable_state_of(String::new()));
+    let o = remember(|| mutable_state_of(String::new()));
+    let q = remember(|| mutable_state_of(String::new()));
+    let code = remember(|| mutable_state_of(String::new()));
+    let tokens = remember(|| mutable_state_of(vec!["rust".to_string(), "gui".to_string()]));
+    let draft = remember(|| mutable_state_of(String::new()));
     section("Text Input（filled / outlined / password / search / otp / token）");
     TextField(t.clone(), "Filled", Modifier::new().fill_max_width());
     Spacer(Modifier::new().height(8.0));
@@ -280,6 +284,7 @@ pub(crate) fn page_text_input() {
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_icons() {
     let colors = theme_colors();
     section("Icon（全套矢量图标）");
@@ -300,6 +305,7 @@ pub(crate) fn page_icons() {
     });
 }
 
+#[composable]
 pub(crate) fn page_avatars() {
     let colors = theme_colors();
     section("AvatarGroup & Badges");
@@ -326,6 +332,7 @@ pub(crate) fn page_avatars() {
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_group_box() {
     let colors = theme_colors();
     section("GroupBox");
@@ -338,6 +345,7 @@ pub(crate) fn page_group_box() {
     });
 }
 
+#[composable]
 pub(crate) fn page_kbd() {
     section("Kbd（快捷键提示）");
     Row(
@@ -350,6 +358,7 @@ pub(crate) fn page_kbd() {
     );
 }
 
+#[composable]
 pub(crate) fn page_link() {
     let colors = theme_colors();
     section("Link");
@@ -362,6 +371,7 @@ pub(crate) fn page_link() {
     );
 }
 
+#[composable]
 pub(crate) fn page_context_menu() {
     let colors = theme_colors();
     section("ContextMenu（右键）");
@@ -382,8 +392,9 @@ pub(crate) fn page_context_menu() {
     );
 }
 
+#[composable]
 pub(crate) fn page_menu_demo() {
-    let sel = remember(|| mutableStateOf(0usize));
+    let sel = remember(|| mutable_state_of(0usize));
     section("MenuBar / Dropdown");
     Dropdown(
         &[

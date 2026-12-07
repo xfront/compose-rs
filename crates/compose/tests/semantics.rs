@@ -8,7 +8,7 @@ use compose::layout::{
     Alignment, Modifier, Policy, ScrollInfo, add_node, create_root_node, perform_layout,
     scroll_metrics, with_content_scope,
 };
-use compose::runtime::{Composition, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, mutable_state_of, with_runtime};
 use compose::semantics::{
     CHECKED, CONTENT_DESCRIPTION, ROLE, Role, SemanticsAction, TEXT, build_tree, with_tree,
     with_tree_mut,
@@ -37,7 +37,7 @@ fn explicit_semantics_are_queryable() {
         with_content_scope(id.clone(), || {});
     });
     with_tree(|tree| {
-        let id = tree.find_by_test_tag("save-btn").expect("testTag 可查");
+        let id = tree.find_by_test_tag("save-btn").expect("test_tag 可查");
         let n = tree.get(id.clone()).unwrap();
         assert_eq!(
             n.config.get(CONTENT_DESCRIPTION).as_deref(),
@@ -58,7 +58,7 @@ fn clickable_derives_button_role_and_click_action() {
             Modifier::new().size(40.0, 40.0).test_tag("clickable"),
         );
         let c = c.clone();
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id.clone().borrow_mut().on_click = Some(Box::new(move || c.set(c.get() + 1)))
         });
         with_content_scope(id.clone(), || {});
@@ -82,7 +82,7 @@ fn long_click_action_is_derived_and_routed_to_handler() {
         );
         let c = c.clone();
         let id_cap = id.clone();
-        with_rt_pub(move |rt| {
+        with_runtime(move |rt| {
             id_cap.clone().clone().borrow_mut().on_long_click = Some(Box::new(move || c.set(c.get() + 1)));
         });
         with_content_scope(id.clone(), || {});
@@ -108,7 +108,7 @@ fn text_from_draw_is_attached_to_semantics() {
             Policy::Leaf,
             Modifier::new().size(100.0, 30.0).test_tag("text-node"),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id.clone().borrow_mut().draw = Some(Box::new(|b, x, y, _, _| {
                 b.draw_text(
                     x,
@@ -139,7 +139,7 @@ fn merge_descendants_combines_text_and_hides_children() {
             for label in ["Hello", "World"] {
                 let child = add_node(Policy::Leaf, Modifier::new().size(40.0, 20.0));
                 let l = label.to_string();
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     child.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, _, _| {
                         b.draw_text(x, y, &l, &compose::layout::TextStyle::new(), 0.0);
                     }));
@@ -173,7 +173,7 @@ fn merge_descendants_includes_nested_text() {
             let child = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
             with_content_scope(child, || {
                 let grandchild = add_node(Policy::Leaf, Modifier::new().size(80.0, 20.0));
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     grandchild.clone().borrow_mut().draw = Some(Box::new(|b, x, y, _, _| {
                         b.draw_text(x, y, "Nested text", &compose::layout::TextStyle::new(), 0.0);
                     }));
@@ -212,7 +212,7 @@ fn merge_descendants_combines_properties_and_routes_actions_to_child() {
             );
             let c = c.clone();
             let child_cap = child.clone();
-            with_rt_pub(move |rt| {
+            with_runtime(move |rt| {
                 child_cap.clone().clone().borrow_mut().on_click = Some(Box::new(move || c.set(c.get() + 1)));
             });
             with_content_scope(child.clone(), || {});
@@ -274,7 +274,7 @@ fn semantic_focus_and_hit_test_work() {
                     .size(30.0, 30.0)
                     .test_tag(format!("item-{i}")),
             );
-            with_rt_pub(|rt| id.clone().borrow_mut().on_click = Some(Box::new(|| {})));
+            with_runtime(|rt| id.clone().borrow_mut().on_click = Some(Box::new(|| {})));
             with_content_scope(id.clone(), || {});
         }
     });
@@ -291,7 +291,7 @@ fn semantic_focus_and_hit_test_work() {
 }
 
 #[test]
-fn hit_test_uses_visual_z_order_and_performs_topmost_action() {
+fn hit_test_uses_visual_zorder_and_performs_topmost_action() {
     let bottom_hits = Rc::new(Cell::new(0));
     let top_hits = Rc::new(Cell::new(0));
     let bottom = bottom_hits.clone();
@@ -310,7 +310,7 @@ fn hit_test_uses_visual_z_order_and_performs_topmost_action() {
                 );
                 let hits = hits.clone();
                 let id_cap = id.clone();
-                with_rt_pub(move |rt| {
+                with_runtime(move |rt| {
                     id_cap.clone().clone().borrow_mut().on_click = Some(Box::new(move || {
                         hits.set(hits.get() + 1);
                     }));
@@ -356,7 +356,7 @@ fn no_hit_subtree_is_skipped_by_semantic_hit_test_but_keeps_actions() {
             );
             let bottom = bottom.clone();
             let id_cap = id.clone();
-            with_rt_pub(move |rt| {
+            with_runtime(move |rt| {
                 id_cap.clone().clone().borrow_mut().on_click =
                     Some(Box::new(move || bottom.set(bottom.get() + 1)));
             });
@@ -374,7 +374,7 @@ fn no_hit_subtree_is_skipped_by_semantic_hit_test_but_keeps_actions() {
             );
             let decorative = decorative.clone();
             let value = id.clone();
-            with_rt_pub(move |rt| {
+            with_runtime(move |rt| {
                 value.clone().borrow_mut().on_click =
                     Some(Box::new(move || decorative.set(decorative.get() + 1)));
             });
@@ -473,7 +473,7 @@ fn semantic_scroll_action_updates_real_scroll_offset() {
             Policy::Box(Alignment::TopStart),
             Modifier::new().size(100.0, 100.0).test_tag("scroll"),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id.clone().borrow_mut().scroll = Some(ScrollInfo {
                 vertical: true,
                 offset: 0.0,
@@ -488,7 +488,7 @@ fn semantic_scroll_action_updates_real_scroll_offset() {
         let id = tree.find_by_test_tag("scroll").unwrap();
         tree.get(id.clone()).unwrap().source.clone().unwrap()
     });
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         source.clone().borrow_mut()
             .scroll
             .as_mut()
@@ -512,13 +512,13 @@ fn semantic_scroll_action_updates_real_scroll_offset() {
 
 #[test]
 fn semantic_set_text_action_updates_bound_state() {
-    let value = mutableStateOf("before".to_string());
+    let value = mutable_state_of("before".to_string());
     boot(move || {
         let id = add_node(
             Policy::Leaf,
             Modifier::new().size(100.0, 30.0).test_tag("editor"),
         );
-        with_rt_pub(|rt| id.clone().borrow_mut().text_value = Some(value));
+        with_runtime(|rt| id.clone().borrow_mut().text_value = Some(value));
         with_content_scope(id.clone(), || {});
     });
     with_tree(|tree| {
@@ -546,7 +546,7 @@ fn json_snapshot_contains_semantic_properties() {
     });
     let json = with_tree(|t| t.to_json());
     assert!(
-        json.contains("\"contentDescription\":\""),
+        json.contains("\"content_description\":\""),
         "JSON 应含语义属性: {json}"
     );
     assert!(json.contains("Icon"), "JSON 应含标签值");

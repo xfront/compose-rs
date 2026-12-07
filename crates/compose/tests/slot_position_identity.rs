@@ -14,7 +14,7 @@ use compose::foundation::Constraints;
 use compose::layout::{create_root_node, Box, perform_layout, Modifier, Row};
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    advance_frame, composable_group, disposable_effect, emit_keyed_scope, key, mutableStateOf,
+    advance_frame, composable_group, disposable_effect, emit_keyed_scope, key, mutable_state_of,
     remember, state_id, Composition, MutableState,
 };
 use std::cell::{Cell, RefCell};
@@ -51,7 +51,7 @@ fn remember_identities_stable_across_child_scope_interleave() {
                 move || {},
             );
             // 对齐 d_tabs：tab=remember → Row → Box → tab2=remember → Row → Box。
-            let tab = remember(|| mutableStateOf(0usize));
+            let tab = remember(|| mutable_state_of(0usize));
             TAB.with(|c| c.set(Some(tab)));
             Row(
                 Modifier::new(),
@@ -65,7 +65,7 @@ fn remember_identities_stable_across_child_scope_interleave() {
                 move || {},
             );
 
-            let tab2 = remember(|| mutableStateOf(0usize));
+            let tab2 = remember(|| mutable_state_of(0usize));
             TAB2.with(|c| c.set(Some(tab2)));
             Row(
                 Modifier::new(),
@@ -128,16 +128,16 @@ fn keyed_scope_resets_remember_when_branch_changes() {
     let comp = Composition::new(root.clone());
 
     comp.set_content(move || {
-        let page = remember(|| mutableStateOf(0usize));
+        let page = remember(|| mutable_state_of(0usize));
         KEYED_PAGE.with(|c| c.set(Some(page)));
         let key = page.get();
         emit_keyed_scope(key as u64, move || {
             if key == 0 {
                 // 分支 A：第一个 remember 槽存一个越界值 3。
-                let _stale = remember(|| mutableStateOf(3usize));
+                let _stale = remember(|| mutable_state_of(3usize));
             } else {
                 // 分支 B：同样第一个 remember 槽；若继承 A 的状态就读到 3 → 越界 panic。
-                let tab = remember(|| mutableStateOf(0usize));
+                let tab = remember(|| mutable_state_of(0usize));
                 KEYED_SEEN.with(|c| c.set(tab.get()));
                 let _ = ["a", "b", "c"][tab.get()];
             }
@@ -177,12 +177,12 @@ fn conditional_key_groups_dispose_and_recreate_forgotten_state() {
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root);
     comp.set_content(move || {
-        let show = remember(|| mutableStateOf(true));
+        let show = remember(|| mutable_state_of(true));
         GROUP_SHOW.with(|slot| slot.set(Some(show)));
         if show.get() {
             key(11, move || {
                 composable_group(move || {
-                    let state = remember(|| mutableStateOf(0usize));
+                    let state = remember(|| mutable_state_of(0usize));
                     GROUP_A.with(|slot| slot.set(Some(state)));
                     let _ = state.get();
                 });
@@ -192,7 +192,7 @@ fn conditional_key_groups_dispose_and_recreate_forgotten_state() {
             });
         } else {
             key(22, move || {
-                let state = remember(|| mutableStateOf(0usize));
+                let state = remember(|| mutable_state_of(0usize));
                 GROUP_B.with(|slot| slot.set(Some(state)));
                 let _ = state.get();
             });
@@ -229,12 +229,12 @@ fn explicit_keys_reorder_child_scopes_without_swapping_remember_state() {
     let states = Rc::new(RefCell::new(HashMap::<u64, MutableState<usize>>::new()));
     let captured = states.clone();
     comp.set_content(move || {
-        let order = remember(|| mutableStateOf(vec![1u64, 2]));
+        let order = remember(|| mutable_state_of(vec![1u64, 2]));
         KEY_ORDER.with(|slot| slot.set(Some(order)));
         for id in order.read_clone() {
             let states = captured.clone();
             emit_keyed_scope(id, move || {
-                let state = remember(|| mutableStateOf((id * 10) as usize));
+                let state = remember(|| mutable_state_of((id * 10) as usize));
                 states.borrow_mut().insert(id, state);
                 let _ = state.get();
             });

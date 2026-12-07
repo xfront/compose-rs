@@ -1,4 +1,4 @@
-//! 手势 pointerInput 与 AnimatedVisibility/AnimatedContent 回归。
+//! 手势 pointer_input 与 AnimatedVisibility/AnimatedContent 回归。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -28,9 +28,9 @@ fn pointer_input_tap_via_dispatch_chain() {
     });
     perform_layout(root.clone(), Constraints::tight(200.0, 200.0));
 
-    // pointerInput 节点是 root 的子节点；用 root 作为 target 沿祖先链找不到 handler，
+    // pointer_input 节点是 root 的子节点；用 root 作为 target 沿祖先链找不到 handler，
     // 需命中该节点。这里用 hit_test 在 (0,0) 命中（节点 fill 区域）。
-    let (target, _, _) = compose::layout::hit_test(root, 5.0, 5.0).expect("应命中 pointerInput 节点");
+    let (target, _, _) = compose::layout::hit_test(root, 5.0, 5.0).expect("应命中 pointer_input 节点");
     let base = 1_000_000_000u64;
     dispatch_pointer_event(target.clone(), PointerEvent { kind: PointerEventType::Press, x: 10.0, y: 10.0, dx: 0.0, dy: 0.0, time_ns: base });
     dispatch_pointer_event(target, PointerEvent { kind: PointerEventType::Release, x: 10.0, y: 10.0, dx: 0.0, dy: 0.0, time_ns: base + 100_000_000 });
@@ -55,12 +55,12 @@ fn pointer_input_drag_via_dispatch_chain() {
     let (target, _, _) = compose::layout::hit_test(root, 5.0, 5.0).expect("应命中");
     dispatch_pointer_event(target.clone(), PointerEvent { kind: PointerEventType::Press, x: 10.0, y: 10.0, dx: 0.0, dy: 0.0, time_ns: 0 });
     dispatch_pointer_event(target, PointerEvent { kind: PointerEventType::Move, x: 30.0, y: 10.0, dx: 0.0, dy: 0.0, time_ns: 10_000_000 });
-    assert_eq!(drags.get(), 1, "超过 slop 的拖动应触发 onDrag");
+    assert_eq!(drags.get(), 1, "超过 slop 的拖动应触发 on_drag");
 }
 
 #[test]
 fn animated_visibility_ex_renders_and_hides() {
-    let visible = compose::runtime::mutableStateOf(true);
+    let visible = compose::runtime::mutable_state_of(true);
     let v = visible;
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());

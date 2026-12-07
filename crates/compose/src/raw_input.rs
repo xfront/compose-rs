@@ -22,7 +22,7 @@ pub struct RawKeyEvent {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
-    /// Super（macOS 上是 Command、Windows 上是 Win 键、Wayland/X11 上是 Meta）。
+    /// Super（mac_os 上是 Command、Windows 上是 Win 键、Wayland/X11 上是 Meta）。
     pub meta: bool,
 }
 
@@ -46,7 +46,7 @@ pub struct Modifiers {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
-    /// Super：macOS 上是 Command，Windows 上是 Win 键。
+    /// Super：mac_os 上是 Command，Windows 上是 Win 键。
     pub meta: bool,
 }
 

@@ -22,11 +22,11 @@ use crate::runtime::RuntimeData;
 
 /// 树变更 applier：对齐 Compose `Applier<N>`，但操作 arena 索引而非显式 down/up 游标。
 pub trait NodeApplier {
-    /// 一批变更开始（对齐 `beginChanges`）。
+    /// 一批变更开始（对齐 `begin_changes`）。
     fn begin_changes(&self, rt: &mut RuntimeData) {
         let _ = rt;
     }
-    /// 一批变更结束（对齐 `endChanges`）：标记节点 GC 待处理。
+    /// 一批变更结束（对齐 `end_changes`）：标记节点 GC 待处理。
     fn end_changes(&self, rt: &mut RuntimeData) {
         rt.node_gc_pending = true;
     }
@@ -115,7 +115,7 @@ pub fn with_applier<A: NodeApplier + 'static, R>(applier: A, f: impl FnOnce() ->
 }
 
 /// 以当前 applier 执行树变更；默认走 `TreeApplier`。
-/// 回调用 `&mut RuntimeData`，调用方负责 `with_rt_pub` 的借用边界。
+/// 回调用 `&mut RuntimeData`，调用方负责 `with_rt` 的借用边界。
 pub(crate) fn apply<R>(f: impl FnOnce(&dyn NodeApplier, &mut RuntimeData) -> R, rt: &mut RuntimeData) -> R {
     CURRENT.with(|c| {
         let borrowed = c.borrow();
@@ -131,7 +131,7 @@ pub(crate) fn apply<R>(f: impl FnOnce(&dyn NodeApplier, &mut RuntimeData) -> R, 
 /// 对齐 Compose `Applier.move(from, to, count)`：由当前 applier 决定如何应用，
 /// 默认走 `TreeApplier`。越界静默忽略（不破坏树）。
 pub fn move_node(parent: NodeRef, from: usize, to: usize, count: usize) {
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         apply(|ap, rt| ap.move_nodes(rt, parent.into(), from, to, count), rt);
         rt.node_gc_pending = true;
     });
@@ -139,19 +139,19 @@ pub fn move_node(parent: NodeRef, from: usize, to: usize, count: usize) {
 
 /// 节点树快照断言辅助（测试用）：返回 parent 的直接子节点序列。
 pub fn children_of(parent: NodeRef) -> Vec<NodeRef> {
-    crate::runtime::with_rt_pub(|rt| rt.node(parent).borrow().children.iter().map(|c| c.id()).collect())
+    crate::runtime::with_rt(|rt| rt.node(parent).borrow().children.iter().map(|c| c.id()).collect())
 }
 
 /// 便捷：节点父句柄。
 pub fn parent_of(node: NodeRef) -> Option<NodeRef> {
-    crate::runtime::with_rt_pub(|rt| rt.node(node).parent_ref().map(|p| p.id()))
+    crate::runtime::with_rt(|rt| rt.node(node).parent_ref().map(|p| p.id()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::layout::{Alignment, Modifier, Policy, add_node, create_root_node};
-    use crate::runtime::with_rt_pub;
+    use crate::runtime::with_rt;
 
     fn leaf() -> NodeRef {
         // parent_stack 为空 → 独立节点（测试断言的是 applier 改写后的 parent）。
@@ -166,7 +166,7 @@ mod tests {
     fn insert_bottom_up_appends_in_order() {
         let root = create_root_node(Alignment::TopStart);
         let (a, b, c) = (leaf(), leaf(), leaf());
-        with_rt_pub(|rt| {
+        with_rt(|rt| {
             apply(
                 |ap, rt| {
                     ap.begin_changes(rt);
@@ -179,14 +179,14 @@ mod tests {
             )
         });
         assert_eq!(kids(root.clone()), vec![a.clone(), b.clone(), c.clone()]);
-        assert!(with_rt_pub(|rt| rt.node(b).parent_ref().map(|p| p.id()) == Some(root)));
+        assert!(with_rt(|rt| rt.node(b).parent_ref().map(|p| p.id()) == Some(root)));
     }
 
     #[test]
     fn remove_detaches_and_clears_parent() {
         let root = create_root_node(Alignment::TopStart);
         let (a, b, c) = (leaf(), leaf(), leaf());
-        with_rt_pub(|rt| {
+        with_rt(|rt| {
             apply(
                 |ap, rt| {
                     ap.insert_bottom_up(rt, root.clone().into(), 0, a.clone().into());
@@ -206,7 +206,7 @@ mod tests {
     fn move_reorders_without_losing_nodes() {
         let root = create_root_node(Alignment::TopStart);
         let ids: Vec<_> = (0..4).map(|_| leaf()).collect();
-        with_rt_pub(|rt| {
+        with_rt(|rt| {
             apply(
                 |ap, rt| {
                     for (i, id) in ids.iter().enumerate() {
@@ -231,7 +231,7 @@ mod tests {
     fn clear_detaches_all_children() {
         let root = create_root_node(Alignment::TopStart);
         let ids: Vec<_> = (0..3).map(|_| leaf()).collect();
-        with_rt_pub(|rt| {
+        with_rt(|rt| {
             apply(
                 |ap, rt| {
                     for (i, id) in ids.iter().enumerate() {
@@ -258,7 +258,7 @@ mod tests {
     fn move_node_public_api_reorders() {
         let root = create_root_node(Alignment::TopStart);
         let ids: Vec<_> = (0..3).map(|_| leaf()).collect();
-        with_rt_pub(|rt| {
+        with_rt(|rt| {
             apply(
                 |ap, rt| {
                     for (i, id) in ids.iter().enumerate() {
@@ -305,7 +305,7 @@ mod tests {
         let root = create_root_node(Alignment::TopStart);
         with_applier(Counting, || {
             let a = leaf();
-            with_rt_pub(|rt| apply(|ap, rt| ap.insert_bottom_up(rt, root.into(), 0, a.into()), rt));
+            with_rt(|rt| apply(|ap, rt| ap.insert_bottom_up(rt, root.into(), 0, a.into()), rt));
         });
         assert_eq!(HITS.with(|h| h.get()), 1);
         assert!(!is_custom(), "嵌套后应恢复默认 applier");

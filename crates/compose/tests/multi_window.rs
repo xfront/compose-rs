@@ -19,7 +19,7 @@ use compose::layout::{
 };
 use compose::material::ColorScheme;
 use compose::render::Kernel;
-use compose::runtime::{mutableStateOf, with_rt_pub, Recomposer};
+use compose::runtime::{mutable_state_of, with_runtime, Recomposer};
 
 struct Win {
     kernel: Kernel,
@@ -107,8 +107,8 @@ fn direct_invalidation_is_root_scoped() {
 #[test]
 fn pending_recomposition_is_root_scoped() {
     // 两个窗口各读一个独立状态：只失效受影响的那个窗口（宿主据此只重绘它）。
-    let sa = mutableStateOf(0i32);
-    let sb = mutableStateOf(0i32);
+    let sa = mutable_state_of(0i32);
+    let sb = mutable_state_of(0i32);
     let ka = Kernel::new_sized(ColorScheme::light(), 320.0, 240.0, move || {
         let _ = sa.get();
         add_node(Policy::Leaf, Modifier::new().size(10.0, 10.0));
@@ -141,15 +141,15 @@ fn disposing_one_window_keeps_the_other_alive() {
     // 关窗：回收 A 的根作用域 / 节点 / 视口 / 布局约束。
     a.kernel.dispose();
     assert!(
-        !with_rt_pub(|rt| root_a.clone().borrow().alive),
+        !with_runtime(|rt| root_a.clone().borrow().alive),
         "关窗后 A 的根节点应被释放"
     );
     assert!(
-        !with_rt_pub(|rt| leaf_a.clone().borrow().alive),
+        !with_runtime(|rt| leaf_a.clone().borrow().alive),
         "关窗后 A 的子树应被回收"
     );
     assert!(
-        with_rt_pub(|rt| leaf_b.clone().borrow().alive),
+        with_runtime(|rt| leaf_b.clone().borrow().alive),
         "B 窗口的节点不应被误回收"
     );
 

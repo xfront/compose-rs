@@ -1,6 +1,6 @@
 //! Docking Batch 2 对齐 compose-docking 的回归测试：
-//! `DockingTheme` / `LocalDockingTheme`、`LayoutStorage` + `rememberAutoPersist`、
-//! `DockCapabilities`、`DockableResolver`、`mergeFloatingIntoMain`。
+//! `DockingTheme` / `LocalDockingTheme`、`LayoutStorage` + `remember_auto_persist`、
+//! `DockCapabilities`、`DockableResolver`、`merge_floating_into_main`。
 
 use std::path::PathBuf;
 
@@ -396,7 +396,7 @@ fn fixed_info(id: &u64) {
     assert!(!info.auto_hide_allowed && !info.min_max_allowed);
 }
 
-/// 浮动窗合回主窗口（KT `mergeFloatingIntoMain`）。
+/// 浮动窗合回主窗口（KT `merge_floating_into_main`）。
 #[test]
 fn merge_floating_into_main_returns_panels() {
     clear_dock_panels();

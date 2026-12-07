@@ -12,7 +12,7 @@ use compose::layout::{
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    Composition, MutableState, NavKey, Recomposer, advance_frame, mutableStateOf, with_rt_pub,
+    Composition, MutableState, NavKey, Recomposer, advance_frame, mutable_state_of, with_runtime,
 };
 use compose_material::{List, ListView, OverlayHost};
 
@@ -28,7 +28,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 
 /// 竖向滚动容器（恰有 `n` 个带 `on_click` 的直接孩子）→ (滚动节点, 各行)。
 fn vscroll_rows(n: usize) -> (NodeRef, Vec<NodeRef>) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         for handle in rt.all_nodes() {
             let node = handle.borrow();
             if node.scroll.as_ref().map(|s| s.vertical).unwrap_or(false) {
@@ -49,7 +49,7 @@ fn vscroll_rows(n: usize) -> (NodeRef, Vec<NodeRef>) {
 
 /// `List`（无滚动）：focusable 容器子树内带 `on_click` 的节点即行，按文档序。
 fn list_rows(n: usize) -> Vec<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let f = rt
             .all_nodes()
             .find(|x| x.borrow().key_handler.is_some())
@@ -72,7 +72,7 @@ fn list_rows(n: usize) -> Vec<NodeRef> {
 
 /// 行子树内的全部叶子节点（文字、图标等）：用来精确验证「点中中间文字所在」。
 fn leaves_under(row: NodeRef) -> Vec<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut out = Vec::new();
         let mut stack = vec![row];
         while let Some(id) = stack.pop() {
@@ -90,7 +90,7 @@ fn leaves_under(row: NodeRef) -> Vec<NodeRef> {
 
 /// 节点的窗口绝对矩形 `(x, y, w, h)`：沿父链累加局部坐标，并减去父滚动偏移。
 fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut chain = Vec::new();
         let mut cur = Some(id.clone());
         while let Some(n) = cur {
@@ -136,7 +136,7 @@ fn boot(with_scroll: bool) -> (NodeRef, MutableState<usize>, f32, f32) {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let sel: MutableState<usize> = mutableStateOf(0usize);
+    let sel: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -276,7 +276,7 @@ fn list_default_modifier_still_covers_full_width() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let sel: MutableState<usize> = mutableStateOf(0usize);
+    let sel: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {

@@ -1,13 +1,13 @@
-//! 手势 — 对齐 Jetpack Compose `pointerInput` / `PointerInputScope` / 手势检测器。
+//! 手势 — 对齐 Jetpack Compose `pointer_input` / `PointerInputScope` / 手势检测器。
 //!
-//! Compose 的 `Modifier.pointerInput(key) { detectTapGestures { ... } }` 把指针事件流
-//! 暴露给挂在该节点上的协程作用域，检测器用 `awaitPointerEvent` 消费事件。
+//! Compose 的 `Modifier.pointer_input(key) { detect_tap_gestures { ... } }` 把指针事件流
+//! 暴露给挂在该节点上的协程作用域，检测器用 `await_pointer_event` 消费事件。
 //! 本工程无 `Arc`/`unsafe`，故采用同步状态机：节点上挂一个 `PointerInputHandler`
 //! （`FnMut(PointerEvent)`），由分发入口把 Down/Move/Up/Cancel 喂给沿祖先链注册的处理器；
 //! 注册表 / 捕获 / 按压起点均存于当前 `RuntimeData`，不再跨窗口共享线程全局。
 //!
 //! 提供的检测器：
-//! - [`detect_tap_gestures`]：tap / doubleTap / longPress（带 tap slop 与超时）
+//! - [`detect_tap_gestures`]：tap / double_tap / long_press（带 tap slop 与超时）
 //! - [`detect_drag_gestures`]：drag start / move / end（相对按下点偏移，带 touch slop）
 //!
 //! 时间由 `now_nanos()` 注入（测试可确定性驱动），与 Compose 的 `MonotonicFrameClock` 对应。
@@ -57,13 +57,123 @@ pub fn now_nanos() -> u64 {
         .unwrap_or(0)
 }
 
-/// 节点上的指针输入处理器（由 `Modifier.pointerInput` 注册）。
+/// 速度（Compose `Velocity`，单位 px/s）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Velocity {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Velocity {
+    pub const Zero: Velocity = Velocity { x: 0.0, y: 0.0 };
+
+    pub fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VelocitySample {
+    x: f32,
+    y: f32,
+    time_ns: u64,
+}
+
+/// 速度追踪器（对齐 Compose `VelocityTracker`）。
+///
+/// 用默认 100ms 滑动窗口做最小二乘线性拟合，避免相邻采样间隔抖动导致速度尖峰。
+/// 只依赖 `PointerEvent` 已携带的单调时间戳，无需帧时钟注入。
+#[derive(Clone, Debug)]
+pub struct VelocityTracker {
+    samples: Vec<VelocitySample>,
+    window_ns: u64,
+}
+
+impl Default for VelocityTracker {
+    fn default() -> Self {
+        Self::with_window(100_000_000)
+    }
+}
+
+impl VelocityTracker {
+    /// 自定义滑动窗口（纳秒）。
+    pub fn with_window(window_ns: u64) -> Self {
+        Self {
+            samples: Vec::new(),
+            window_ns,
+        }
+    }
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 对齐 `add_position`：参数是绝对坐标。
+    pub fn add_position(&mut self, x: f32, y: f32, time_ns: u64) {
+        if let Some(last) = self.samples.last() {
+            if time_ns < last.time_ns {
+                self.samples.clear();
+            }
+        }
+        let cutoff = time_ns.saturating_sub(self.window_ns);
+        self.samples.retain(|s| s.time_ns >= cutoff);
+        self.samples.push(VelocitySample { x, y, time_ns });
+    }
+
+    /// 对齐 `add_position_offset`：参数是相对位移，也被当作坐标参与拟合（斜率相同）。
+    pub fn add_position_offset(&mut self, dx: f32, dy: f32, time_ns: u64) {
+        self.add_position(dx, dy, time_ns);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    pub fn reset(&mut self) {
+        self.samples.clear();
+    }
+
+    /// 计算窗口内平均速度（px/s）。不足两个不同时刻的采样时返回零。
+    pub fn calculate_velocity(&self) -> Velocity {
+        let n = self.samples.len();
+        if n < 2 {
+            return Velocity::Zero;
+        }
+        let t0 = self.samples[0].time_ns as f64;
+        let mut sum_t = 0.0_f64;
+        let mut sum_tt = 0.0_f64;
+        let mut sum_x = 0.0_f64;
+        let mut sum_y = 0.0_f64;
+        let mut sum_tx = 0.0_f64;
+        let mut sum_ty = 0.0_f64;
+        for s in &self.samples {
+            let t = (s.time_ns as f64 - t0) / 1_000_000_000.0;
+            sum_t += t;
+            sum_tt += t * t;
+            sum_x += s.x as f64;
+            sum_y += s.y as f64;
+            sum_tx += t * s.x as f64;
+            sum_ty += t * s.y as f64;
+        }
+        let count = n as f64;
+        let denom = count * sum_tt - sum_t * sum_t;
+        if denom <= 1e-9 {
+            return Velocity::Zero;
+        }
+        Velocity {
+            x: ((count * sum_tx - sum_t * sum_x) / denom) as f32,
+            y: ((count * sum_ty - sum_t * sum_y) / denom) as f32,
+        }
+    }
+}
+
+/// 节点上的指针输入处理器（由 `Modifier.pointer_input` 注册）。
 pub type PointerInputHandler = Box<dyn FnMut(PointerEvent)>;
 
-/// pointerInput 的运行时状态：随 RuntimeData 存活，关窗/重建运行时一并释放，
+/// pointer_input 的运行时状态：随 RuntimeData 存活，关窗/重建运行时一并释放，
 /// 不再是跨窗口共享的线程全局。
 pub(crate) struct GestureState {
-    /// 各节点的 pointerInput 处理器（按稳定身份 NodeKey 索引）。
+    /// 各节点的 pointer_input 处理器（按稳定身份 NodeKey 索引）。
     pub(crate) handlers: Vec<(NodeKey, PointerInputHandler)>,
     /// 仍处于活动状态的 handler；take-put 执行期间注销不能被恢复操作复活。
     pub(crate) active: HashSet<NodeKey>,
@@ -101,13 +211,13 @@ fn key_of(node: crate::layout::NodeRef) -> NodeKey {
 /// 捕获期间若发生重组，按稳定身份找回当前节点（旧 NodeRef 已失效）。
 #[inline]
 fn live_node(key: NodeKey, fallback: crate::layout::NodeRef) -> crate::layout::NodeRef {
-    crate::runtime::with_rt_pub(|rt| crate::layout::resolve_node_key(rt, key)).unwrap_or(fallback)
+    crate::runtime::with_rt(|rt| crate::layout::resolve_node_key(rt, key)).unwrap_or(fallback)
 }
 
-/// 在节点上注册 pointerInput 处理器（组合期调用；同节点重复注册覆盖）。
+/// 在节点上注册 pointer_input 处理器（组合期调用；同节点重复注册覆盖）。
 pub fn register(node: crate::layout::NodeRef, handler: PointerInputHandler) {
     let key = key_of(node);
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         if let Some(slot) = rt.gesture.handlers.iter_mut().find(|(k, _)| *k == key) {
             slot.1 = handler;
         } else {
@@ -124,7 +234,7 @@ pub fn unregister(node: crate::layout::NodeRef) {
 
 /// 按**稳定身份**移除处理器（跨重组持有 key 的调用方用这个）。
 pub fn unregister_key(key: NodeKey) {
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         rt.gesture.active.remove(&key);
         rt.gesture.handlers.retain(|(k, _)| *k != key);
         if rt.gesture.capture.as_ref().is_some_and(|c| c.key == key) {
@@ -134,15 +244,15 @@ pub fn unregister_key(key: NodeKey) {
     });
 }
 
-/// 是否有节点注册了 pointerInput（供分发入口快速判断）。
+/// 是否有节点注册了 pointer_input（供分发入口快速判断）。
 pub fn has_handlers() -> bool {
-    crate::runtime::with_rt_pub(|rt| !rt.gesture.handlers.is_empty())
+    crate::runtime::with_rt(|rt| !rt.gesture.handlers.is_empty())
 }
 
-/// 指定节点是否注册了 pointerInput 处理器（命中测试判定"该点是否有本地手势节点"）。
+/// 指定节点是否注册了 pointer_input 处理器（命中测试判定"该点是否有本地手势节点"）。
 pub fn node_has_handler(node: crate::layout::NodeRef) -> bool {
     let key = key_of(node);
-    crate::runtime::with_rt_pub(|rt| rt.gesture.handlers.iter().any(|(k, _)| *k == key))
+    crate::runtime::with_rt(|rt| rt.gesture.handlers.iter().any(|(k, _)| *k == key))
 }
 
 /// 向指定节点派发一个事件（take-put 防重入）。
@@ -152,7 +262,7 @@ pub fn dispatch_to(node: crate::layout::NodeRef, event: PointerEvent) {
 
 /// 按稳定身份派发（捕获期间重组后仍路由到同一逻辑控件）。
 fn dispatch_key(key: NodeKey, event: PointerEvent) {
-    let mut handler = crate::runtime::with_rt_pub(|rt| {
+    let mut handler = crate::runtime::with_rt(|rt| {
         let index = rt.gesture.handlers.iter().position(|(k, _)| *k == key)?;
         Some(rt.gesture.handlers.remove(index).1)
     });
@@ -160,12 +270,12 @@ fn dispatch_key(key: NodeKey, event: PointerEvent) {
         h(event);
     }
     if let Some(handler) = handler {
-        let restore = crate::runtime::with_rt_pub(|rt| {
+        let restore = crate::runtime::with_rt(|rt| {
             rt.gesture.active.contains(&key)
                 && !rt.gesture.handlers.iter().any(|(k, _)| *k == key)
         });
         if restore {
-            crate::runtime::with_rt_pub(|rt| rt.gesture.handlers.push((key, handler)));
+            crate::runtime::with_rt(|rt| rt.gesture.handlers.push((key, handler)));
         }
     }
 }
@@ -173,7 +283,7 @@ fn dispatch_key(key: NodeKey, event: PointerEvent) {
 /// 记录/读取按压起点（检测器内部用）。
 pub(crate) fn set_start(node: crate::layout::NodeRef, x: f32, y: f32) {
     let key = key_of(node);
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         if let Some(slot) = rt.gesture.starts.iter_mut().find(|(k, _, _)| *k == key) {
             slot.1 = x;
             slot.2 = y;
@@ -184,7 +294,7 @@ pub(crate) fn set_start(node: crate::layout::NodeRef, x: f32, y: f32) {
 }
 pub(crate) fn take_start(node: crate::layout::NodeRef) -> Option<(f32, f32)> {
     let key = key_of(node);
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         rt.gesture.starts.iter().position(|(k, _, _)| *k == key).map(|i| {
             let (_, x, y) = rt.gesture.starts.remove(i);
             (x, y)
@@ -192,12 +302,12 @@ pub(crate) fn take_start(node: crate::layout::NodeRef) -> Option<(f32, f32)> {
     })
 }
 
-///  tap 手势回调集合（对齐 Compose `detectTapGestures` 的参数）。
+///  tap 手势回调集合（对齐 Compose `detect_tap_gestures` 的参数）。
 pub struct TapGestureConfig<OnTap, OnDouble, OnLong> {
     pub on_tap: OnTap,
     pub on_double_tap: OnDouble,
     pub on_long_press: OnLong,
-    /// 判定为 tap 的最大位移（Compose `touchSlop`）。
+    /// 判定为 tap 的最大位移（Compose `touch_slop`）。
     pub slop: f32,
     /// 长按判定时间（毫秒）。
     pub long_press_ms: u64,
@@ -205,7 +315,7 @@ pub struct TapGestureConfig<OnTap, OnDouble, OnLong> {
     pub double_tap_ms: u64,
 }
 
-/// 构造默认 tap 配置（slop=8px, longPress=500ms, doubleTap=300ms）。
+/// 构造默认 tap 配置（slop=8px, long_press=500ms, double_tap=300ms）。
 pub fn tap_config<OnTap, OnDouble, OnLong>(
     on_tap: OnTap,
     on_double_tap: OnDouble,
@@ -226,7 +336,7 @@ where
     }
 }
 
-/// 生成一个 tap 手势处理器（返回闭包，供 `Modifier.pointerInput` 注册）。
+/// 生成一个 tap 手势处理器（返回闭包，供 `Modifier.pointer_input` 注册）。
 pub fn detect_tap_gestures<OnTap, OnDouble, OnLong>(
     config: TapGestureConfig<OnTap, OnDouble, OnLong>,
 ) -> impl FnMut(PointerEvent)
@@ -265,7 +375,7 @@ where
     }
 }
 
-/// drag 手势回调配置（对齐 Compose `detectDragGestures`）。
+/// drag 手势回调配置（对齐 Compose `detect_drag_gestures`）。
 pub struct DragGestureConfig<OnStart, OnDrag, OnEnd> {
     pub on_drag_start: OnStart,
     pub on_drag: OnDrag,
@@ -326,9 +436,81 @@ where
     }
 }
 
-/// `Modifier.pointerInput(key) { ... }` 对齐入口（组合函数形式）。
+/// 带末速度的 drag 配置（对齐 Compose `detect_drag_gestures` 的 `on_drag_end(velocity)`）。
+pub struct VelocityDragGestureConfig<OnStart, OnDrag, OnEnd> {
+    pub on_drag_start: OnStart,
+    pub on_drag: OnDrag,
+    pub on_drag_end: OnEnd,
+    pub slop: f32,
+}
+
+pub fn velocity_drag_config<OnStart, OnDrag, OnEnd>(
+    on_start: OnStart,
+    on_drag: OnDrag,
+    on_end: OnEnd,
+) -> VelocityDragGestureConfig<OnStart, OnDrag, OnEnd>
+where
+    OnStart: Fn() + 'static,
+    OnDrag: Fn(f32, f32) + 'static,
+    OnEnd: Fn(Velocity) + 'static,
+{
+    VelocityDragGestureConfig {
+        on_drag_start: on_start,
+        on_drag,
+        on_drag_end: on_end,
+        slop: 8.0,
+    }
+}
+
+/// 生成带末速度结算的 drag 手势处理器；末速度可直接喂给 `Animatable::animate_decay`。
+pub fn detect_drag_gestures_with_velocity<OnStart, OnDrag, OnEnd>(
+    config: VelocityDragGestureConfig<OnStart, OnDrag, OnEnd>,
+) -> impl FnMut(PointerEvent)
+where
+    OnStart: Fn() + 'static,
+    OnDrag: Fn(f32, f32) + 'static,
+    OnEnd: Fn(Velocity) + 'static,
+{
+    let VelocityDragGestureConfig { on_drag_start, on_drag, on_drag_end, slop } = config;
+    let mut down: Option<(f32, f32)> = None;
+    let mut dragging = false;
+    let mut tracker = VelocityTracker::new();
+    move |e: PointerEvent| match e.kind {
+        PointerEventType::Press => {
+            down = Some((e.x, e.y));
+            dragging = false;
+            tracker.reset();
+            tracker.add_position(e.x, e.y, e.time_ns);
+        }
+        PointerEventType::Move => {
+            tracker.add_position(e.x, e.y, e.time_ns);
+            if let Some((sx, sy)) = down {
+                let dx = e.x - sx;
+                let dy = e.y - sy;
+                if !dragging && dx.hypot(dy) >= slop {
+                    dragging = true;
+                    on_drag_start();
+                }
+                if dragging {
+                    on_drag(dx, dy);
+                }
+            }
+        }
+        PointerEventType::Release | PointerEventType::Cancel => {
+            if dragging {
+                tracker.add_position(e.x, e.y, e.time_ns);
+                on_drag_end(tracker.calculate_velocity());
+            }
+            down = None;
+            dragging = false;
+            tracker.reset();
+        }
+    }
+}
+
+/// `Modifier.pointer_input(key) { ... }` 对齐入口（组合函数形式）。
 ///
-/// 创建一个带 pointerInput 的容器节点：handler 由 `factory` 生成（每次组合重建），
+/// 创建一个带 pointer_input 的容器节点：handler 由 `factory` 生成（每次组合重建），
 /// `content` 在该节点内组合。指针事件经 `dispatch_pointer_*` 派发到此节点的处理器。
 pub fn PointerInput(
     modifier: crate::layout::Modifier,
@@ -350,7 +532,7 @@ fn nearest_handler(target: crate::layout::NodeRef) -> Option<crate::layout::Node
         if node_has_handler(id.clone()) {
             return Some(id);
         }
-        cur = crate::runtime::with_rt_pub(|rt| rt.node(id.clone()).parent_ref().map(|p| p.id()));
+        cur = crate::runtime::with_rt(|rt| rt.node(id.clone()).parent_ref().map(|p| p.id()));
     }
     None
 }
@@ -365,7 +547,7 @@ pub fn dispatch_pointer_press(
     let Some(node) = nearest_handler(target) else {
         return false;
     };
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         rt.gesture.capture = Some(PointerCapture {
             key: key_of(node.clone()),
             node: node.clone(),
@@ -379,7 +561,7 @@ pub fn dispatch_pointer_press(
 
 /// 派发 Move 事件；存在按压捕获时不再按当前 hit target 改投。
 pub fn dispatch_pointer_move(target: crate::layout::NodeRef, gx: f32, gy: f32) -> bool {
-    let captured = crate::runtime::with_rt_pub(|rt| {
+    let captured = crate::runtime::with_rt(|rt| {
         rt.gesture.capture.as_ref().map(|c| (c.key, c.node.clone(), c.start_x, c.start_y))
     });
     let Some((key, node, sx, sy)) = captured
@@ -400,7 +582,7 @@ pub fn dispatch_pointer_release(
     gx: f32,
     gy: f32,
 ) -> bool {
-    let captured = crate::runtime::with_rt_pub(|rt| rt.gesture.capture.take())
+    let captured = crate::runtime::with_rt(|rt| rt.gesture.capture.take())
         .map(|c| (c.key, c.node, c.start_x, c.start_y));
     let Some((key, _node, sx, sy)) = captured
         .map(|(key, node, sx, sy)| (key, live_node(key, node), sx, sy))
@@ -414,9 +596,9 @@ pub fn dispatch_pointer_release(
     true
 }
 
-/// 取消当前 pointerInput 捕获（窗口失焦 / 指针离开 / 新 Press）。
+/// 取消当前 pointer_input 捕获（窗口失焦 / 指针离开 / 新 Press）。
 pub fn dispatch_pointer_cancel() -> bool {
-    let captured = crate::runtime::with_rt_pub(|rt| rt.gesture.capture.take());
+    let captured = crate::runtime::with_rt(|rt| rt.gesture.capture.take());
     let Some(captured) = captured else {
         return false;
     };
@@ -434,7 +616,7 @@ pub fn dispatch_pointer_cancel() -> bool {
     true
 }
 
-/// 向节点树派发指针事件（沿 target 祖先链找最近的 pointerInput 处理器）。
+/// 向节点树派发指针事件（沿 target 祖先链找最近的 pointer_input 处理器）。
 /// 返回是否命中处理器。
 pub fn dispatch_pointer_event(
     target: crate::layout::NodeRef,

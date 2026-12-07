@@ -12,7 +12,7 @@ use compose::layout::{
     dispatch_secondary_click_at, hit_test, perform_layout, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, advance_frame, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, advance_frame, with_runtime};
 use compose_material::{ContextMenu, OverlayHost};
 use compose_material::widgets::button_label;
 
@@ -46,12 +46,12 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 }
 
 fn alive_count() -> usize {
-    with_rt_pub(|rt| rt.all_nodes().filter(|n| n.borrow().alive).count())
+    with_runtime(|rt| rt.all_nodes().filter(|n| n.borrow().alive).count())
 }
 
 /// 节点绝对矩形（累加父链局部坐标）。
 fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut chain = Vec::new();
         let mut cur = Some(id.clone());
         while let Some(n) = cur {
@@ -74,7 +74,7 @@ fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
 }
 
 fn node_with_secondary() -> NodeRef {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         rt.all_nodes()
             .find(|n| {
                 let n = n.borrow();
@@ -97,7 +97,7 @@ fn boot_plain() -> NodeRef {
             Policy::Box(Alignment::TopStart),
             Modifier::new().size(120.0, 48.0),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             let __node_h = id.clone();
             let mut n = __node_h.borrow_mut();
             n.on_click = Some(Box::new(bump_primary));
@@ -178,7 +178,7 @@ fn context_menu_item_is_clickable_after_right_click() {
     settle(root.clone(), w, h, 6);
 
     // 收集可点节点后在外层算几何（避免嵌套 runtime 借用）。
-    let clickable: Vec<NodeRef> = with_rt_pub(|rt| {
+    let clickable: Vec<NodeRef> = with_runtime(|rt| {
         rt.all_nodes()
             .filter(|n| {
                 let n = n.borrow();
@@ -220,7 +220,7 @@ fn kernel_secondary_click_entry_opens_menu() {
             });
         });
     });
-    let root = with_rt_pub(|rt| {
+    let root = with_runtime(|rt| {
         rt.all_nodes()
             .find(|n| {
                 let node = n.borrow();

@@ -5,7 +5,7 @@ use compose::layout::{
     Alignment, DrawCmd, Modifier, Policy, add_node, create_root_node, draw_tree, perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, advance_frame, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, advance_frame, mutable_state_of, with_runtime};
 use compose_material::widgets::input::DropdownMenu;
 use compose_material::OverlayHost;
 
@@ -19,7 +19,7 @@ fn many_item_dropdown_shows_scrollbar() {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
                 let anchor = add_node(Policy::Leaf, Modifier::new().size(160.0, 40.0));
-                let open = mutableStateOf(true);
+                let open = mutable_state_of(true);
                 let items: Vec<String> = (0..30).map(|i| format!("Item {i}")).collect();
                 DropdownMenu(anchor, KEY, &items, open, true, |_| {});
             });
@@ -32,7 +32,7 @@ fn many_item_dropdown_shows_scrollbar() {
         perform_layout(root.clone(), Constraints::tight(400.0, 400.0));
     }
 
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         for (i, n) in rt.all_nodes().enumerate() {
             let n_handle = n;
             let node = n_handle.borrow();

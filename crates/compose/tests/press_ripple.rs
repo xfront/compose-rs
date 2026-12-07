@@ -14,7 +14,7 @@ use compose::layout::{
     dispatch_press_down, dispatch_press_move, dispatch_press_up, draw_tree, hit_test, perform_layout,
     press_active,
 };
-use compose::runtime::{Composition, Recomposer, advance_frame, emit_keyed_scope, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, advance_frame, emit_keyed_scope, mutable_state_of, with_runtime};
 
 // 计数器走 thread_local：`set_content` 要求 `Fn`，嵌套 `move` 闭包无法共享 `Rc` 所有权。
 thread_local! {
@@ -27,7 +27,7 @@ fn bump() {
 }
 fn bump_long() {
     LONG_HITS.with(|h| h.set(h.get() + 1));
-    with_rt_pub(|_| {});
+    with_runtime(|_| {});
 }
 fn hits() -> usize {
     HITS.with(|h| h.get())
@@ -255,7 +255,7 @@ fn moving_beyond_tap_slop_cancels_pending_long_press() {
 #[test]
 fn click_survives_recomposition_of_the_same_composition_slot() {
     HITS.with(|h| h.set(0));
-    let rev = mutableStateOf(0u32);
+    let rev = mutable_state_of(0u32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
@@ -276,10 +276,10 @@ fn click_survives_recomposition_of_the_same_composition_slot() {
 }
 
 #[test]
-fn long_press_does_not_follow_a_reused_arena_slot() {
+fn long_press_does_not_follow_areused_arena_slot() {
     HITS.with(|h| h.set(0));
     LONG_HITS.with(|h| h.set(0));
-    let swapped = mutableStateOf(0u32);
+    let swapped = mutable_state_of(0u32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {

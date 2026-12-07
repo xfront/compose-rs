@@ -14,7 +14,7 @@ use compose::layout::{
     dispatch_click_at, dispatch_hover_at, dispatch_hover_left, draw_tree, hit_test, perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, MutableState, advance_frame, mutableStateOf, remember};
+use compose::runtime::{Composition, MutableState, advance_frame, mutable_state_of, remember};
 use compose_material::{
     MockVideoBackend, Text, VideoControlsBuilder, VideoPlayback, VideoPlayerController,
     VideoPlayerWidget,
@@ -91,7 +91,7 @@ fn boot(auto_hide: bool, custom: bool) -> Harness {
         let c0 = c0.clone();
         let obs = obs.clone();
         comp.set_content(move || {
-            let rev = remember(|| mutableStateOf(0u64));
+            let rev = remember(|| mutable_state_of(0u64));
             let cell = remember(|| Rc::new(RefCell::new(c0.clone())));
             *slot.borrow_mut() = Some((cell.clone(), rev));
             let _ = rev.get();

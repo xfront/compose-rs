@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use compose::foundation::Constraints;
 use compose::layout::{
     Alignment, Modifier, create_root_node, dispatch_click_at, dispatch_press_down,
-    drag_2d_end_global, drag_2d_move_global, hit_test, perform_layout, set_last_pointer_global,
+    drag_2dend_global, drag_2dmove_global, hit_test, perform_layout, set_last_pointer_global,
 };
 use compose::material::{ColorScheme, MaterialTheme, theme_colors};
 use compose::runtime::Composition;
@@ -175,8 +175,8 @@ fn dragging_editor_body_selects_text() {
 
     // 拖到右侧：on_move 应扩展选区（anchor 不变，活动端右移）。
     set_last_pointer_global(x1, y);
-    assert!(drag_2d_move_global(x1, y), "拖选会话应消费 move");
-    drag_2d_end_global();
+    assert!(drag_2dmove_global(x1, y), "拖选会话应消费 move");
+    drag_2dend_global();
 
     let st = ed.borrow();
     assert!(st.anchor.is_some(), "按下应建立选区锚点");

@@ -11,7 +11,7 @@ use compose::layout::{
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    Composition, MutableState, Recomposer, advance_frame, mutableStateOf, with_rt_pub,
+    Composition, MutableState, Recomposer, advance_frame, mutable_state_of, with_runtime,
 };
 use compose_material::{ListCustom, ListViewCustom, OverlayHost, Text};
 
@@ -61,7 +61,7 @@ fn boot(with_scroll: bool) -> (NodeRef, MutableState<usize>, f32, f32) {
     set_viewport(w, h);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let sel: MutableState<usize> = mutableStateOf(0usize);
+    let sel: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             if with_scroll {
@@ -90,7 +90,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 }
 
 fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut chain = Vec::new();
         let mut cur = Some(id.clone());
         while let Some(n) = cur {
@@ -114,7 +114,7 @@ fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
 /// 不是行外壳；真实行外壳只有 on_click、无 key_handler。
 /// 按 y 排序而非 arena 下标：重组会重排节点分配顺序，下标序不等于逻辑行序。
 fn rows() -> Vec<NodeRef> {
-    let mut rs: Vec<NodeRef> = with_rt_pub(|rt| {
+    let mut rs: Vec<NodeRef> = with_runtime(|rt| {
         rt.all_nodes()
             .filter(|n| {
                 let n = n.borrow();
@@ -195,7 +195,7 @@ fn list_custom_item_count_matches() {
     let rs = rows();
     for r in &rs {
         let (x, y, ww, hh) = abs_rect(r.clone());
-        let parent = with_rt_pub(|rt| rt.node(r.clone()).parent_ref().map(|p| p.id()));
+        let parent = with_runtime(|rt| rt.node(r.clone()).parent_ref().map(|p| p.id()));
         eprintln!(
             "[diag] id={} rect=({x:.1},{y:.1},{ww:.1},{hh:.1}) parent={parent:?}",
             r.key().as_u64()

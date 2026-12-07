@@ -23,14 +23,14 @@ pub use compose::prelude::Color;
 
 pub use compose::runtime::{
     MutableState, add_frame_driver, current_scope_id, emit_keyed_scope, frame_delta,
-    mutableStateOf, remember, schedule_scope,
+    mutable_state_of, remember, schedule_scope,
 };
 
-pub use compose_material::widgets::{set_menu_callback, SidebarSection, menu_panel_auto_width};
+pub use compose_material::widgets::{SidebarSection};
 
 pub use compose_material::*;
 
-pub use compose::App;
+pub use compose::{App, Compose, composable, compose_call};
 // 桌面 / Web 的 winit 入口；Android 由 android_main + android-activity 驱动，
 // iOS / OHOS 由宿主 C ABI 驱动，均不导出 run_app_with / WindowConfig。
 #[cfg(all(

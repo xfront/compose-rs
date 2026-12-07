@@ -3,10 +3,11 @@
 use crate::common::*;
 use crate::prelude::*;
 
+#[composable]
 pub(crate) fn page_searchable_list() {
     let colors = theme_colors();
     section("SearchableList（SearchBar + 过滤 ListItem）");
-    let q = remember(|| mutableStateOf(String::new()));
+    let q = remember(|| mutable_state_of(String::new()));
     let all = [
         "Inbox",
         "Sent",
@@ -61,6 +62,7 @@ pub(crate) fn page_searchable_list() {
     }
 }
 
+#[composable]
 pub(crate) fn page_grid_sheet() {
     let colors = theme_colors();
     section("GridSheet（可编辑数据网格）");
@@ -127,7 +129,7 @@ pub(crate) fn page_grid_sheet() {
             .with_bg_color(Color::rgba(0.55, 0.55, 0.55, 0.18))
             .with_fg_color(colors.on_surface_variant),
     ];
-    let sel = remember(|| mutableStateOf(None::<(usize, usize)>));
+    let sel = remember(|| mutable_state_of(None::<(usize, usize)>));
     GridSheet(
         columns,
         rows,
@@ -148,6 +150,7 @@ pub(crate) fn page_grid_sheet() {
     );
 }
 
+#[composable]
 pub(crate) fn page_cards() {
     let colors = theme_colors();
     section("Cards");
@@ -175,10 +178,11 @@ pub(crate) fn page_cards() {
     );
 }
 
+#[composable]
 pub(crate) fn page_chips() {
     let colors = theme_colors();
     section("Chips & Tags");
-    let checked = remember(|| mutableStateOf(false));
+    let checked = remember(|| mutable_state_of(false));
     FlowRow(Modifier::new().fill_max_width(), 8.0, move || {
         Chip("Primary", None, false, Modifier::new(), || {});
         Chip("Selected", None, true, Modifier::new(), || {});
@@ -188,12 +192,13 @@ pub(crate) fn page_chips() {
     });
 }
 
+#[composable]
 pub(crate) fn page_list() {
     section("List（开箱即用：整行点击选择）");
     // 只需 items + selected：行节点自带 on_click，点击中间文字、左右 padding、
     // 上下留白都会选中该行；选中行 `secondary_container` 高亮，聚焦后
     // ↑/↓、PageUp/Down、Home/End 也能切换（与 ListView 同一套语义）。
-    let sel = remember(|| mutableStateOf(0usize));
+    let sel = remember(|| mutable_state_of(0usize));
     let items: Vec<String> = ["Inbox", "Sent", "Draft", "Archive"]
         .iter()
         .map(|s| s.to_string())
@@ -204,7 +209,7 @@ pub(crate) fn page_list() {
     // 原本需手拼 `ListItem` + 外包 `focusable_full` 才能整行选中/键盘导航；
     // 改用 `ListCustom` 后，行外壳（整行点击选中 + `secondary_container` 高亮 +
     // 键盘导航）统一由它提供，调用方只画内容（leading 图标 + 两行文字 + trailing 箭头）。
-    let sel2 = remember(|| mutableStateOf(0usize));
+    let sel2 = remember(|| mutable_state_of(0usize));
     let rows: [(&str, &str, IconName); 3] = [
         ("Inbox", "12 new", IconName::Mail),
         ("Sent", "3 items", IconName::Send),
@@ -251,11 +256,12 @@ pub(crate) fn page_list() {
     );
 }
 
+#[composable]
 pub(crate) fn page_list_view() {
     let colors = theme_colors();
     section("ListView（virtual scroll）");
     // 直接用 `ListView` 控件：自带点击选中 + `secondary_container` 高亮。
-    let sel = remember(|| mutableStateOf(0usize));
+    let sel = remember(|| mutable_state_of(0usize));
     let items: Vec<String> = (0..50).map(|i| format!("Row {}", i)).collect();
     ListView(
         &items,
@@ -268,7 +274,7 @@ pub(crate) fn page_list_view() {
 
     section("ListViewCustom（可滚动 + 自定义 item）");
     // 与 `ListView` 共用滚动/sticky，但每行内容由 `item_content(i)` 绘制。
-    let sel2 = remember(|| mutableStateOf(0usize));
+    let sel2 = remember(|| mutable_state_of(0usize));
     let items2: Vec<String> = (0..50).map(|i| format!("Row {}", i)).collect();
     ListViewCustom(
         items2.len(),
@@ -287,6 +293,7 @@ pub(crate) fn page_list_view() {
     );
 }
 
+#[composable]
 pub(crate) fn page_lazy_list() {
     let colors = theme_colors();
     section("LazyColumn（真正的虚拟列表 · 100000 项）");
@@ -298,7 +305,7 @@ pub(crate) fn page_lazy_list() {
     Spacer(Modifier::new().height(8.0));
     let count = 100_000usize;
     let extent = 44.0f32;
-    let sel = remember(|| mutableStateOf(0usize));
+    let sel = remember(|| mutable_state_of(0usize));
     compose_material::LazyColumn(
         Modifier::new()
             .fill_max_width()
@@ -329,6 +336,7 @@ pub(crate) fn page_lazy_list() {
     );
 }
 
+#[composable]
 pub(crate) fn page_grid() {
     let colors = theme_colors();
     section("Grid（Grid）");
@@ -345,12 +353,13 @@ pub(crate) fn page_grid() {
     });
 }
 
+#[composable]
 pub(crate) fn page_tree() {
     let colors = theme_colors();
     section("Tree（TreeView）");
-    let expanded = remember(|| mutableStateOf(vec![String::new()]));
+    let expanded = remember(|| mutable_state_of(vec![String::new()]));
     // 选中节点路径 key（根=label，子=`父/label`）：初始选中根节点，点击/键导航均可切换。
-    let sel = remember(|| mutableStateOf(String::from("Root")));
+    let sel = remember(|| mutable_state_of(String::from("Root")));
     let root = TreeNode::with_children(
         "Root",
         vec![
@@ -368,6 +377,7 @@ pub(crate) fn page_tree() {
     );
 }
 
+#[composable]
 pub(crate) fn page_table() {
     let colors = theme_colors();
     section("Table（DataTable，排序/斑马纹）");
@@ -384,6 +394,7 @@ pub(crate) fn page_table() {
     );
 }
 
+#[composable]
 pub(crate) fn page_color() {
     let colors = theme_colors();
     section("Color（swatches）");
@@ -410,6 +421,7 @@ pub(crate) fn page_color() {
     });
 }
 
+#[composable]
 pub(crate) fn page_bubble() {
     let colors = theme_colors();
     section("Bubble（聊天气泡）");
@@ -430,6 +442,7 @@ pub(crate) fn page_bubble() {
     );
 }
 
+#[composable]
 pub(crate) fn page_charts() {
     let colors = theme_colors();
     section("Chart（bar / line / pie）");
@@ -731,6 +744,7 @@ pub(crate) fn page_charts() {
     });
 }
 
+#[composable]
 pub(crate) fn page_description() {
     section("DescriptionList");
     DescriptionList(
@@ -743,6 +757,7 @@ pub(crate) fn page_description() {
     );
 }
 
+#[composable]
 pub(crate) fn page_diff() {
     let colors = theme_colors();
     let lines: Vec<(char, String)> = vec![
@@ -761,6 +776,7 @@ pub(crate) fn page_diff() {
     );
 }
 
+#[composable]
 pub(crate) fn page_markdown() {
     section("Markdown");
     Markdown(

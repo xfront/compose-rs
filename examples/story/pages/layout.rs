@@ -3,6 +3,7 @@
 use crate::common::*;
 use crate::prelude::*;
 
+#[composable]
 pub(crate) fn page_row_col() {
     let colors = theme_colors();
     section("Row & Column");
@@ -39,6 +40,7 @@ pub(crate) fn page_row_col() {
     );
 }
 
+#[composable]
 pub(crate) fn page_flex() {
     let colors = theme_colors();
     section("Expanded / Flexible（weight）");
@@ -70,6 +72,7 @@ pub(crate) fn page_flex() {
     );
 }
 
+#[composable]
 pub(crate) fn page_wrap() {
     section("Wrap（FlowRow）");
     FlowRow(Modifier::new().fill_max_width(), 8.0, move || {
@@ -79,6 +82,7 @@ pub(crate) fn page_wrap() {
     });
 }
 
+#[composable]
 pub(crate) fn page_stack() {
     let colors = theme_colors();
     section("Stack（Box + Alignment）");
@@ -93,6 +97,7 @@ pub(crate) fn page_stack() {
     );
 }
 
+#[composable]
 pub(crate) fn page_align() {
     let colors = theme_colors();
     section("Align / Spacer");
@@ -108,6 +113,7 @@ pub(crate) fn page_align() {
     );
 }
 
+#[composable]
 pub(crate) fn page_modifier() {
     let colors = theme_colors();
     section("Modifier（padding / background / border / radius）");
@@ -122,6 +128,7 @@ pub(crate) fn page_modifier() {
     );
 }
 
+#[composable]
 pub(crate) fn page_splitter() {
     let colors = theme_colors();
     section("Splitter（SplitRow）");
@@ -145,6 +152,7 @@ pub(crate) fn page_splitter() {
     );
 }
 
+#[composable]
 pub(crate) fn page_zoomable() {
     let colors = theme_colors();
     section("Zoomable（MediaSurface 占位）");
@@ -164,6 +172,7 @@ pub(crate) fn page_zoomable() {
     );
 }
 
+#[composable]
 pub(crate) fn page_divider() {
     let colors = theme_colors();
     section("Divider（horizontal / vertical）");
@@ -182,6 +191,7 @@ pub(crate) fn page_divider() {
     );
 }
 
+#[composable]
 pub(crate) fn page_sized_box() {
     let colors = theme_colors();
     section("SizedBox");

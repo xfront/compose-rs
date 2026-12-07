@@ -7,7 +7,7 @@ use compose::layout::{
     Policy, Row, Spacer, add_node, focusable_full, measure_text_with_measurer, with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
-use compose::runtime::{MutableState, NavKey, mutableStateOf, remember, with_rt_pub};
+use compose::runtime::{MutableState, NavKey, mutable_state_of, remember, with_runtime};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,7 +16,8 @@ use crate::widgets::{GlassOrBg, InkWell, Text, TextField, VerticalScroll, nav_in
 
 // ══════════════════════════════ 列表 ══════════════════════════════
 
-/// `ListItem(headline, supporting, leading, trailing, onClick)` — Compose `ListItem`。
+/// `ListItem(headline, supporting, leading, trailing, on_click)` — Compose `ListItem`。
+#[compose::composable]
 pub fn ListItem(
     headline: &str,
     supporting: Option<&str>,
@@ -30,6 +31,7 @@ pub fn ListItem(
 
 /// [`ListItem`] 的带句柄版本（先例：`InkWell` / `InkWellR`）：返回行节点 `NodeRef`，
 /// 供列表容器把它登记为滚动 sticky 目标（选中项自动滚入视口）。
+#[compose::composable]
 pub fn ListItemR(
     headline: &str,
     supporting: Option<&str>,
@@ -60,7 +62,7 @@ pub fn ListItemR(
         m,
     );
     if let Some(f) = on_click {
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id.clone().borrow_mut().on_click = Some(f);
         });
     }
@@ -127,6 +129,7 @@ pub fn ListItemR(
 /// padding，`on_click` 挂在**行节点**而非文字子节点上；`dispatch_click_at`
 /// 沿祖先链找最近的 `on_click`，所以点击中间文字、左右 padding、上下留白
 /// 都会归属同一行并选中它（行内文字叶子没有自己的点击处理器）。
+#[compose::composable]
 pub fn List(items: &[String], selected: MutableState<usize>, modifier: Modifier) {
     let items: Vec<String> = items.to_vec();
     let cur = selected.get();
@@ -197,7 +200,7 @@ fn list_row(index: usize, selected: MutableState<usize>, content: impl Fn() + 's
             tokens::SHAPE_SMALL,
         ),
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(idx)));
     });
     with_content_scope(id.clone(), content);
@@ -222,6 +225,7 @@ fn list_row(index: usize, selected: MutableState<usize>, content: impl Fn() + 's
 ///
 /// 行外壳（整行点击选中 + 高亮）由 [`list_row`] 统一提供，故点击行内任意位置都归属同一行。
 /// 不带滚动容器：适合条目较少、由外层负责滚动的场景。
+#[compose::composable]
 pub fn ListCustom(
     count: usize,
     selected: MutableState<usize>,
@@ -267,6 +271,7 @@ pub fn ListCustom(
 /// - `sortable=true`：点击表头按该列排序（再次点击切换升/降序；数字列按数值，否则按字典序），
 ///   表头显示 ▲/▼ 指示当前排序列。
 /// - 数字列（整列可解析为 `f64`）单元格右对齐，便于阅读金额/数量。
+#[compose::composable]
 pub fn DataTable(
     headers: &[String],
     rows: &[Vec<String>],
@@ -281,7 +286,7 @@ pub fn DataTable(
     let cols = hs.len().max(1);
 
     // 排序状态：(列下标, 升序)，初始 usize::MAX 表示不排序
-    let sort = remember(|| mutableStateOf((usize::MAX, true)));
+    let sort = remember(|| mutable_state_of((usize::MAX, true)));
     let (sort_col, asc) = sort.get();
 
     // 整列是否数字 → 右对齐
@@ -319,7 +324,7 @@ pub fn DataTable(
     let mut m = GlassOrBg(
         modifier.fill_max_width(),
         g,
-        colors.Surface,
+        colors.surface,
         tokens::SHAPE_MEDIUM,
     );
     if !g.enabled {
@@ -375,7 +380,7 @@ pub fn DataTable(
                                     0.0,
                                 ),
                         );
-                        with_rt_pub(|rt| {
+                        with_runtime(|rt| {
                             if sortable {
                                 let s2 = sort1;
                                 id.clone().borrow_mut().on_click = Some(Box::new(move || {
@@ -463,6 +468,7 @@ pub fn DataTable(
 }
 
 /// `DescriptionList(items)` — 键值描述列表。
+#[compose::composable]
 pub fn DescriptionList(items: &[(String, String)], modifier: Modifier) {
     let colors = theme_colors();
     let list: Vec<(String, String)> = items.to_vec();
@@ -562,6 +568,7 @@ fn collect_visible(nodes: &[TreeNode], path: &str, exp: &[String], out: &mut Vec
 /// 键盘导航（聚焦容器后）：↑/↓ ±1、PageUp/Down ±8、Home/End 首尾（在可见条目表上，
 /// 语义同 `nav_index`）；**Right** 未展开→展开、已展开→进首个子；**Left** 已展开→
 /// 折叠停在原节点、否则跳父节点（标准树键盘语义）。无滚动容器，不做 sticky。
+#[compose::composable]
 pub fn TreeView(
     nodes: &[TreeNode],
     expanded: MutableState<Vec<String>>,
@@ -650,7 +657,7 @@ fn tree_node(
     // 选中高亮（组合期读 → 选中变化时重组）；与列表同 M3 语义。
     let is_sel = selected.read_clone() == key;
     let has_children = !node.children.is_empty();
-    // M3 `AnimatedVisibility(expandVertically)` + `AnimatedRotation`：箭头随展开进度连续转，
+    // M3 `AnimatedVisibility(expand_vertically)` + `AnimatedRotation`：箭头随展开进度连续转，
     // 子树按自然高度测量、外层节点高度按进度折算并裁剪。
     let frac = animate_float_as_state(
         if open { 1.0 } else { 0.0 },
@@ -773,6 +780,7 @@ fn chart_fmt_num(v: f32) -> String {
 }
 
 /// `BarChart(values, labels)` — 柱状图（含网格线 + y 轴刻度 + 柱顶数值）。
+#[compose::composable]
 pub fn BarChart(values: &[f32], labels: &[String], modifier: Modifier) {
     let colors = theme_colors();
     let vs: Vec<f32> = values.to_vec();
@@ -835,6 +843,7 @@ pub fn BarChart(values: &[f32], labels: &[String], modifier: Modifier) {
 }
 
 /// `LineChart(values)` — 折线图（含网格线 + y 轴刻度 + 面积填充）。
+#[compose::composable]
 pub fn LineChart(values: &[f32], modifier: Modifier) {
     let colors = theme_colors();
     let vs: Vec<f32> = values.to_vec();
@@ -897,6 +906,7 @@ pub fn LineChart(values: &[f32], modifier: Modifier) {
 ///
 /// - `labels` 为 `Some` 时在下方绘制颜色图例；`donut=true` 渲染环形（中心镂空）。
 /// - 切片占比 ≥5% 才标注百分比，避免拥挤。
+#[compose::composable]
 pub fn PieChart(
     values: &[f32],
     palette: &[Color],
@@ -997,6 +1007,7 @@ pub fn PieChart(
 }
 
 /// `Sparkline(values)` — 迷你趋势线。
+#[compose::composable]
 pub fn Sparkline(values: &[f32], color: Option<Color>, modifier: Modifier) {
     let colors = theme_colors();
     let col = color.unwrap_or(colors.primary);
@@ -1018,6 +1029,7 @@ pub fn Sparkline(values: &[f32], color: Option<Color>, modifier: Modifier) {
 // ══════════════════════════════ 进度 / 步进 ══════════════════════════════
 
 /// `LinearProgressIndicator(progress)` — 线性进度（`None` 表示不确定态）。
+#[compose::composable]
 pub fn LinearProgress(progress: Option<f32>, modifier: Modifier) {
     let colors = theme_colors();
     let id = add_node(
@@ -1031,7 +1043,7 @@ pub fn LinearProgress(progress: Option<f32>, modifier: Modifier) {
         1.4,
         compose::animation::LoopMode::Reverse,
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let full = tokens::full_radius(h);
             b.fill_rrect(x, y, w, h, full, colors.surface_variant);
@@ -1042,6 +1054,7 @@ pub fn LinearProgress(progress: Option<f32>, modifier: Modifier) {
 }
 
 /// `CircularProgressIndicator(progress)` — 环形进度。
+#[compose::composable]
 pub fn CircularProgress(progress: Option<f32>, size: f32, modifier: Modifier) {
     let colors = theme_colors();
     let id = add_node(Policy::Leaf, modifier.size(size, size));
@@ -1051,7 +1064,7 @@ pub fn CircularProgress(progress: Option<f32>, size: f32, modifier: Modifier) {
         1.6,
         compose::animation::LoopMode::Reverse,
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let cx = x + w * 0.5;
             let cy = y + h * 0.5;
@@ -1081,6 +1094,7 @@ pub fn CircularProgress(progress: Option<f32>, size: f32, modifier: Modifier) {
 }
 
 /// `Stepper(steps, current)` — 横向步骤条。
+#[compose::composable]
 pub fn Stepper(steps: &[String], current: MutableState<usize>, modifier: Modifier) {
     let colors = theme_colors();
     let ss: Vec<String> = steps.to_vec();
@@ -1100,13 +1114,13 @@ pub fn Stepper(steps: &[String], current: MutableState<usize>, modifier: Modifie
                     },
                     Modifier::new(),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
-                    // 24dp 圆点：完成 = primary + onPrimary 数字，未到 = 描边环
+                    // 24dp 圆点：完成 = primary + on_primary 数字，未到 = 描边环
                     let cid = add_node(Policy::Leaf, Modifier::new().size(24.0, 24.0));
-                    with_rt_pub(|rt| {
+                    with_runtime(|rt| {
                         cid.clone().borrow_mut().draw =
                             Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                                 if done {
@@ -1158,6 +1172,7 @@ pub fn Stepper(steps: &[String], current: MutableState<usize>, modifier: Modifie
 // ══════════════════════════════ 会话 / 差异 / Markdown ══════════════════════════════
 
 /// 聊天气泡。
+#[compose::composable]
 pub fn Bubble(message: &str, from_me: bool, modifier: Modifier) {
     let colors = theme_colors();
     let msg = message.to_string();
@@ -1191,6 +1206,7 @@ pub fn Bubble(message: &str, from_me: bool, modifier: Modifier) {
 }
 
 /// 差异视图（行首 `+` / `-` / 空格）。
+#[compose::composable]
 pub fn DiffView(lines: &[(char, String)], modifier: Modifier) {
     let ls: Vec<(char, String)> = lines.to_vec();
     Column(
@@ -1219,7 +1235,7 @@ pub fn DiffView(lines: &[(char, String)], modifier: Modifier) {
                         .background(bg, 0.0)
                         .padding_ltrb(tokens::SPACE_MD, tokens::SPACE_XXS, tokens::SPACE_MD, 0.0),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                             b.draw_text(x, y, &text_str, &tokens::body_small(fg), f32::INFINITY);
@@ -1234,6 +1250,7 @@ pub fn DiffView(lines: &[(char, String)], modifier: Modifier) {
 ///
 /// 排版全部走 M3 角色（`headline_small` / `title_large` / `title_medium` / `body_medium` /
 /// `body_small`），代码块用 `surface_variant` + `SHAPE_SMALL`。
+#[compose::composable]
 pub fn Markdown(src: &str, modifier: Modifier) {
     let colors = theme_colors();
     let lines: Vec<String> = src.lines().map(|l| l.to_string()).collect();
@@ -1346,7 +1363,7 @@ fn md_code_block(code: String) {
                 tokens::SPACE_SM,
             ),
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             b.draw_text(
                 x,
@@ -1371,6 +1388,7 @@ fn strip_inline(s: &str) -> String {
 /// 键盘导航：点过列表即持焦（焦点在容器，点条目不抢），↑/↓ ±1、PageUp/Down ±8、
 /// Home/End 首尾；选中**变化**时把该项标为滚动 sticky，布局期最小幅度滚入视口，
 /// 不干扰用户手动滚动。
+#[compose::composable]
 pub fn ListView(items: &[String], selected: MutableState<usize>, modifier: Modifier) {
     let items: Vec<String> = items.to_vec();
     let cur = selected.get();
@@ -1433,7 +1451,7 @@ pub fn ListView(items: &[String], selected: MutableState<usize>, modifier: Modif
             if last_sel.replace(cur) != cur {
                 let target = ids.borrow().get(cur).cloned();
                 if let Some(i) = target {
-                    with_rt_pub(|rt| {
+                    with_runtime(|rt| {
                         if let Some(sc) = rt.node(i.clone()).parent_ref() {
                             if let Some(s) = rt.node_mut(sc.id()).borrow_mut().scroll.as_mut() {
                                 s.sticky = Some(i);
@@ -1451,6 +1469,7 @@ pub fn ListView(items: &[String], selected: MutableState<usize>, modifier: Modif
 /// 与 [`ListView`] 共用选中语义、键盘步长（↑/↓ ±1、PageUp/Down ±8、Home/End）与
 /// 滚动 sticky；每行内容由 `item_content(index)` 绘制，调用方可放任意 widget。行外壳
 /// （整行点击选中 + `secondary_container` 高亮）由 [`list_row`] 统一提供。
+#[compose::composable]
 pub fn ListViewCustom(
     count: usize,
     selected: MutableState<usize>,
@@ -1502,7 +1521,7 @@ pub fn ListViewCustom(
             if last_sel.replace(cur_v) != cur_v {
                 let target = ids.borrow().get(cur_v).cloned();
                 if let Some(i) = target {
-                    with_rt_pub(|rt| {
+                    with_runtime(|rt| {
                         if let Some(sc) = rt.node(i.clone()).parent_ref() {
                             if let Some(s) = rt.node_mut(sc.id()).borrow_mut().scroll.as_mut() {
                                 s.sticky = Some(i);
@@ -1519,6 +1538,7 @@ pub fn ListViewCustom(
 ///
 /// 键盘导航（聚焦容器后，二维步长）：↑/↓ ±cols、←/→ ±1、PageUp/Down ±(2·cols)、
 /// Home/End 首尾，越界夹取；无滚动容器故不做 sticky。
+#[compose::composable]
 pub fn GridView(items: &[String], cols: usize, selected: MutableState<usize>, modifier: Modifier) {
     let items: Vec<String> = items.to_vec();
     let cols = cols.max(1);
@@ -1599,7 +1619,7 @@ pub fn GridView(items: &[String], cols: usize, selected: MutableState<usize>, mo
                                                 tokens::SHAPE_SMALL,
                                             ),
                                     );
-                                    with_rt_pub(|rt| {
+                                    with_runtime(|rt| {
                                         id.clone().borrow_mut().on_click =
                                             Some(Box::new(move || s.set(idx)));
                                         id.clone().borrow_mut().draw =
@@ -1631,8 +1651,9 @@ pub fn GridView(items: &[String], cols: usize, selected: MutableState<usize>, mo
 
 /// `ExpansionTile(title, expanded, content)` — 可展开/折叠分组。
 ///
-/// 对齐 Compose `ExpansionTile` + `AnimatedVisibility(expandVertically)`：内容按自然高度
+/// 对齐 Compose `ExpansionTile` + `AnimatedVisibility(expand_vertically)`：内容按自然高度
 /// 测量、外层高度逐帧折算并裁剪，箭头连续旋转而非硬切换图标。
+#[compose::composable]
 pub fn ExpansionTile(
     title: &str,
     expanded: MutableState<bool>,
@@ -1711,6 +1732,7 @@ pub fn ExpansionTile(
 }
 
 /// `SearchableList(items, query, selected)` — 顶部搜索框 + 按子串过滤的列表。
+#[compose::composable]
 pub fn SearchableList(
     items: &[String],
     query: MutableState<String>,

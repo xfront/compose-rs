@@ -6,6 +6,7 @@ use crate::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
+#[composable]
 pub(crate) fn page_animated_gif() {
     let colors = theme_colors();
     let t = Pulse(2.0);
@@ -52,6 +53,7 @@ pub(crate) fn page_animated_gif() {
 
 // ════════════════════════════ Demos ════════════════════════════
 
+#[composable]
 pub(crate) fn page_ink_well() {
     let colors = theme_colors();
     section("InkWell（ripple 静态近似）");
@@ -71,6 +73,7 @@ pub(crate) fn page_ink_well() {
     );
 }
 
+#[composable]
 pub(crate) fn page_popup_menu() {
     section("PopupMenuButton");
     PopupMenuButton(
@@ -84,9 +87,10 @@ pub(crate) fn page_popup_menu() {
     );
 }
 
+#[composable]
 pub(crate) fn page_animated() {
     let colors = theme_colors();
-    let on = remember(|| mutableStateOf(true));
+    let on = remember(|| mutable_state_of(true));
     section("AnimatedWidget（Crossfade）");
     Crossfade(if on.get() { 1 } else { 0 }, Modifier::new(), move || {
         Text(
@@ -118,12 +122,13 @@ pub(crate) fn demo_png_bytes() -> Vec<u8> {
     cursor.into_inner()
 }
 
+#[composable]
 pub(crate) fn page_images() {
     section("Images（真实位图：解码 → 上传 → 绘制）");
     // 仅在首次组合生成一次 PNG 字节（之后每帧复用同一份），交给 `Image` 异步解码显示。
     let bytes = remember(|| demo_png_bytes());
     // 用户通过系统文件对话框选择的图片路径（None = 尚未选择）。
-    let picked = remember(|| mutableStateOf(None::<std::path::PathBuf>));
+    let picked = remember(|| mutable_state_of(None::<std::path::PathBuf>));
     Row(
         Modifier::new(),
         Arrangement::Start,
@@ -155,9 +160,10 @@ pub(crate) fn page_images() {
     );
 }
 
+#[composable]
 pub(crate) fn page_native_dialogs() {
     section("Native Dialogs（系统原生）");
-    let status = remember(|| mutableStateOf("尚未操作".to_string()));
+    let status = remember(|| mutable_state_of("尚未操作".to_string()));
     let dialog = NativeDialog::new()
         .title("NativeDialog 演示")
         .initial_dir(".")
@@ -265,6 +271,7 @@ pub(crate) fn page_native_dialogs() {
     );
 }
 
+#[composable]
 pub(crate) fn page_scroll_area() {
     let colors = theme_colors();
     section("ScrollArea（VerticalScroll）");
@@ -287,6 +294,7 @@ pub(crate) fn page_scroll_area() {
     );
 }
 
+#[composable]
 pub(crate) fn page_builders() {
     let colors = theme_colors();
     section("Builder Helpers（Box 自绘占位）");
@@ -302,14 +310,16 @@ pub(crate) fn page_builders() {
     );
 }
 
+#[composable]
 pub(crate) fn page_calendar() {
     let colors = theme_colors();
-    let sel = remember(|| mutableStateOf(31u32));
+    let sel = remember(|| mutable_state_of(31u32));
     section("Calendar");
     Calendar(2026, 10, sel.clone(), Modifier::new().fill_max_width());
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_code_editor() {
     let colors = theme_colors();
     section("CodeEditor（CodeBlock）");
@@ -321,6 +331,7 @@ pub(crate) fn page_code_editor() {
     );
 }
 
+#[composable]
 pub(crate) fn page_docking() {
     let colors = theme_colors();
     section("Docking（VS2022 IDE 工作区）");
@@ -341,7 +352,7 @@ pub(crate) fn page_docking() {
     // 复用外壳唯一的 DockState（不再注册第二个 DockLayout：命中表是全局单例）。
     let Some(state) = shell_dock() else { return };
     let Some(ids) = shell_dock_ids() else { return };
-    let saved = remember(|| mutableStateOf(String::new()));
+    let saved = remember(|| mutable_state_of(String::new()));
 
     section("布局持久化");
     Row(
@@ -470,6 +481,7 @@ pub(crate) fn page_docking() {
     );
 }
 
+#[composable]
 pub(crate) fn page_rich_text() {
     section("RichTextEditor（Quill 风格富文本编辑器）");
     Text(
@@ -484,7 +496,7 @@ pub(crate) fn page_rich_text() {
 
     // 编辑器须每帧组合；内容仅在首次注入一次。
     let h = RichTextEditor(Modifier::new().fill_max_width().height(360.0));
-    let seeded = remember(|| mutableStateOf(false));
+    let seeded = remember(|| mutable_state_of(false));
     if !seeded.get() {
         seeded.set(true);
         h.set_html(
@@ -501,8 +513,8 @@ pub(crate) fn page_rich_text() {
 
     Spacer(Modifier::new().height(8.0));
     // 查找框：输入即驱动编辑器高亮匹配，F3 跳到下一个。
-    let find_q = remember(|| mutableStateOf(String::new()));
-    let applied = remember(|| mutableStateOf(String::new()));
+    let find_q = remember(|| mutable_state_of(String::new()));
+    let applied = remember(|| mutable_state_of(String::new()));
     let q = find_q.with_value(|v| v.clone());
     if q != applied.with_value(|v| v.clone()) {
         applied.set(q.clone());
@@ -565,9 +577,10 @@ pub(crate) fn page_rich_text() {
     );
 }
 
+#[composable]
 pub(crate) fn page_settings() {
-    let a = remember(|| mutableStateOf(true));
-    let b = remember(|| mutableStateOf(false));
+    let a = remember(|| mutable_state_of(true));
+    let b = remember(|| mutable_state_of(false));
     section("Settings（SettingsSection / SettingsItem）");
     SettingsSection("General", Modifier::new().fill_max_width(), move || {
         SettingsItem(
@@ -585,6 +598,7 @@ pub(crate) fn page_settings() {
     });
 }
 
+#[composable]
 pub(crate) fn page_auto_hide() {
     use compose::layout::{Alignment, Box, NodeRef as LayoutNodeId, scroll_metrics};
     use compose::runtime::{add_frame_driver, disposable_effect, remove_frame_driver};
@@ -592,9 +606,9 @@ pub(crate) fn page_auto_hide() {
     let colors = theme_colors();
     section("AutoHideToolbar — 下滚隐藏 / 上滚显示（真实可交互）");
 
-    let hidden = remember(|| mutableStateOf(false));
-    let auto = remember(|| mutableStateOf(true));
-    let hint = remember(|| mutableStateOf("—"));
+    let hidden = remember(|| mutable_state_of(false));
+    let auto = remember(|| mutable_state_of(true));
+    let hint = remember(|| mutable_state_of("—"));
     // 滚动列表节点每帧重建：Rc<Cell> 跨重组持有最新 id 与上一帧偏移。
     let list_id = remember(|| Rc::new(std::cell::RefCell::new(None::<LayoutNodeId>)));
     let last_off = remember(|| Rc::new(Cell::new(0.0f32)));
@@ -840,7 +854,7 @@ impl App for DemoChildWindow {
         let n = self.n;
         // 组合期读取本窗口句柄：「关闭本窗口」按钮要用它。
         let me = compose::current_window();
-        let count = remember(|| mutableStateOf(0i32));
+        let count = remember(|| mutable_state_of(0i32));
         MaterialTheme(self.theme(), move || {
             let colors = theme_colors();
             Column(
@@ -917,7 +931,7 @@ impl App for DemoChildWindow {
 #[cfg(all(not(target_os = "android"), not(target_env = "ohos"), not(target_os = "ios")))]
 pub(crate) fn page_multi_window() {
     let colors = theme_colors();
-    let opened = remember(|| mutableStateOf(0usize));
+    let opened = remember(|| mutable_state_of(0usize));
     section("Multiple Windows — 每窗口一个组合根（共享同一运行时 arena）");
     Text(
         "点「打开新窗口」创建独立窗口：各自拥有组合树、视口与 GPU 表面；节点/作用域仍全局唯一，\

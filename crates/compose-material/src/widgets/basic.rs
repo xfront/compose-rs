@@ -9,7 +9,7 @@ use compose::layout::{
 use compose::material::{
     ColorScheme, IconName, LocalContentColor, draw_icon, glass_spec, icon, theme_colors,
 };
-use compose::runtime::{MutableState, with_rt_pub};
+use compose::runtime::{MutableState, with_runtime};
 
 use crate::tokens;
 use crate::widgets::{GlassOrBg, Text};
@@ -17,6 +17,7 @@ use crate::widgets::{GlassOrBg, Text};
 // ══════════════════════════════ 容器 ══════════════════════════════
 
 /// `Surface(modifier, color, shape) { content }` — Compose `Surface`（玻璃态自动走毛玻璃）。
+#[compose::composable]
 pub fn Surface(
     modifier: Modifier,
     color: compose::foundation::Color,
@@ -30,6 +31,7 @@ pub fn Surface(
 }
 
 /// `Card { content }` — Compose `Card`（M3：`surface_container` + 1dp 描边）。
+#[compose::composable]
 pub fn Card(modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -41,6 +43,7 @@ pub fn Card(modifier: Modifier, content: impl Fn() + 'static) {
 }
 
 /// `ElevatedCard { content }` — M3 `ElevatedCard`：`surface_container` + 1 档投影。
+#[compose::composable]
 pub fn ElevatedCard(modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let m = GlassOrBg(
@@ -58,6 +61,7 @@ pub fn ElevatedCard(modifier: Modifier, content: impl Fn() + 'static) {
 }
 
 /// `OutlinedCard { content }` — M3 `OutlinedCard`：无底色 + 1dp `outline_variant`。
+#[compose::composable]
 pub fn OutlinedCard(modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let m = modifier
@@ -67,6 +71,7 @@ pub fn OutlinedCard(modifier: Modifier, content: impl Fn() + 'static) {
 }
 
 /// `FilledCard { content }` — M3 `FilledCard`：`surface_variant` 实底、无描边。
+#[compose::composable]
 pub fn FilledCard(modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -87,6 +92,7 @@ fn panel(m: Modifier, content: impl Fn() + 'static) {
 }
 
 /// `Divider` — Compose `HorizontalDivider`（M3：1dp `outline_variant`）。
+#[compose::composable]
 pub fn Divider(modifier: Modifier) {
     let colors = theme_colors();
     let m = modifier.height(1.0).background(colors.outline_variant, 0.0);
@@ -94,16 +100,18 @@ pub fn Divider(modifier: Modifier) {
 }
 
 /// `VerticalDivider`。
+#[compose::composable]
 pub fn VerticalDivider(modifier: Modifier) {
     let colors = theme_colors();
     let m = modifier.width(1.0).background(colors.outline_variant, 0.0);
     add_node(Policy::Leaf, m);
 }
 
-/// `InkWell(onClick) { content }` — 带悬停高亮（ripple 静态近似）的可点击容器。
+/// `InkWell(on_click) { content }` — 带悬停高亮（ripple 静态近似）的可点击容器。
 ///
 /// 覆盖层绘制在内容**之上**且标 `no_hit`，
 /// 因此点击仍能落到本容器。默认圆角 8.0，需要其它圆角用 [`InkWellR`]。
+#[compose::composable]
 pub fn InkWell(
     modifier: Modifier,
     on_click: impl FnMut() + 'static,
@@ -112,17 +120,18 @@ pub fn InkWell(
     InkWellR(modifier, 8.0, on_click, content)
 }
 
-/// `InkWell(onClick, radius) { content }` — 可指定覆盖层圆角（`border_radius` 参数）。
+/// `InkWell(on_click, radius) { content }` — 可指定覆盖层圆角（`border_radius` 参数）。
+#[compose::composable]
 pub fn InkWellR(
     modifier: Modifier,
     radius: f32,
     on_click: impl FnMut() + 'static,
     content: impl Fn() + 'static,
 ) -> compose::layout::NodeRef {
-    let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
+    let hovered = compose::runtime::remember(|| compose::runtime::mutable_state_of(false));
     let colors = theme_colors();
     let id = add_node(Policy::Box(Alignment::TopStart), modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().on_click = Some(Box::new(on_click));
         id.clone().clone().borrow_mut().hover_handler = Some(Box::new(move |enter| hovered.set(enter)));
     });
@@ -135,7 +144,7 @@ pub fn InkWellR(
         // draw 闭包内不得访问 runtime（draw 树遍历持有 runtime 借用），故捕获布尔值。
         let on = hovered.get();
         let color = tokens::state_layer(colors.on_surface, tokens::STATE_HOVER);
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id_cap.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hgt| {
                 if on {
                     b.fill_rrect(x, y, w, hgt, radius, color);
@@ -206,12 +215,12 @@ impl Default for ButtonOpts {
 
 impl ButtonOpts {
     /// 语义变体（链式）。
-    pub fn variant_(mut self, v: ButtonVariant) -> Self {
+    pub fn variant(mut self, v: ButtonVariant) -> Self {
         self.variant = v;
         self
     }
     /// 禁用态（链式）。
-    pub fn enabled_(mut self, e: bool) -> Self {
+    pub fn enabled(mut self, e: bool) -> Self {
         self.enabled = e;
         self
     }
@@ -231,7 +240,7 @@ fn variant_colors(v: ButtonVariant, t: &ColorScheme) -> (Color, Color) {
 /// 按钮内核 — M3 容器色 + 状态层（悬停）+ 禁用态。
 ///
 /// 状态优先级：`disabled` > `selected` > `hovered` > `normal`。
-/// M3 的悬停 / 按下不是「把底色调暗」，而是在容器上叠一层 `onContainer` 半透明状态层，
+/// M3 的悬停 / 按下不是「把底色调暗」，而是在容器上叠一层 `on_container` 半透明状态层，
 /// 因此实底按钮在悬停时色相不变、只是变深一点点。
 fn button_core(
     modifier: Modifier,
@@ -240,7 +249,7 @@ fn button_core(
     content: impl Fn() + 'static,
 ) {
     let colors = theme_colors();
-    let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
+    let hovered = compose::runtime::remember(|| compose::runtime::mutable_state_of(false));
     let hov = hovered.get();
     let (base, fg) = (
         o.bg_override
@@ -312,7 +321,7 @@ fn button_core(
         },
         m,
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = id.clone();
         let mut n = __n_h.borrow_mut();
         if o.enabled {
@@ -343,7 +352,7 @@ fn variant_bg_color(v: ButtonVariant, t: &ColorScheme) -> Color {
     variant_colors(v, t).0
 }
 
-/// `labelLarge` 按钮文字（M3 排版角色）；颜色由所在容器的 `LocalContentColor` 决定。
+/// `label_large` 按钮文字（M3 排版角色）；颜色由所在容器的 `LocalContentColor` 决定。
 pub fn button_label(label: impl Into<String>) {
     Text(
         label.into(),
@@ -352,7 +361,7 @@ pub fn button_label(label: impl Into<String>) {
     );
 }
 
-/// `labelLarge` 按钮图标（与文字同色，18dp）。
+/// `label_large` 按钮图标（与文字同色，18dp）。
 pub fn button_icon(name: IconName) {
     icon(
         name,
@@ -362,12 +371,14 @@ pub fn button_icon(name: IconName) {
     );
 }
 
-/// `Button(onClick) { content }` — Compose `FilledButton`。
+/// `Button(on_click) { content }` — Compose `FilledButton`。
+#[compose::composable]
 pub fn Button(modifier: Modifier, on_click: impl FnMut() + 'static, content: impl Fn() + 'static) {
     FilledButton(modifier, on_click, content);
 }
 
-/// `FilledButton(onClick) { content }`。
+/// `FilledButton(on_click) { content }`。
+#[compose::composable]
 pub fn FilledButton(
     modifier: Modifier,
     on_click: impl FnMut() + 'static,
@@ -376,7 +387,8 @@ pub fn FilledButton(
     button_core(modifier, ButtonOpts::default(), on_click, content);
 }
 
-/// `OutlinedButton(onClick) { content }`。
+/// `OutlinedButton(on_click) { content }`。
+#[compose::composable]
 pub fn OutlinedButton(
     modifier: Modifier,
     on_click: impl FnMut() + 'static,
@@ -394,6 +406,7 @@ pub fn OutlinedButton(
 }
 
 /// `FilledTonalButton` — `secondary_container` 底 + `on_secondary_container` 字。
+#[compose::composable]
 pub fn TonalButton(
     modifier: Modifier,
     on_click: impl FnMut() + 'static,
@@ -411,6 +424,7 @@ pub fn TonalButton(
 }
 
 /// `ElevatedButton` — `surface` 底 + 1 档投影 + `primary` 字。
+#[compose::composable]
 pub fn ElevatedButton(
     modifier: Modifier,
     on_click: impl FnMut() + 'static,
@@ -422,7 +436,7 @@ pub fn ElevatedButton(
         ButtonOpts {
             variant: ButtonVariant::Primary,
             elevated: true,
-            bg_override: Some(colors.Surface),
+            bg_override: Some(colors.surface),
             fg_override: Some(colors.primary),
             ..Default::default()
         },
@@ -431,7 +445,8 @@ pub fn ElevatedButton(
     );
 }
 
-/// `TextButton(label, onClick)` — M3 文本按钮（透明底 + 主色字 + 悬停状态层）。
+/// `TextButton(label, on_click)` — M3 文本按钮（透明底 + 主色字 + 悬停状态层）。
+#[compose::composable]
 pub fn TextButton(label: impl Into<String>, modifier: Modifier, on_click: impl FnMut() + 'static) {
     let label = label.into();
     button_core(
@@ -448,7 +463,8 @@ pub fn TextButton(label: impl Into<String>, modifier: Modifier, on_click: impl F
     );
 }
 
-/// `IconButton(icon, onClick)` — 40dp 圆形触控目标，图标 24dp（M3 `IconButton`）。
+/// `IconButton(icon, on_click)` — 40dp 圆形触控目标，图标 24dp（M3 `IconButton`）。
+#[compose::composable]
 pub fn IconButton(name: IconName, modifier: Modifier, on_click: impl FnMut() + 'static) {
     let colors = theme_colors();
     button_core(
@@ -475,6 +491,7 @@ pub fn IconButton(name: IconName, modifier: Modifier, on_click: impl FnMut() + '
 }
 
 /// 完整能力按钮：`variant` / 禁用 / 选中 / 尺寸全部可配。
+#[compose::composable]
 pub fn ButtonEx(
     modifier: Modifier,
     opts: ButtonOpts,
@@ -662,6 +679,7 @@ fn fab_dims(size: FabSize) -> (f32, f32, f32, f32) {
 }
 
 /// 带尺寸变体的悬浮动作按钮（`FabSize::Regular` 等价于原 `Fab`）。
+#[compose::composable]
 pub fn FabEx(name: IconName, size: FabSize, modifier: Modifier, on_click: impl FnMut() + 'static) {
     let colors = theme_colors();
     fab_ex_colored(
@@ -710,12 +728,14 @@ fn fab_ex_colored(
     );
 }
 
-/// `FloatingActionButton(icon, onClick)` — 56dp / 圆角 16 / `primary_container`（M3 FAB）。
+/// `FloatingActionButton(icon, on_click)` — 56dp / 圆角 16 / `primary_container`（M3 FAB）。
+#[compose::composable]
 pub fn Fab(name: IconName, modifier: Modifier, on_click: impl FnMut() + 'static) {
     FabEx(name, FabSize::Regular, modifier, on_click);
 }
 
-/// `ExtendedFAB(icon, label, onClick)` — 高 56 / 圆角 16 / `labelLarge`。
+/// `ExtendedFAB(icon, label, on_click)` — 高 56 / 圆角 16 / `label_large`。
+#[compose::composable]
 pub fn ExtendedFab(
     name: IconName,
     label: impl Into<String>,
@@ -761,6 +781,7 @@ pub fn ExtendedFab(
 /// - 展开时主图标在 `name` 与 `Close` 间切换，提示可收起；
 /// - 每个动作项点击后收起菜单；
 /// - 四种尺寸由 `Fab` / `FabEx` / `ExtendedFab` 提供。
+#[compose::composable]
 pub fn ExpandableFab(
     name: IconName,
     actions: &[(IconName, String)],
@@ -779,6 +800,7 @@ pub fn ExpandableFab(
 /// `FabConfig` 可调尺寸、方向、停靠位置、间距、扇形角度、时长、子项动画与禁用态。
 /// 展开时自动挂全屏 barrier（`Modifier::hit_area`，只命中不占布局）：点击菜单外收起；
 /// 按压波纹由引擎的统一 M3 ripple 机制提供（所有 on_click 节点生效）。
+#[compose::composable]
 pub fn ExpandableFabEx(config: FabConfig, expanded: MutableState<bool>, modifier: Modifier) {
     let open = expanded.get() && !config.disabled;
     let seconds = (config.duration_ms / 1000.0).max(0.01);
@@ -938,7 +960,7 @@ fn fab_barrier(active: bool, vw: f32, vh: f32, ex: MutableState<bool>) {
         Modifier::new().size(0.0, 0.0)
     };
     let id = add_node(Policy::Leaf, m);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(move || ex.set(false)));
     });
 }
@@ -1109,7 +1131,7 @@ fn fab_action_item(
         },
         m,
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(on_click));
     });
     with_content_scope(id, move || {
@@ -1130,7 +1152,7 @@ fn fab_action_item(
 
 // ══════════════════════════════ Chip ══════════════════════════════
 
-/// M3 `Chip` 内核：32dp 高、`shapeSmall` 圆角、18dp 前导图标 + 8dp 间隙、`labelLarge`
+/// M3 `Chip` 内核：32dp 高、`shape_small` 圆角、18dp 前导图标 + 8dp 间隙、`label_large`
 /// 文字、1dp 描边（可选）。悬停叠 `on_surface` 8% 状态层 —— 不改容器色相。
 fn chip_core(
     label: impl Into<String>,
@@ -1144,7 +1166,7 @@ fn chip_core(
 ) {
     let colors = theme_colors();
     let label = label.into();
-    let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
+    let hovered = compose::runtime::remember(|| compose::runtime::mutable_state_of(false));
     let hov = hovered.get();
     let has_icon = leading.is_some() || trailing.is_some();
     // M3：带图标时贴边 12dp，纯文字 16dp；垂直居中由 min_height 保证
@@ -1171,7 +1193,7 @@ fn chip_core(
         },
         m,
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = id.clone();
         let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(on_click));
@@ -1196,7 +1218,8 @@ fn chip_core(
     });
 }
 
-/// `Chip(label, leading, selected, onClick)` — M3 `AssistChip` 形态。
+/// `Chip(label, leading, selected, on_click)` — M3 `AssistChip` 形态。
+#[compose::composable]
 pub fn Chip(
     label: impl Into<String>,
     leading: Option<IconName>,
@@ -1231,6 +1254,7 @@ pub fn Chip(
 }
 
 /// `FilterChip(label, checked)` — M3：选中态换 `secondary_container` 并显示 ✓ 前导图标。
+#[compose::composable]
 pub fn FilterChip(label: impl Into<String>, checked: MutableState<bool>, modifier: Modifier) {
     let on = checked.get();
     let st = checked;
@@ -1265,7 +1289,8 @@ pub fn FilterChip(label: impl Into<String>, checked: MutableState<bool>, modifie
     }
 }
 
-/// `AssistChip(label, icon, onClick)` — M3：图标与文字同为 `primary`，描边 `outline`。
+/// `AssistChip(label, icon, on_click)` — M3：图标与文字同为 `primary`，描边 `outline`。
+#[compose::composable]
 pub fn AssistChip(
     label: impl Into<String>,
     icon_name: IconName,
@@ -1288,6 +1313,7 @@ pub fn AssistChip(
 // ══════════════════════════════ 头像 / 徽标 ══════════════════════════════
 
 /// 在 (x, y, w, h) 区域内居中绘制文本。
+#[compose::composable]
 pub fn CenteredText(
     b: &mut DrawBuilder,
     x: f32,
@@ -1307,13 +1333,14 @@ pub fn CenteredText(
     );
 }
 
-/// `Avatar(initials, size)` — 圆形头像（首字母，M3 用 `labelLarge` 文字）。
+/// `Avatar(initials, size)` — 圆形头像（首字母，M3 用 `label_large` 文字）。
+#[compose::composable]
 pub fn Avatar(initials: impl Into<String>, size: f32, modifier: Modifier) {
     let colors = theme_colors();
     let initials = initials.into();
     let style = tokens::label_large(colors.on_primary_container);
     let id = add_node(Policy::Leaf, modifier.size(size, size));
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_circle(x + w * 0.5, y + h * 0.5, w * 0.5, colors.primary_container);
             CenteredText(b, x, y, w, h, &initials, &style);
@@ -1322,6 +1349,7 @@ pub fn Avatar(initials: impl Into<String>, size: f32, modifier: Modifier) {
 }
 
 /// `AvatarGroup(initials[], size)` — 叠放头像组。
+#[compose::composable]
 pub fn AvatarGroup(initials: &[String], size: f32, modifier: Modifier) {
     let colors = theme_colors();
     let items: Vec<String> = initials.to_vec();
@@ -1329,11 +1357,11 @@ pub fn AvatarGroup(initials: &[String], size: f32, modifier: Modifier) {
     let overlap = size * 0.35;
     let total = size + (count.saturating_sub(1)) as f32 * (size - overlap);
     let id = add_node(Policy::Leaf, modifier.size(total, size));
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             for i in 0..count {
                 let cxp = x + size * 0.5 + i as f32 * (size - overlap);
-                b.fill_circle(cxp, y + h * 0.5, size * 0.5, colors.Surface);
+                b.fill_circle(cxp, y + h * 0.5, size * 0.5, colors.surface);
                 b.fill_circle(cxp, y + h * 0.5, size * 0.46, colors.primary_container);
             }
         }));
@@ -1341,12 +1369,13 @@ pub fn AvatarGroup(initials: &[String], size: f32, modifier: Modifier) {
     let _ = items;
 }
 
-/// `Badge(label)` — M3 大徽标：16dp 高、胶囊、`error` 底 + `labelSmall` 文字。
+/// `Badge(label)` — M3 大徽标：16dp 高、胶囊、`error` 底 + `label_small` 文字。
+#[compose::composable]
 pub fn Badge(label: impl Into<String>, modifier: Modifier) {
     let colors = theme_colors();
     let label = label.into();
     let id = add_node(Policy::Leaf, modifier.height(16.0));
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             let tw = label.chars().count() as f32 * 6.5 + 12.0;
             let tw = tw.max(16.0);
@@ -1365,6 +1394,7 @@ pub fn Badge(label: impl Into<String>, modifier: Modifier) {
 }
 
 /// `BadgedBox(Badge, modifier) { content }` — 右上角挂徽标。
+#[compose::composable]
 pub fn BadgedBox(label: impl Into<String>, modifier: Modifier, content: impl Fn() + 'static) {
     let label = label.into();
     Box(modifier, Alignment::TopStart, move || {
@@ -1374,18 +1404,20 @@ pub fn BadgedBox(label: impl Into<String>, modifier: Modifier, content: impl Fn(
 }
 
 /// 状态圆点。
+#[compose::composable]
 pub fn StatusDot(color: compose::foundation::Color, modifier: Modifier) {
     add_node(Policy::Leaf, modifier.size(8.0, 8.0).background(color, 4.0));
 }
 
 // ══════════════════════════════ 其它基础控件 ══════════════════════════════
 
-/// `Link(label, onClick)` — 可点击链接文本（`bodyMedium` + 下划线）。
+/// `Link(label, on_click)` — 可点击链接文本（`body_medium` + 下划线）。
+#[compose::composable]
 pub fn Link(label: impl Into<String>, modifier: Modifier, on_click: impl FnMut() + 'static) {
     let colors = theme_colors();
     let label = label.into();
     let id = add_node(Policy::Leaf, modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(on_click));
         let style = tokens::body_medium(colors.primary);
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
@@ -1398,6 +1430,7 @@ pub fn Link(label: impl Into<String>, modifier: Modifier, on_click: impl FnMut()
 }
 
 /// `Kbd(keys)` — 键帽（快捷键展示）。
+#[compose::composable]
 pub fn Kbd(keys: &[String], modifier: Modifier) {
     let colors = theme_colors();
     let ks: Vec<String> = keys.to_vec();
@@ -1411,7 +1444,7 @@ pub fn Kbd(keys: &[String], modifier: Modifier) {
                     Spacer(Modifier::new().width(tokens::SPACE_XS));
                 }
                 let id = add_node(Policy::Leaf, Modifier::new().height(22.0));
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     let c2 = colors;
                     id.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
@@ -1450,8 +1483,9 @@ pub fn Kbd(keys: &[String], modifier: Modifier) {
 }
 
 /// `GroupBox(title) { content }` — 带标题的分组框（fieldset 语义）：内容盒整体带
-/// `outline_variant` 描边，标题（`titleSmall` / `on_surface_variant`）**压在顶边框上**，
+/// `outline_variant` 描边，标题（`title_small` / `on_surface_variant`）**压在顶边框上**，
 /// 边线从标题文字后方穿过（文字用 `Surface` 底色遮线），与内容盒左内边距对齐。
+#[compose::composable]
 pub fn GroupBox(title: impl Into<String>, modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -1475,7 +1509,7 @@ pub fn GroupBox(title: impl Into<String>, modifier: Modifier, content: impl Fn()
                 tokens::SPACE_MD,
             ),
             g,
-            colors.Surface,
+            colors.surface,
             tokens::SHAPE_MEDIUM,
         )
         .border(1.0, colors.outline_variant, tokens::SHAPE_MEDIUM);
@@ -1489,14 +1523,15 @@ pub fn GroupBox(title: impl Into<String>, modifier: Modifier, content: impl Fn()
             tokens::title_small(colors.on_surface_variant),
             Modifier::new()
                 .offset(tokens::SPACE_LG, -half)
-                .background(colors.Surface, 0.0)
+                .background(colors.surface, 0.0)
                 .padding_hv(tokens::SPACE_SM, 0.0),
         );
     });
 }
 
 /// `SearchBar(query, placeholder)` — M3 `SearchBar`：56dp 高、全圆角、
-/// `surface_container` 底、24dp 前导图标、`bodyLarge` 输入。
+/// `surface_container` 底、24dp 前导图标、`body_large` 输入。
+#[compose::composable]
 pub fn SearchBar(query: MutableState<String>, placeholder: &str, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -1540,11 +1575,12 @@ pub fn SearchBar(query: MutableState<String>, placeholder: &str, modifier: Modif
 }
 
 /// 图片占位（无解码器时的可视替身）。
+#[compose::composable]
 pub fn ImagePlaceholder(label: impl Into<String>, modifier: Modifier) {
     let colors = theme_colors();
     let label = label.into();
     let id = add_node(Policy::Leaf, modifier.fill_max_width().height(140.0));
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rect(x, y, w, h, colors.surface_variant);
             b.stroke_rrect(x, y, w, h, 0.0, colors.outline.with_alpha(0.5), 1.0);

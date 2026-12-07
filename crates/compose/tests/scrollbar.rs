@@ -151,7 +151,7 @@ fn scrollbar_track_click_with_outer_target_scrolls() {
 
 fn find_scroll(root: &NodeRef) -> NodeRef {
     fn dfs(id: NodeRef) -> Option<NodeRef> {
-        let (has, kids): (bool, Vec<NodeRef>) = compose::runtime::with_rt_pub(|_rt| {
+        let (has, kids): (bool, Vec<NodeRef>) = compose::runtime::with_runtime(|_rt| {
             let h = id.clone();
             let n = h.borrow();
             (n.scroll.is_some(), n.children.iter().map(|c| c.id()).collect())

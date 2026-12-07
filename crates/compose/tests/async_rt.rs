@@ -7,7 +7,7 @@
 //! 两项断言放在同一测试中：全局跨线程投递队列 `MAIN_TASKS` 要求同线程顺序执行。
 
 use compose::async_rt::{sleep, spawn, spawn_blocking};
-use compose::runtime::{advance_frame, drain_main_tasks, mutableStateOf};
+use compose::runtime::{advance_frame, drain_main_tasks, mutable_state_of};
 use std::time::Duration;
 
 fn pump_until(mut done: impl FnMut() -> bool) -> bool {
@@ -24,7 +24,7 @@ fn pump_until(mut done: impl FnMut() -> bool) -> bool {
 
 #[test]
 fn async_sleep_and_blocking_result_resume_on_main() {
-    let done = mutableStateOf(false);
+    let done = mutable_state_of(false);
     let d2 = done;
     spawn(async move {
         sleep(Duration::from_millis(30)).await;
@@ -35,7 +35,7 @@ fn async_sleep_and_blocking_result_resume_on_main() {
         "sleep 到期后应恢复执行并置位状态"
     );
 
-    let result = mutableStateOf(0i32);
+    let result = mutable_state_of(0i32);
     let r2 = result;
     spawn_blocking(|| 42i32, move |value| r2.set(value));
     assert!(

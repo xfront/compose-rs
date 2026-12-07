@@ -13,7 +13,7 @@ use compose::layout::{
 use compose::material::{IconName, glass_spec, icon, liquid_glass_enabled, theme_colors};
 use compose::runtime::{
     MutableState, NavKey, add_frame_driver, current_node, current_scope_id, disposable_effect,
-    focused_scope, keyed_remember, mutableStateOf, remember, remove_frame_driver, with_rt_pub,
+    focused_scope, keyed_remember, mutable_state_of, remember, remove_frame_driver, with_runtime,
 };
 
 use crate::tokens;
@@ -42,6 +42,7 @@ impl NavItem {
 ///
 /// 80dp 高 `surface_container`；每个目的地 = 64×32 指示胶囊（选中 `secondary_container`，
 /// 图标 24dp）+ `label_medium` 标签（选中 `on_surface`，未选 `on_surface_variant`）。
+#[compose::composable]
 pub fn NavigationBar(items: &[NavItem], selected: MutableState<usize>, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -66,7 +67,7 @@ pub fn NavigationBar(items: &[NavItem], selected: MutableState<usize>, modifier:
                     },
                     Modifier::new().weight(1.0, false),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
@@ -127,6 +128,7 @@ pub fn NavigationBar(items: &[NavItem], selected: MutableState<usize>, modifier:
 }
 
 /// `NavigationRail(items, selected, modifier, header)` — M3 侧边导航条（80dp 宽，56×32 胶囊）。
+#[compose::composable]
 pub fn NavigationRail(
     items: &[NavItem],
     selected: MutableState<usize>,
@@ -168,7 +170,7 @@ pub fn NavigationRail(
                         .width(tokens::NAVBAR_HEIGHT - 8.0)
                         .min_height(tokens::LIST_ONE_LINE),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
@@ -232,6 +234,7 @@ pub fn NavigationRail(
 
 /// `NavigationDrawer(items, selected)` — M3 抽屉：256dp `surface_container`，
 /// 56dp 胶囊条目（选中 `secondary_container` + 24dp 图标 + `label_large`）。
+#[compose::composable]
 pub fn NavigationDrawer(
     title: &str,
     items: &[NavItem],
@@ -315,7 +318,7 @@ pub fn NavigationDrawer(
                     },
                     row_mod,
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                 });
                 with_content_scope(id, move || {
@@ -433,6 +436,7 @@ fn pick_visible_outside(
 /// - 内容区可鼠标滚动；↑/↓/PageUp/PageDown 在**可见**条目间移动（折叠组自动跳过）；
 ///   聚焦时敲字符逐字搜索（type-ahead），跳到首个前缀匹配条目（1s 超时重置）。
 /// - 聚焦时绘制主色外框；点击内部条目不抢焦点（整栏持焦）。
+#[compose::composable]
 pub fn Sidebar(
     sections: &[SidebarSection],
     selected: MutableState<usize>,
@@ -562,7 +566,7 @@ pub fn Sidebar(
                     .fill_max_height()
                     .VerticalScroll(),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 scroll_id.clone().borrow_mut().scroll = Some(ScrollInfo {
                     vertical: true,
                     offset: scroll_off.get(),
@@ -577,7 +581,7 @@ pub fn Sidebar(
             let scroll_drv = remember(|| {
                 add_frame_driver(move || {
                     if let Some(id) = id_c.borrow().clone() {
-                        let v = with_rt_pub(|rt| {
+                        let v = with_runtime(|rt| {
                             id.clone().borrow()
                                 .scroll
                                 .as_ref()
@@ -805,7 +809,7 @@ pub fn Sidebar(
                             });
                             // 选中项登记为 sticky：仅在越出视口时最小幅度滚动到刚好可见，已在视口内则不动
                             if on {
-                                with_rt_pub(|rt| {
+                                with_runtime(|rt| {
                                     if let Some(sc) = scroll_id.clone().borrow_mut().scroll.as_mut() {
                                         sc.sticky = Some(iid);
                                     }
@@ -850,7 +854,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
     // 各标签节点句柄（每次组合刷新，供帧驱动在组合外读几何）+ 溢出索引 `(右溢出, 左溢出)`。
     let tab_ids: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
     let overflow: MutableState<(Vec<usize>, Vec<usize>)> =
-        remember(|| mutableStateOf((Vec::new(), Vec::new())));
+        remember(|| mutable_state_of((Vec::new(), Vec::new())));
     // 标签少（未溢出视口）时整条按内容自然宽、不 fill；只有上一帧判定确有溢出才
     // fill_max_width 并让滚动区 weight 占满剩余 + 挂 ⋮。否则加权子项按
     // measure_row_col 的 share 恒占满剩余宽度，标签少时留下一大片空白。
@@ -863,7 +867,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
     let last_sel: Rc<Cell<usize>> = remember(|| Rc::new(Cell::new(usize::MAX)));
     // 待滚入视口的选中下标：组合期只登记，帧驱动在树稳定后用当前节点设置 sticky
     // （组合期一次变更可能多次重建节点，直接拿 NodeRef 设 sticky 会被后续重建孤立）。
-    let pending_sel: MutableState<Option<usize>> = remember(|| mutableStateOf(None));
+    let pending_sel: MutableState<Option<usize>> = remember(|| mutable_state_of(None));
     // 键导航：聚焦标签条后用 ↑/↓/←/→ ±1、PageUp/Down ±5、Home/End 切换选中；
     // 选中变化后既有 sticky 逻辑（下方 content 内）自动把选中标签滚入视口。
     let tab_count = list.len();
@@ -897,7 +901,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
             let row_bg = if liquid_glass_enabled() {
                 Color::TRANSPARENT
             } else {
-                colors.Surface
+                colors.surface
             };
             let row_mod = Modifier::new()
                 .height(tokens::TAB_HEIGHT)
@@ -942,12 +946,12 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                             ),
                         );
                         ids_cell.borrow_mut().push(id.clone());
-                        with_rt_pub(|rt| {
+                        with_runtime(|rt| {
                             id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                         });
                         with_content_scope(id, move || {
                             // M3：指示条从 0 长到标签宽（Flutter `PrimaryTabRowIndicator` 的
-                            // `animateFloatAsState`），标签颜色同时淡入 on_surface。
+                            // `animate_float_as_state`），标签颜色同时淡入 on_surface。
                             let spec = tokens::state_spec();
                             let ind_t = animate_float_as_state(if on { 1.0 } else { 0.0 }, spec);
                             let fg = animate_color_as_state(
@@ -995,7 +999,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                         };
                         let ids = ids_drv.borrow().clone();
                         if let Some(tid) = ids.get(i).cloned() {
-                            with_rt_pub(|rt| {
+                            with_runtime(|rt| {
                                 if let Some(sc) = rt.node(tid.clone()).parent_ref() {
                                     if let Some(s) = rt.node_mut(sc.id()).borrow_mut().scroll.as_mut() {
                                         s.sticky = Some(tid);
@@ -1012,7 +1016,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
             // 右侧"更多"下拉（仅在有标签溢出视口时出现）
             if more {
                 let key = RememberOverlayKey();
-                let open = remember(|| mutableStateOf(false));
+                let open = remember(|| mutable_state_of(false));
                 // 一次性帧驱动：读布局几何算溢出 → 变化才写回，并追加一帧让「⋮ 出现后
                 // 视口收缩→更多标签溢出」这一步重新收敛（monotone，几步后即稳定停驱）。
                 let ids2 = tab_ids.clone();
@@ -1051,7 +1055,7 @@ fn tab_strip(titles: &[String], selected: MutableState<usize>, modifier: Modifie
                             .width(tokens::CONTROL_HEIGHT)
                             .fill_max_height(),
                     );
-                    with_rt_pub(|rt| {
+                    with_runtime(|rt| {
                         more_id.clone().borrow_mut().on_click =
                             Some(Box::new(move || open.update(|v| *v = !*v)));
                     });
@@ -1103,6 +1107,7 @@ impl TabPage {
 ///
 /// 每次重组按 `pages` 的稳定顺序重新发射节点，只有 `active_key` 可见；compose-rs
 /// 按节点 identity 自动带回滚动偏移，调用方无需自己保存跨标签的临时现场。
+#[compose::composable]
 pub fn TabPageHost(pages: &[TabPage], active_key: u64, modifier: Modifier) {
     let pages = pages.to_vec();
     let host = add_node(Policy::Box(Alignment::TopStart), modifier);
@@ -1225,6 +1230,7 @@ impl Default for TabStripOptions {
 /// 在 `TabRow` 的基础上补齐了桌面文件管理器常用的能力：前导图标或自定义绘制、
 /// 关闭按钮（活动或悬停可见）、中键关闭、右键事件、新建按钮、始终可见的全部标签
 /// 下拉、标签节点句柄暴露（拖拽排序）以及前后自定义内容。
+#[compose::composable]
 pub fn TabStrip(
     items: &[TabItem],
     selected: usize,
@@ -1239,13 +1245,13 @@ pub fn TabStrip(
     let ids_out = options.tab_ids.clone().unwrap_or_else(|| owned_ids.clone());
     let hot_out = options.hot_nodes.clone();
     let overflow: MutableState<(Vec<usize>, Vec<usize>)> =
-        remember(|| mutableStateOf((Vec::new(), Vec::new())));
+        remember(|| mutable_state_of((Vec::new(), Vec::new())));
     let overflowing = {
         let (r, l) = overflow.read_clone();
         !(r.is_empty() && l.is_empty())
     };
     let last_sel: Rc<Cell<usize>> = remember(|| Rc::new(Cell::new(usize::MAX)));
-    let pending_sel: MutableState<Option<usize>> = remember(|| mutableStateOf(None));
+    let pending_sel: MutableState<Option<usize>> = remember(|| mutable_state_of(None));
     let sel_cb = options.callbacks.on_select.clone();
     let height = options.height.unwrap_or(tokens::TAB_HEIGHT);
 
@@ -1324,12 +1330,12 @@ pub fn TabStrip(
                     scroll_owned.borrow_mut().clear();
                     for (i, item) in scroll_list.clone().into_iter().enumerate() {
                         let on = i == cur;
-                        let hovered = keyed_remember(i as u64, || mutableStateOf(false));
+                        let hovered = keyed_remember(i as u64, || mutable_state_of(false));
                         let bg = if on {
                             if liquid_glass_enabled() {
                                 Color::TRANSPARENT
                             } else {
-                                color.Surface
+                                color.surface
                             }
                         } else if hovered.get() {
                             color.on_surface.with_alpha(0.08)
@@ -1435,7 +1441,7 @@ pub fn TabStrip(
                                     let shown = clip_tab_text(&label, &style, w);
                                     b.draw_text(
                                         x,
-                                        y + (h - style.size) * 0.5,
+                                        y + (h - style.size.value()) * 0.5,
                                         &shown,
                                         &style,
                                         w,
@@ -1499,7 +1505,7 @@ pub fn TabStrip(
                         let Some(i) = pend.peek_mut(|p| *p) else { return };
                         let ids = ids_drv.borrow().clone();
                         if let Some(tid) = ids.get(i).cloned() {
-                            with_rt_pub(|rt| {
+                            with_runtime(|rt| {
                                 if let Some(sc) = rt.node(tid.clone()).parent_ref() {
                                     if let Some(s) =
                                         rt.node_mut(sc.id()).borrow_mut().scroll.as_mut()
@@ -1561,7 +1567,7 @@ pub fn TabStrip(
 
             if more != TabMoreMode::Never && (more == TabMoreMode::Always || overflowing) {
                 let key = RememberOverlayKey();
-                let open = remember(|| mutableStateOf(false));
+                let open = remember(|| mutable_state_of(false));
                 let more_id = add_node(
                     Policy::Box(Alignment::Center),
                     Modifier::new().width(tokens::CONTROL_HEIGHT).fill_max_height(),
@@ -1650,7 +1656,7 @@ fn clip_tab_text(text: &str, style: &TextStyle, max_w: f32) -> String {
 /// 完全位于左界之前为「左溢出」（反向，使靠内的左溢出紧邻分隔条），与视口有交叠者视为
 /// 可见、不入菜单。返回 `None` = 布局尚未就绪（视口或标签尺寸还没测出），调用方据此再要一帧。
 fn tab_overflow(ids: &[NodeRef]) -> Option<(Vec<usize>, Vec<usize>)> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let sc = rt.node(ids[0].clone()).parent_ref()?;
         let __sn_handle = rt.node(sc.id());
         let sn = __sn_handle.borrow();
@@ -1686,11 +1692,13 @@ fn tab_overflow(ids: &[NodeRef]) -> Option<(Vec<usize>, Vec<usize>)> {
 }
 
 /// `TabRow(titles, selected)` — Compose `TabRow`（选中下划线指示 + 溢出下拉）。
+#[compose::composable]
 pub fn TabRow(titles: &[String], selected: MutableState<usize>, modifier: Modifier) {
     tab_strip(titles, selected, modifier, true);
 }
 
 /// `Carousel(page, count, indicator) { content }` — 分页轮播。
+#[compose::composable]
 pub fn Carousel(
     page: MutableState<usize>,
     count: usize,
@@ -1721,7 +1729,7 @@ pub fn Carousel(
                         let on = i == cur;
                         let st = page;
                         let id = add_node(Policy::Leaf, Modifier::new().size(16.0, 16.0));
-                        with_rt_pub(|rt| {
+                        with_runtime(|rt| {
                             id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                             id.clone().borrow_mut().draw =
                                 Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
@@ -1746,8 +1754,9 @@ pub fn Carousel(
 
 // ══════════════════════════════ 面包屑 / 分页 / 栏 ══════════════════════════════
 
-/// `Breadcrumb(items, modifier, onNavigate)` — M3 面包屑：`label_large`，当前页 `on_surface`，
+/// `Breadcrumb(items, modifier, on_navigate)` — M3 面包屑：`label_large`，当前页 `on_surface`，
 /// 其余 `primary` 可点，分隔符 18dp `on_surface_variant`。
+#[compose::composable]
 pub fn Breadcrumb(items: &[String], modifier: Modifier, on_navigate: Option<Box<dyn Fn(usize)>>) {
     let colors = theme_colors();
     let list: Vec<String> = items.to_vec();
@@ -1780,7 +1789,7 @@ pub fn Breadcrumb(items: &[String], modifier: Modifier, on_navigate: Option<Box<
                     crate::widgets::overlay::PutIndexedAction(&id, move |i| f.as_ref()(i));
                 }
                 let nav_node = id.clone();
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || {
                         crate::widgets::overlay::RunIndexedAction(&nav_node, i)
                     }));
@@ -1805,7 +1814,8 @@ pub fn Breadcrumb(items: &[String], modifier: Modifier, on_navigate: Option<Box<
     );
 }
 
-/// `Pagination(page, pageCount)` — 分页控件：40dp 圆形触控目标，选中 `secondary_container`。
+/// `Pagination(page, page_count)` — 分页控件：40dp 圆形触控目标，选中 `secondary_container`。
+#[compose::composable]
 pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifier) {
     let colors = theme_colors();
     let cur = page.get();
@@ -1818,7 +1828,7 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
                 Policy::Box(Alignment::Center),
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 prev.clone().borrow_mut().on_click =
                     Some(Box::new(move || page.update(|v| *v = v.saturating_sub(1))));
             });
@@ -1845,7 +1855,7 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
                             tokens::full_radius(tokens::CONTROL_HEIGHT),
                         ),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || page.set(i)));
                     let s = format!("{}", i + 1);
                     id.clone().borrow_mut().draw =
@@ -1870,7 +1880,7 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
                 Policy::Box(Alignment::Center),
                 Modifier::new().size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 next.clone().borrow_mut().on_click = Some(Box::new(move || {
                     page.update(|v| *v = (*v + 1).min(page_count - 1))
                 }));
@@ -1888,6 +1898,7 @@ pub fn Pagination(page: MutableState<usize>, page_count: usize, modifier: Modifi
 }
 
 /// `Toolbar(actions)` — 工具条；动作可带下拉菜单（见 [`crate::AppBarAction::with_menu`]）。
+#[compose::composable]
 pub fn Toolbar(actions: Vec<crate::widgets::layout::AppBarAction>, modifier: Modifier) {
     ToolbarEx(actions, modifier, || {});
 }
@@ -1896,6 +1907,7 @@ pub fn Toolbar(actions: Vec<crate::widgets::layout::AppBarAction>, modifier: Mod
 ///
 /// `content` 可放 TextField / Switch / Divider / Button / 自定义 Canvas 等；
 /// 需要完全自定义顺序时用 [`crate::widgets::app_bar::ToolbarActions`] 在自建 `Row` 里混排。
+#[compose::composable]
 pub fn ToolbarEx(
     actions: Vec<crate::widgets::layout::AppBarAction>,
     modifier: Modifier,
@@ -1920,6 +1932,7 @@ pub fn ToolbarEx(
 }
 
 /// `TitleBar(title)` — 窗口标题条。
+#[compose::composable]
 pub fn TitleBar(title: &str, modifier: Modifier) {
     let colors = theme_colors();
     let t = title.to_string();
@@ -1942,6 +1955,7 @@ pub fn TitleBar(title: &str, modifier: Modifier) {
 }
 
 /// `StatusBar(left, right)` — 底部状态条。
+#[compose::composable]
 pub fn StatusBar(left: &str, right: &str, modifier: Modifier) {
     let colors = theme_colors();
     let l = left.to_string();
@@ -1974,6 +1988,7 @@ pub fn StatusBar(left: &str, right: &str, modifier: Modifier) {
 /// `Tabs(titles, selected, modifier, page)` — 标签栏 + 页面视图（`TabBar`+`TabBarView`）。
 ///
 /// 页面内容只在选中页组合（`page(index)` 单次调用），切换即重组换页。
+#[compose::composable]
 pub fn Tabs(
     titles: &[String],
     selected: MutableState<usize>,
@@ -1998,6 +2013,7 @@ pub fn Tabs(
 }
 
 /// `Accordion(titles, expanded, modifier, page)` — 手风琴（多开，点击标题切换）。
+#[compose::composable]
 pub fn Accordion(
     titles: &[String],
     expanded: MutableState<Vec<usize>>,
@@ -2021,7 +2037,7 @@ pub fn Accordion(
                 let idx = i;
                 let tt = t.clone();
                 let s_click = s;
-                // M3 `AnimatedVisibility(expandVertically)`：内容按自然高度测量，
+                // M3 `AnimatedVisibility(expand_vertically)`：内容按自然高度测量，
                 // 外层节点高度按进度折算并裁剪；箭头同时连续旋转 180°。
                 let spec = if on {
                     tokens::enter_spec()
@@ -2097,6 +2113,7 @@ pub fn Accordion(
 ///
 /// 一次只显示一页（按 `current` 索引）；底部圆点指示器可点击切换；
 /// `auto_play_ms > 0` 时按间隔自动轮播。
+#[compose::composable]
 pub fn PageView(
     current: MutableState<usize>,
     count: usize,
@@ -2168,7 +2185,7 @@ pub fn PageView(
                                     tokens::full_radius(12.0),
                                 ),
                             );
-                            with_rt_pub(|rt| {
+                            with_runtime(|rt| {
                                 id.clone().borrow_mut().on_click = Some(Box::new(move || s.set(di)));
                             });
                             Spacer(Modifier::new().width(tokens::SPACE_SM));
@@ -2183,6 +2200,7 @@ pub fn PageView(
 /// `Ribbon(Tabs, selected, panel) { }` — 功能区带。
 ///
 /// 顶部标签条（选中标签下方主色指示条）+ 下面板区（选中标签对应的内容）。
+#[compose::composable]
 pub fn Ribbon(
     Tabs: &[String],
     selected: MutableState<usize>,
@@ -2227,7 +2245,7 @@ pub fn Ribbon(
                                 0.0,
                             ),
                         );
-                        with_rt_pub(|rt| {
+                        with_runtime(|rt| {
                             id.clone().borrow_mut().on_click = Some(Box::new(move || s.set(idx)));
                         });
                         with_content_scope(id, move || {
@@ -2263,6 +2281,7 @@ pub fn Ribbon(
 ///
 /// 置于滚动区**之外**（如侧栏 Column 首行）：左侧标题、右侧折叠/展开切换按钮（«/»）；
 /// 点击调用 `on_toggle`（宿主据此折叠/展开全部分组）。`collapsed` 仅用于决定按钮字形。
+#[compose::composable]
 pub fn SidebarHeader(
     title: &str,
     collapsed: bool,
@@ -2287,7 +2306,7 @@ pub fn SidebarHeader(
         },
         m,
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(on_toggle));
     });
     with_content_scope(id, move || {

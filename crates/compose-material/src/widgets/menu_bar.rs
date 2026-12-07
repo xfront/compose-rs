@@ -46,6 +46,7 @@ const MENU_BAR_H: f32 = 36.0;
 /// `MenuBar(entries, modifier) { |menu, item| … }`。
 ///
 /// `on_select` 在 GUI 主线程执行，可直接更新界面状态。
+#[compose::composable]
 pub fn MenuBar(
     open: MutableState<i8>,
     entries: &[MenuBarEntry],

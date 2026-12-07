@@ -13,7 +13,7 @@ use compose::layout::{
     dispatch_press_up, hit_test, perform_layout, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, advance_frame, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, advance_frame, with_runtime};
 use compose_material::{Button, OverlayHost};
 use compose_material::widgets::button_label;
 
@@ -39,7 +39,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 
 /// 节点绝对矩形（累加父链局部坐标）。
 fn abs_rect(id: NodeRef) -> (f32, f32, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut chain = Vec::new();
         let mut cur = Some(id.clone());
         while let Some(n) = cur {
@@ -79,7 +79,7 @@ fn boot() -> (NodeRef, f32, f32, f32, f32) {
     perform_layout(root.clone(), Constraints::tight(w, h));
     settle(root.clone(), w, h, 6);
     std::mem::forget(comp);
-    let clickable = with_rt_pub(|rt| {
+    let clickable = with_runtime(|rt| {
         rt.all_nodes()
             .find(|n| {
                 let n = n.borrow();

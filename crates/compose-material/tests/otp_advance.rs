@@ -7,7 +7,7 @@ use compose::layout::{
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    Composer, Composition, NavKey, Recomposer, advance_frame, mutableStateOf,
+    Composer, Composition, NavKey, Recomposer, advance_frame, mutable_state_of,
 };
 use compose_material::{InputBackspace, InputChar, InputKey, OtpInput};
 
@@ -18,7 +18,7 @@ fn setup(
     compose::runtime::MutableState<String>,
 ) {
     let root = create_root_node(Alignment::TopStart);
-    let code = mutableStateOf(String::new());
+    let code = mutable_state_of(String::new());
     let comp = Composition::new(root.clone());
     let c2 = code;
     comp.set_content(move || {

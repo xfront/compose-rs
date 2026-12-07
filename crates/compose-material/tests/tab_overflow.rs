@@ -7,7 +7,7 @@ use compose::layout::{
     set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of, with_runtime};
 use compose_material::{OverlayHost, TabRow};
 
 const SEP_H: f32 = 9.0;
@@ -24,7 +24,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 
 /// 找到横向标签滚动容器（孩子数 == `n`），返回 (滚动节点, 各标签 [x, x+width], 偏移, 视口宽)。
 fn strip_geometry(n: usize) -> (NodeRef, Vec<(f32, f32)>, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let sc_id = rt.all_nodes()
             .find(|node| {
                 let node = node.borrow();
@@ -52,7 +52,7 @@ fn strip_geometry(n: usize) -> (NodeRef, Vec<(f32, f32)>, f32, f32) {
 
 /// 把横向滚动容器的偏移设为 `off`（模拟用户横向滚动，使视口两侧都可能出现溢出）。
 fn set_offset(sc: NodeRef, off: f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         if let Some(s) = sc.clone().borrow_mut().scroll.as_mut() {
             s.offset = off;
         }
@@ -61,7 +61,7 @@ fn set_offset(sc: NodeRef, off: f32) {
 
 /// 标签条 Row 上除滚动容器外的兄弟（即「⋮」按钮）——存在则返回其节点。
 fn more_button(scroll: NodeRef) -> Option<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let row = rt.node(scroll.clone()).parent_ref()?;
         rt.node(row.id()).borrow()
             .children
@@ -73,7 +73,7 @@ fn more_button(scroll: NodeRef) -> Option<NodeRef> {
 
 /// 打开后的浮层面板：竖向滚动容器，统计其 Item(高 48) / Sep(高 9) 行数。
 fn open_menu_rows() -> (usize, usize) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let panel = rt.all_nodes()
             .find(|node| {
                 let node = node.borrow();
@@ -113,7 +113,7 @@ fn overflow_dropdown_lists_only_hidden_tabs_with_separator() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let tab: MutableState<usize> = mutableStateOf(6usize);
+    let tab: MutableState<usize> = mutable_state_of(6usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -153,12 +153,12 @@ fn overflow_dropdown_lists_only_hidden_tabs_with_separator() {
 }
 
 #[test]
-fn clicking_overflow_item_jumps_to_a_hidden_tab() {
+fn clicking_overflow_item_jumps_to_ahidden_tab() {
     let (w, h) = (300.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let tab: MutableState<usize> = mutableStateOf(6usize);
+    let tab: MutableState<usize> = mutable_state_of(6usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -189,8 +189,8 @@ fn clicking_overflow_item_jumps_to_a_hidden_tab() {
     assert!(!right.is_empty(), "应有右溢出标签");
     let want = right[0];
 
-    // 命中菜单面板首个 item（在 with_rt 借用外取绝对矩形，避免 node_abs_rect 重入借用）。
-    let first_item = with_rt_pub(|rt| {
+    // 命中菜单面板首个 item（在 with_runtime 借用外取绝对矩形，避免 node_abs_rect 重入借用）。
+    let first_item = with_runtime(|rt| {
         let panel = rt.all_nodes()
             .find(|node| {
                 let node = node.borrow();
@@ -224,7 +224,7 @@ fn no_overflow_hides_more_button() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let tab: MutableState<usize> = mutableStateOf(0usize);
+    let tab: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {

@@ -55,6 +55,7 @@ fn draw_blob(bb: &mut DrawBuilder, cx: f32, cy: f32, r: f32, col: Color, peak: f
 ///
 /// `clip(0.0)` 必需：光斑半径 `max(w,h)·0.45` 远大于自身矩形，不裁就会溢到窗口留白
 /// 与浮动窗外，沿边缘出现一圈「彩色画框」。
+#[compose::composable]
 pub fn LiquidGlassWallpaper(colors: ColorScheme) {
     let dark = colors.is_dark();
     // 暗色主题下提亮并加浓：玻璃 tint 本身是 40% 深灰，壁纸再暗就直接糊成一片墨。
@@ -81,6 +82,7 @@ pub fn LiquidGlassWallpaper(colors: ColorScheme) {
 }
 
 /// 根背景：玻璃态铺壁纸 + 半透明底，普通态用主题 `background`。
+#[compose::composable]
 pub fn GlassRootBackground() -> Modifier {
     let colors = theme_colors();
     if liquid_glass_enabled() {
@@ -94,6 +96,7 @@ pub fn GlassRootBackground() -> Modifier {
 }
 
 /// 一个按钮切换液态玻璃（把 [`ToggleLiquidGlass`] 暴露到 UI 上）。
+#[compose::composable]
 pub fn GlassToggleButton(modifier: Modifier) {
     let on = liquid_glass_enabled();
     let colors = theme_colors();

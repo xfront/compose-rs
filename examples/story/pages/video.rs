@@ -21,13 +21,14 @@ fn mock_controller() -> VideoPlayerController {
     c
 }
 
+#[composable]
 pub(crate) fn page_video() {
     let slot = remember(|| Rc::new(RefCell::new(mock_controller())));
-    let rev = remember(|| mutableStateOf(0u64));
+    let rev = remember(|| mutable_state_of(0u64));
     let wait = remember(|| Arc::new(AtomicBool::new(false)));
-    let err = remember(|| mutableStateOf(String::new()));
+    let err = remember(|| mutable_state_of(String::new()));
     // 控制条来源：false = 包内内置（自动隐藏），true = 下方 controls_builder 换掉的自定义控件。
-    let custom = remember(|| mutableStateOf(false));
+    let custom = remember(|| mutable_state_of(false));
     let _ = rev.get();
 
     // 通道与帧驱动都必须只创建一次。本页每帧都会因进度/时钟状态重组：若在组合体里

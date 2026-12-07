@@ -13,7 +13,7 @@ use compose_material::{Button, Text};
 fn full_pipeline_produces_draw_commands() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let count = mutableStateOf(0i32);
+    let count = mutable_state_of(0i32);
     let count2 = count;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {

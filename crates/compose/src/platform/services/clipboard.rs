@@ -28,10 +28,10 @@ pub fn get_text() -> Result<String> {
     not(target_env = "ohos"),
     not(target_os = "ios")
 ))]
-fn inner_set(Text: &str) -> Result<()> {
+fn inner_set(text: &str) -> Result<()> {
     let mut ctx = arboard::Clipboard::new()
         .map_err(|e| ServiceError::unavailable(&format!("clipboard: {}", e)))?;
-    ctx.set_text(Text.to_string())
+    ctx.set_text(text.to_string())
         .map_err(|e| ServiceError::unavailable(&format!("clipboard: {}", e)))
 }
 

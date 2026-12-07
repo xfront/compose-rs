@@ -8,14 +8,14 @@
 //! | navigation3 | 本模块 |
 //! |---|---|
 //! | `NavKey`（标记接口） | [`NavKey`] trait（`Clone + Eq + Hash + Debug`，空实现兜底） |
-//! | `NavBackStack<T>` / `rememberNavBackStack` | [`NavBackStack`] / [`remember_nav_back_stack`]（`MutableState<Vec<K>>` 句柄，Copy） |
-//! | `NavEntry<T>` | [`NavEntry`]（key / contentKey / metadata / content） |
-//! | `entryProvider { entry<T> { ... } }` | [`entry_provider`]（Rust 惯用 `match` 闭包，返回 `NavEntry`） |
-//! | `NavEntryDecorator` + `rememberDecoratedNavEntries` | [`NavEntryDecorator`]（在 `NavDisplay` 内按 entry 包裹） |
+//! | `NavBackStack<T>` / `remember_nav_back_stack` | [`NavBackStack`] / [`remember_nav_back_stack`]（`MutableState<Vec<K>>` 句柄，Copy） |
+//! | `NavEntry<T>` | [`NavEntry`]（key / content_key / metadata / content） |
+//! | `entry_provider { entry<T> { ... } }` | [`entry_provider`]（Rust 惯用 `match` 闭包，返回 `NavEntry`） |
+//! | `NavEntryDecorator` + `remember_decorated_nav_entries` | [`NavEntryDecorator`]（在 `NavDisplay` 内按 entry 包裹） |
 //! | `Scene` / `OverlayScene` | [`Scene`]（`as_overlay` / `with_dialog` 表示覆盖层） |
 //! | `SceneStrategy` / `SinglePaneSceneStrategy` / `DialogSceneStrategy` | [`SceneStrategy`] / [`SinglePaneSceneStrategy`] / [`DialogSceneStrategy`] |
-//! | `SceneState` | [`SceneState`]（entries / overlayScenes / currentScene / previousScenes） |
-//! | `NavDisplay(backStack, entryDecorator, sceneStrategies, transitionSpec, onBack)` | [`NavDisplay`] 构建器 + [`NavDisplayBuilder::show`] |
+//! | `SceneState` | [`SceneState`]（entries / overlay_scenes / current_scene / previous_scenes） |
+//! | `NavDisplay(back_stack, entry_decorator, scene_strategies, transition_spec, on_back)` | [`NavDisplay`] 构建器 + [`NavDisplayBuilder::show`] |
 //!
 //! 与上游的一处结构差异：`NavDisplay` 用构建器表达默认参数（Rust 无默认实参）：
 //!
@@ -32,7 +32,7 @@
 //! 边界（相对上游）：
 //! - **无 SaveableState 装饰器**：`SinglePane` 只组合当前场景，离开组合的 entry
 //!   其 `remember` 状态即释放（上游默认装饰器用 `SaveableStateHolder` 保留）。
-//! - `OverlayScene::onRemove`（suspend 退出动画）未实现：覆盖层从栈里消失后立即
+//! - `OverlayScene::on_remove`（suspend 退出动画）未实现：覆盖层从栈里消失后立即
 //!   退出组合；对话框的关闭走平台 `Dialog` 的即时撤除。
 //! - 预测性返回（predictive back）不适用桌面；`PopTransitionKey` 生效，
 //!   `PredictivePopTransitionKey` 忽略。
@@ -49,8 +49,8 @@ use std::rc::Rc;
 use compose::animation::{Tween, remember_animatable};
 use compose::layout::{Alignment, Box as LayoutBox, Modifier, NodeRef, viewport_size};
 use compose::runtime::{
-    MutableState, current_node, disposable_effect, emit_keyed_scope, mutableStateOf, remember,
-    with_rt_pub,
+    MutableState, current_node, disposable_effect, emit_keyed_scope, mutable_state_of, remember,
+    with_runtime,
 };
 use compose::ui::window::{Dialog as WindowDialog, DialogProperties};
 
@@ -59,13 +59,13 @@ use compose::ui::window::{Dialog as WindowDialog, DialogProperties};
 /// 导航键标记 —— Compose `NavKey`。
 ///
 /// 要求 `Eq + Hash`：栈内容既用于 `remember` 位置身份哈希，也会在空栈 / 重复键
-/// 等边界上比较。`Debug` 用于默认 contentKey（`"<type>:<value>"`），因此派生
+/// 等边界上比较。`Debug` 用于默认 content_key（`"<type>:<value>"`），因此派生
 /// `Debug` 的键在跨帧必须稳定（普通数据类即如此）。
 pub trait NavKey: Clone + PartialEq + Eq + Hash + Debug + 'static {}
 
 impl<T> NavKey for T where T: Clone + PartialEq + Eq + Hash + Debug + 'static {}
 
-/// `NavEntry` 的默认 contentKey —— Compose `defaultContentKey`（`"$key:${key::class}"`）。
+/// `NavEntry` 的默认 content_key —— Compose `default_content_key`（`"$key:${key::class}"`）。
 pub fn default_content_key<K: NavKey>(key: &K) -> String {
     format!("{}:{:?}", std::any::type_name_of_val(key), key)
 }
@@ -143,16 +143,16 @@ pub const TRANSITION_KEY: NavMetadataKey<NavTransition> =
     NavMetadataKey::new("navigation3.transition");
 /// 返回转场规格（Scene 元数据）。
 pub const POP_TRANSITION_KEY: NavMetadataKey<NavTransition> =
-    NavMetadataKey::new("navigation3.popTransition");
+    NavMetadataKey::new("navigation3.pop_transition");
 /// 对话框属性（`DialogSceneStrategy` 的触发键）。
 pub const DIALOG_KEY: NavMetadataKey<DialogProperties> = NavMetadataKey::new("navigation3.dialog");
 
-/// `transitionSpec(...)` —— 把转场规格包成 entry 元数据。
+/// `transition_spec(...)` —— 把转场规格包成 entry 元数据。
 pub fn transition_metadata(t: NavTransition) -> NavMetadata {
     NavMetadata::new().with(&TRANSITION_KEY, t)
 }
 
-/// `popTransitionSpec(...)` —— 把返回转场规格包成 entry 元数据。
+/// `pop_transition_spec(...)` —— 把返回转场规格包成 entry 元数据。
 pub fn pop_transition_metadata(t: NavTransition) -> NavMetadata {
     NavMetadata::new().with(&POP_TRANSITION_KEY, t)
 }
@@ -171,7 +171,7 @@ pub fn dialog_metadata(properties: DialogProperties) -> NavMetadata {
 pub struct NavEntry<K: NavKey> {
     /// 栈身份（导航参数）。
     pub key: K,
-    /// 组合身份（`remember`/转场按它匹配；同 key 可配不同 contentKey）。
+    /// 组合身份（`remember`/转场按它匹配；同 key 可配不同 content_key）。
     pub content_key: String,
     /// 类型化元数据（转场 / 对话框）。
     pub metadata: NavMetadata,
@@ -190,7 +190,7 @@ impl<K: NavKey> Clone for NavEntry<K> {
 }
 
 impl<K: NavKey> NavEntry<K> {
-    /// 默认 contentKey（`"<type>:<Debug>"`）。
+    /// 默认 content_key（`"<type>:<Debug>"`）。
     pub fn new(key: K, content: impl Fn(&K) + 'static) -> Self {
         let content_key = default_content_key(&key);
         Self {
@@ -201,7 +201,7 @@ impl<K: NavKey> NavEntry<K> {
         }
     }
 
-    /// 显式 contentKey（同 key 值的多个视图身份）与元数据。
+    /// 显式 content_key（同 key 值的多个视图身份）与元数据。
     pub fn with(
         key: K,
         content_key: impl Into<String>,
@@ -255,7 +255,7 @@ impl<K: NavKey> NavBackStack<K> {
     /// 组合外创建（测试 / 应用级建模）；组合内优先 [`remember_nav_back_stack`]。
     pub fn new(initial: Vec<K>) -> Self {
         Self {
-            state: mutableStateOf(initial),
+            state: mutable_state_of(initial),
         }
     }
 
@@ -290,7 +290,7 @@ impl<K: NavKey> NavBackStack<K> {
         self.state.update(|stack| stack.push(key));
     }
 
-    /// 弹栈（对齐 `removeLastOrNull`）。
+    /// 弹栈（对齐 `remove_last_or_null`）。
     pub fn pop(&self) -> Option<K> {
         let mut popped = None;
         self.state.update(|stack| popped = stack.pop());
@@ -319,18 +319,18 @@ impl<K: NavKey> NavBackStack<K> {
     }
 }
 
-/// 组合内创建并记住回退栈 —— Compose `rememberNavBackStack`。
+/// 组合内创建并记住回退栈 —— Compose `remember_nav_back_stack`。
 ///
 /// 首次组合用 `initial` 播种；后续重组忽略 `initial`（与上游「配置变化恢复」不同，
 /// 本库状态不跨进程保存）。
 pub fn remember_nav_back_stack<K: NavKey>(initial: Vec<K>) -> NavBackStack<K> {
-    let state = remember(|| mutableStateOf(initial));
+    let state = remember(|| mutable_state_of(initial));
     NavBackStack { state }
 }
 
 // ══════════════════════════ 提供器 ══════════════════════════
 
-/// 键 → entry 的提供器 —— Compose `entryProvider { ... }` 的返回值。
+/// 键 → entry 的提供器 —— Compose `entry_provider { ... }` 的返回值。
 ///
 /// Rust 没有注解式 DSL，惯用写法是 `match`：
 ///
@@ -359,7 +359,7 @@ impl<K: NavKey> EntryProvider<K> {
     }
 }
 
-/// `entryProvider(...)` —— 由闭包构造提供器。
+/// `entry_provider(...)` —— 由闭包构造提供器。
 pub fn entry_provider<K: NavKey>(provide: impl Fn(&K) -> NavEntry<K> + 'static) -> EntryProvider<K> {
     EntryProvider::new(provide)
 }
@@ -372,7 +372,7 @@ pub fn entry_provider<K: NavKey>(provide: impl Fn(&K) -> NavEntry<K> + 'static) 
 /// `inner()`（等价 `entry.Content()`），并可在前后叠加外框 / 状态保存器 / UI 套件
 /// 作用域。列表首个装饰器最外层。
 ///
-/// `on_pop` 在该 entry 的 contentKey 从栈中消失、且其组合内容退出时触发（对齐上游
+/// `on_pop` 在该 entry 的 content_key 从栈中消失、且其组合内容退出时触发（对齐上游
 /// 「removed from the back stack and left composition」）。
 #[derive(Clone)]
 pub struct NavEntryDecorator<K: NavKey> {
@@ -466,7 +466,7 @@ pub enum NavTransitionKind {
     Scale,
 }
 
-/// 场景转场规格 —— Compose `NavDisplay` 的 `transitionSpec` / `popTransitionSpec`。
+/// 场景转场规格 —— Compose `NavDisplay` 的 `transition_spec` / `pop_transition_spec`。
 ///
 /// 几何量按**视口比例**给（`distance`），不写死像素；`enter`/`exit` 分别描述
 /// 新场景与旧场景在进度 `p ∈ [0,1]` 时的 alpha / 位移 / 缩放。
@@ -662,7 +662,7 @@ fn scene_fingerprint<K: NavKey>(entries: &[NavEntry<K>]) -> u64 {
 
 // ══════════════════════════ 场景策略 ══════════════════════════
 
-/// 策略作用域 —— Compose `SceneStrategyScope`（暴露 `onBack` 与上一轮 entry）。
+/// 策略作用域 —— Compose `SceneStrategyScope`（暴露 `on_back` 与上一轮 entry）。
 #[derive(Clone)]
 pub struct SceneStrategyScope<K: NavKey> {
     pub on_back: Rc<dyn Fn()>,
@@ -703,6 +703,7 @@ impl<K: NavKey> SceneStrategy<K> {
 
 /// 单窗格策略 —— Compose `SinglePaneSceneStrategy`：整组 entry 一个场景，
 /// 内容只组合最后一个 entry（历史 entry 留在栈里不参与组合）。
+#[compose::composable]
 pub fn SinglePaneSceneStrategy<K: NavKey>() -> SceneStrategy<K> {
     SceneStrategy::new(|entries, _scope| {
         let last = entries.last()?.clone();
@@ -716,7 +717,8 @@ pub fn SinglePaneSceneStrategy<K: NavKey>() -> SceneStrategy<K> {
 ///
 /// 栈顶 entry 的元数据带 [`DIALOG_KEY`] 时，产生一个对话框覆盖层：
 /// 内容只组合栈顶 entry，其余 entry 交给后续策略继续当作被覆盖场景。
-/// `onDismissRequest`（背景点击 / 返回键）走 `SceneStrategyScope::on_back`。
+/// `on_dismiss_request`（背景点击 / 返回键）走 `SceneStrategyScope::on_back`。
+#[compose::composable]
 pub fn DialogSceneStrategy<K: NavKey>() -> SceneStrategy<K> {
     SceneStrategy::new(|entries, scope| {
         let last = entries.last()?;
@@ -812,7 +814,7 @@ fn provide_scene<K: NavKey>(
             return scene;
         }
     }
-    // 兜底单窗格（对齐 `calculateSceneWithSinglePaneFallback`）。
+    // 兜底单窗格（对齐 `calculate_scene_with_single_pane_fallback`）。
     if let Some(scene) = SinglePaneSceneStrategy().calculate_scene(entries, scope) {
         return scene;
     }
@@ -846,7 +848,7 @@ fn nav_root_node() -> NodeRef {
 /// 平台 `Escape` 的既有链路是「先关最上层弹层（对话框/菜单），再走本函数」，
 /// 因此对话框打开时返回键先关闭对话框（其 dismiss 回调本身也会弹栈）。
 pub fn dispatch_back() -> bool {
-    let callback = with_rt_pub(|rt| {
+    let callback = with_runtime(|rt| {
         let mut best: Option<BackEntry> = None;
         for node in rt.all_nodes() {
             let Some(cell) = node.data(&NAV_BACK_STACK) else { continue };
@@ -892,7 +894,7 @@ fn register_back(token: u64, callback: Rc<dyn Fn()>, alive: Rc<Cell<bool>>) {
 }
 
 fn unregister_back(token: u64) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         for node in rt.all_nodes() {
             if let Some(cell) = node.data(&NAV_BACK_STACK) {
                 cell.borrow_mut().retain(|entry| entry.token != token);
@@ -903,7 +905,8 @@ fn unregister_back(token: u64) {
 
 // ══════════════════════════ NavDisplay ══════════════════════════
 
-/// `NavDisplay(backStack)` —— 构建器入口（参数缺失时用默认值，对齐上游默认实参）。
+/// `NavDisplay(back_stack)` —— 构建器入口（参数缺失时用默认值，对齐上游默认实参）。
+#[compose::composable]
 pub fn NavDisplay<K: NavKey>(stack: NavBackStack<K>) -> NavDisplayBuilder<K> {
     NavDisplayBuilder {
         stack,
@@ -1006,7 +1009,7 @@ impl<K: NavKey> NavDisplayBuilder<K> {
             .map(|entry| decorate_entry(entry, &decorators, stack))
             .collect();
 
-        // ── 场景状态（上一轮留在 remember 里，用于 previousScenes / 转场退出）──
+        // ── 场景状态（上一轮留在 remember 里，用于 previous_scenes / 转场退出）──
         let previous_state = remember(|| Rc::new(RefCell::new(None::<SceneState<K>>)));
         let scope = SceneStrategyScope {
             on_back: on_back.clone(),

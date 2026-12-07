@@ -1,4 +1,4 @@
-//! 使用端新原语：ComposeNode/LeafNode + Modifier.clickable，无需 with_rt_pub / with_content_scope。
+//! 使用端新原语：ComposeNode/LeafNode + Modifier.clickable，无需 with_runtime / with_content_scope。
 
 use std::cell::{Cell, RefCell};
 
@@ -7,7 +7,7 @@ use compose::layout::{
     Alignment, ComposeNode, LeafNode, Modifier, NodeRef, Policy, create_root_node, dispatch_click_at,
     hit_test, node_abs_rect, perform_layout, set_viewport,
 };
-use compose::runtime::{Composition, Recomposer, advance_frame, mutableStateOf};
+use compose::runtime::{Composition, Recomposer, advance_frame, mutable_state_of};
 use std::rc::Rc as StdRc;
 
 #[test]
@@ -60,7 +60,7 @@ fn compose_node_callbacks_survive_recomposition() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     let clicks = StdRc::new(Cell::new(0));
-    let n = mutableStateOf(0i32);
+    let n = mutable_state_of(0i32);
     let c = clicks.clone();
     comp.set_content(move || {
         let n = n;

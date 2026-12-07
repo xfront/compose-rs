@@ -17,7 +17,7 @@ use compose::layout::{
     scene_changed, scene_is_clean, Alignment, DrawBuilder, Modifier, NodeRef, Policy,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{mutableStateOf, with_rt_pub, Composition, Recomposer};
+use compose::runtime::{mutable_state_of, with_runtime, Composition, Recomposer};
 
 const VP_W: f32 = 400.0;
 const VP_H: f32 = 300.0;
@@ -39,7 +39,7 @@ fn build() -> Scene {
     let comp = Composition::new(root.clone());
     let leaf = Rc::new(RefCell::new(None::<NodeRef>));
     let hits = Rc::new(Cell::new(0u32));
-    let v = mutableStateOf(0i32);
+    let v = mutable_state_of(0i32);
     let (leaf_c, hits_c) = (leaf.clone(), hits.clone());
     comp.set_content(move || {
         // 嵌套 `move |c|` 不能把外层捕获直接 move 给内层 `Fn`（E0507）：先在外层体内 clone。
@@ -50,7 +50,7 @@ fn build() -> Scene {
             let id = add_node(Policy::Leaf, Modifier::new().size(200.0, 100.0));
             *leaf_c.borrow_mut() = Some(id.clone());
             let h = hits_c.clone();
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, hh| {
                     h.set(h.get() + 1);
                     let color = if n == 0 { Color::WHITE } else { Color::BLACK };
@@ -99,7 +99,7 @@ fn settled_layout_short_circuits_before_tree_walk() {
     let size = perform_layout(s.root.clone(), vp());
     assert_eq!(s.hits.get(), before, "已稳定的布局不应再遍历整树");
     // 早返回必须回报上一轮完整布局的产物尺寸（否则调用方拿到零尺寸）。
-    let (rw, rh) = with_rt_pub(|rt| {
+    let (rw, rh) = with_runtime(|rt| {
         let __node_h_319_h = s.root.clone();
         let n = __node_h_319_h.borrow();
         (n.width, n.height)

@@ -15,7 +15,7 @@ use compose::layout::{
     RetainedState,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{mutableStateOf, with_rt_pub, Composition, Recomposer};
+use compose::runtime::{mutable_state_of, with_runtime, Composition, Recomposer};
 
 const VP: f32 = 400.0;
 
@@ -35,20 +35,20 @@ struct Scene {
 fn build() -> Scene {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let v = mutableStateOf(0i32);
-    let u = mutableStateOf(0i32);
+    let v = mutable_state_of(0i32);
+    let u = mutable_state_of(0i32);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let n = v.get();
             let _ = u.get(); // 依赖它：set(u) 会重组本作用域并重建两个孩子
             let id_a = add_node(Policy::Leaf, Modifier::new().size(100.0, 40.0));
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 id_a.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                     b.fill_rect(x, y, w, h, Color::WHITE);
                 }));
             });
             let id_b = add_node(Policy::Leaf, Modifier::new().size(100.0, 40.0));
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 id_b.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                     let color = if n == 0 { Color::BLACK } else { Color::rgb(0.0, 0.0, 1.0) };
                     b.fill_rect(x, y, w, h, color);
@@ -205,8 +205,8 @@ fn force_static_rerecords_even_when_content_is_stable() {
 fn build_clipped() -> Scene {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let v = mutableStateOf(0i32);
-    let u = mutableStateOf(0i32);
+    let v = mutable_state_of(0i32);
+    let u = mutable_state_of(0i32);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let n = v.get();
@@ -220,7 +220,7 @@ fn build_clipped() -> Scene {
                 Alignment::TopStart,
                 move || {
                     let id = add_node(Policy::Leaf, Modifier::new().size(40.0, 20.0));
-                    with_rt_pub(|rt| {
+                    with_runtime(|rt| {
                         id.clone().borrow_mut().draw =
                             Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                                 b.fill_rect(x, y, w, h, Color::rgb(1.0, 0.0, 0.0));

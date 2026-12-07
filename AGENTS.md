@@ -3,7 +3,7 @@
 ## compose-rs 初始化（Jetpack Compose 架构 GUI 库）
 - 用户明确：基础库 winit 0.30 + valo 0.18 + wgpu 30（valo 非 vello，类 Impeller 引擎；实际解析为 rsproxy 的 valo-dl-0.13.1）；架构严格按 Jetpack Compose；目标全平台（第一阶段 desktop + 代表性控件）。
 - 硬约束：零 Rc/Arc/unsafe → 节点/状态/作用域/任务全 arena 化（u32 句柄），回调用 take-put 防重入。
-- 产出：crates/compose（runtime 槽位重组/remember/derivedStateOf/CompositionLocal/effects/动画 + layout 三阶段 + material 组件）+ crates/compose-desktop（valo 渲染管线）+ counter 示例。
+- 产出：crates/compose（runtime 槽位重组/remember/derived_state_of/CompositionLocal/effects/动画 + layout 三阶段 + material 组件）+ crates/compose-desktop（valo 渲染管线）+ counter 示例。
 - 测试 5 项全绿：定向重组、remember 身份、派生状态、命中分发、绘制命令管线。
 - 关键坑：rustc 1.99 match 绑定语义（顶层 Copy 字段按值、嵌套 Some 按引用）；RefCell 双借用的四处修复（remember init、observer、click handler、disposal queue 全部改借用外执行）。
 - 已知限制记录在 README.md（单 Composition、物理像素坐标、TextField 精简版等）。
@@ -50,9 +50,9 @@
 - `Kernel` 输入 API：`pointer_down/move/up(x,y)`、`scroll_at(x,y,dy)`、`char(ch)`、`backspace()`、`key(NavKey)`（`NavKey::{Up,Down,PageUp,PageDown}`）；`kernel.key` **返回 `bool`**（表明是否需要续帧/消费）——注意 host.rs 的键盘 match 臂需 `kernel.key(...);` 丢弃返回值，否则与 `()` 臂类型冲突报 E0308。
 - 修复被缓存掩盖的 **compose-render host.rs 真错误**：`WE::KeyboardInput` 内 `kernel.key(NavKey::*)` 四个臂未丢弃 `bool` 返回值，与 `Key::Character` 的 `()` 臂类型不匹配 → E0308。此前 `cargo check` 一直用陈旧缓存「Finished」假绿，clean rebuild 后才暴露。已补齐 `;` 修复，`workspace` 全量编译通过。
 - `examples/gallery.rs` 四端入口收敛：`#[cfg(not(android/wasm))] run_app(GalleryApp)`、wasm 同 `run_app`、android `#[no_mangle] fn android_main(app: compose_platform::AndroidApp) → compose_platform::android_entry(|| Box::new(GalleryApp{..}), app)`。
-- iOS/OHOS（`platform/ios.rs` / `platform/ohos.rs`）沿用宿主驱动 C ABI 模型（`compose_ios_*` / `compose_ohos_*` 符号），修正 `valo::FontCollection::default()` → `default_font_collection()`（valo 非 compose-platform 直接依赖）。因无 iOS SDK / OHOS target，本环境用临时 `verify-ios/verify-ohos` feature 绕过 target cfg 在宿主做类型检查，确认 API 一致后已回退临时改动。
-- 验证状态：① `cargo check -p compose-render` 通过；② `cargo check -p compose-platform`（host）通过；③ `cargo check -p compose-platform --target aarch64-linux-android` 通过（修复 `E0004` 非穷尽 `PollEvent` 缺 `_ => {}` 兜底臂）；④ `cargo check --workspace` 通过；⑤ `cargo check --example gallery` 通过。Web(wasm32) 因 crates-io 受限无法拉 `wasm-bindgen` 未实跑；iOS/OHOS 受 SDK/target 缺项限制未实编译。
-- 后续待办：services（camera/bluetooth）仍 Stub；wasm/iOS/OHOS 需各自 SDK/网络实跑；全量 `cargo test --workspace` 与真机 GUI 验证。
+- i_os/OHOS（`platform/ios.rs` / `platform/ohos.rs`）沿用宿主驱动 C ABI 模型（`compose_ios_*` / `compose_ohos_*` 符号），修正 `valo::FontCollection::default()` → `default_font_collection()`（valo 非 compose-platform 直接依赖）。因无 i_os SDK / OHOS target，本环境用临时 `verify-ios/verify-ohos` feature 绕过 target cfg 在宿主做类型检查，确认 API 一致后已回退临时改动。
+- 验证状态：① `cargo check -p compose-render` 通过；② `cargo check -p compose-platform`（host）通过；③ `cargo check -p compose-platform --target aarch64-linux-android` 通过（修复 `E0004` 非穷尽 `PollEvent` 缺 `_ => {}` 兜底臂）；④ `cargo check --workspace` 通过；⑤ `cargo check --example gallery` 通过。Web(wasm32) 因 crates-io 受限无法拉 `wasm-bindgen` 未实跑；i_os/OHOS 受 SDK/target 缺项限制未实编译。
+- 后续待办：services（camera/bluetooth）仍 Stub；wasm/i_os/OHOS 需各自 SDK/网络实跑；全量 `cargo test --workspace` 与真机 GUI 验证。
 
 ## 修复 sidebar 显示/点击失效 + 下拉菜单不对齐（三处引擎级 bug）
 - 用户截图确认三症状：①侧栏条目图标与文字重叠；②条目点击无法切页；③下拉浮层永远贴最左不对齐菜单标签。
@@ -67,7 +67,7 @@
 
 ## 动画性能优化：静止即停驱 + 增量脏区绘制（空闲 CPU 45% → 0%）
 - 两条用户请求：①按 Jetpack Compose 动画算法消除「动不动就 CPU 45%」；②做增量脏区绘制（去掉每帧无条件全量开销）。
-- ①`crates/compose/src/animation.rs`：`AnimFloat`/`AnimColor` 增加 `duration_frames` + `running` 字段与 `tick()`；帧驱动改为 `if st.peek_mut(|s| s.running) { schedule_scope(sid) }` —— 对齐 Compose `AnimationState`「只在 isRunning 时留在 Recomposer 动画集合」；删除旧 `sample/sample_values/sample_color` 自由函数；`remember` 的 init 返回 `MutableState` 句柄（Copy）供驱动长期捕获。`remember_infinite_transition` 保持每帧调度（无限动画本就不该停驱）。公开 API 签名不变。新增 `pub fn animations_active()` 语义确认：thread_local 标志**读取即清除**，宿主每帧读一次决定续帧——无头测试必须逐帧读（`frames_probe`），否则上一帧标志误报。
+- ①`crates/compose/src/animation.rs`：`AnimFloat`/`AnimColor` 增加 `duration_frames` + `running` 字段与 `tick()`；帧驱动改为 `if st.peek_mut(|s| s.running) { schedule_scope(sid) }` —— 对齐 Compose `AnimationState`「只在 is_running 时留在 Recomposer 动画集合」；删除旧 `sample/sample_values/sample_color` 自由函数；`remember` 的 init 返回 `MutableState` 句柄（Copy）供驱动长期捕获。`remember_infinite_transition` 保持每帧调度（无限动画本就不该停驱）。公开 API 签名不变。新增 `pub fn animations_active()` 语义确认：thread_local 标志**读取即清除**，宿主每帧读一次决定续帧——无头测试必须逐帧读（`frames_probe`），否则上一帧标志误报。
 - ②`crates/compose/src/layout.rs`：`perform_layout` 增加「约束未变 + 根不脏 ⇒ 直接返回既有尺寸」早返回（跳过 O(N) 测量/落位/update_scroll_content）；新增 `thread_local! { SCENE_CHANGED }`，`perform_layout`/`draw_tree_tagged` 首行复位，`draw_node` 真正改变输出时置位；导出 `scene_changed()` + `scene_is_clean(root)`（根不脏且有缓存 ⇔ 全树无脏区，依赖 mark_dirty_path 的聚合不变式）。`crates/compose-render/src/kernel.rs`：`last_cmds: Option<Vec<DrawCmd>>`（每帧 O(M) 深比较）换成 `has_rendered: bool` + 三层短路（快路径①`scene_is_clean` 跳整树遍历；快路径②`!scene_changed()` 跳 DisplayList 重建与 GPU 上传；否则才重建）；`partition_static_dynamic` 移入 retained 分支。
 - **新约定（务必遵守）**：时间相关绘制（光标闪烁、进度条）**禁止**直接 `rt.nodes[id].draw_invalid = true`——只标自身不标祖先会被根缓存冻结；必须走 `compose::layout::invalidate_draw_node(id)`（= 子树失效 `mark_draw_invalid_subtree` + 祖先失效 `mark_draw_invalid_path`，不动 `dirty`、不强制重布局）。帧驱动**禁止捕获 NodeId 字面值**：`remember` 只注册一次，重组后节点是新 arena 下标，旧下标失效即静默停摆；用 `compose_material::widgets::input::keep_repainted_while(id, active)`（内部把 id 存进 `Rc<Cell<Option<NodeId>>>`，每次重组 `slot.set(Some(id))` 刷新）。调用点：BareTextField/TextField/PasswordField/OtpInput/fade_mask/RichTextEditor。
 - 由此挖出两处既有真 bug：①控件直置 draw_invalid 不传播 → 增量快路径把光标/进度冻在旧画面；②帧驱动持陈旧 NodeId → TextField/RichTextEditor 焦点光标在任意重组后永久冻结（此前被「每帧全量重建」的浪费掩盖，优化后才暴露）。OTP 边框画在各格子**子节点**上，故失效必须覆盖子树。
@@ -78,7 +78,7 @@
 # 2026-11-02
 
 ## 动画子系统对齐 `androidx.compose.animation.core`（墙钟帧时钟 + Spec 体系 + 中央注册表）
-- 上一轮做到「静止即停驱 + 增量脏区」，本轮补当时留下的结构性缺口：①计时按「帧数 ÷ 假定 60fps」→ 120Hz 上 0.3s 动效只跑 0.15s；②缺 `SpringSpec`/`KeyframesSpec`/`SnapSpec`/`Animatable`；③每个 `animateXAsState` 各挂一条**永久** `add_frame_driver` 且从不注销（每帧成本 O(创建过的动画数) + 驱动泄漏）；④material 动画控件用 `ensure_frames()` 整作用域每帧重组。
+- 上一轮做到「静止即停驱 + 增量脏区」，本轮补当时留下的结构性缺口：①计时按「帧数 ÷ 假定 60fps」→ 120Hz 上 0.3s 动效只跑 0.15s；②缺 `SpringSpec`/`KeyframesSpec`/`SnapSpec`/`Animatable`；③每个 `animate_xas_state` 各挂一条**永久** `add_frame_driver` 且从不注销（每帧成本 O(创建过的动画数) + 驱动泄漏）；④material 动画控件用 `ensure_frames()` 整作用域每帧重组。
 - `crates/compose/src/animation.rs` 重写（~860 行）：`AnimVector=[f32;4]` + `AnimatableValue`（`T ⇄ 向量`，一套仿真同时服务 f32/Dp/Offset/Color = Compose `VectorConverter`）；`AnimSpec::{Tween,Spring,Snap,Keyframes,Infinite}` + `impl Into<AnimSpec>` 让所有旧 `Tween::new(0.22)` 调用点零改动兼容；`Spring::simulate` 是阻尼振子**闭式解**（欠/临界/过阻尼三支，含 `finite_exp` 溢出兜底），`StiffnessLow/Medium/High = 1500/4000/10000`；`Animatable<T>`（`remember_animatable`/`animate_to`/`snap_to`/`velocity`，中断续接**保留速度**）；`animate_progress_on(key, spec)` = key 变化即从 0 重播的入场进度（对齐 `AnimatedVisibility`/`AnimatedContent`）。
 - **中央注册表**（对齐 `Recomposer` 动画集合）：`thread_local RUNNING: Vec<Reg{id,scope,last_frame}>`，`runtime::advance_frame` 里 `tick_animations()` 一次遍历完成「剪枝 + 定向调度」；到位 `unregister` 自删；`STALE_FRAMES=2` 处理「组合不再采样」的孤儿（控件被条件移除时动画悬挂）。新增 `animations_active()` 判据 = 注册表非空 **或** `FRAME_REQUEST`（读取即清除，兼容控件自挂驱动）。
 - 关键设计取舍（勿在后续会话中误改）：
@@ -95,12 +95,12 @@
 
 # 2026-11-03
 
-## 动画 API 补全（Repeatable / Decay / updateTransition）+ 定点唤醒调度（CPU）
-- 对齐 `androidx.compose.animation.core` 剩余三项：①`RepeatableSpec` → `repeatable(iterations, animation, LoopMode)`（Restart / Reverse，Reverse 奇数次迭代反向，结束时停在起点）；②`ExponentialDecaySpec` → `Decay`/`exponential_decay(friction, threshold)` + `Animatable::animate_decay`（v(t)=v₀e^(−kt)，k=4·friction，位移取积分；无目标值，收敛点即当前位置，结束不跳回起点）；③`updateTransition` → `Transition<S>`（`animate_float/animate_dp/animate_color` 从同一目标态取多条动画，全部走既有注册表）。
+## 动画 API 补全（Repeatable / Decay / update_transition）+ 定点唤醒调度（CPU）
+- 对齐 `androidx.compose.animation.core` 剩余三项：①`RepeatableSpec` → `repeatable(iterations, animation, LoopMode)`（Restart / Reverse，Reverse 奇数次迭代反向，结束时停在起点）；②`ExponentialDecaySpec` → `Decay`/`exponential_decay(friction, threshold)` + `Animatable::animate_decay`（v(t)=v₀e^(−kt)，k=4·friction，位移取积分；无目标值，收敛点即当前位置，结束不跳回起点）；③`update_transition` → `Transition<S>`（`animate_float/animate_dp/animate_color` 从同一目标态取多条动画，全部走既有注册表）。
 - **定点唤醒（timed wake）**：新增 `request_anim_frame_after(delay)` / `take_wake_delay()`（线程局部，取最小值、读取即清除），区分「连续帧」与「延时一帧」。宿主 `Handler.next_wake` + `new_events(StartCause::ResumeTimeReached)` + `about_to_wait` 映射到 winit `ControlFlow::WaitUntil/Wait`。用途：光标闪烁按 530ms 相位翻转唤醒、PageView 轮播按周期唤醒——焦点输入框与自动轮播不再让应用常驻 60fps。
 - 每帧分配清零：`advance` 改 `match &self.spec`（不再 `spec.clone()` 深拷贝 Keyframes 站点 Vec）；`tick_animations` 用 `mem::take` + `retain` 代替每帧克隆注册表；文本测量器从 `Kernel::frame()` 移到 `Kernel::new()`（每帧一次 Box 分配）。
 - **回归修复（真实 bug）**：光标改为相位定点重绘后，OTP 焦点格（非响应式 `Rc<Cell>`，无重组）移动不再可见 → `OTP_INPUT` 登记项扩为 `(焦点索引, 格数, 行节点)`，`InputChar`/`InputBackspace`/`InputKey`/格子点击改焦点后 `invalidate_draw_node(行)`；`blink_caret_while` 补「失去焦点当帧失效一次」。教训：**任何非响应式 draw 闭包读者，改值处必须自己失效绘制**，不能依赖「每帧重绘」兜底。
-- 验证：`cargo test -p compose -p compose-material --tests` **113 用例全绿**（新增 repeatable 两向 / decay 收敛 / timed-wake 一次性 / updateTransition 多值 5 项）；`cargo check --workspace --tests` 与 `cargo check -p examples --examples` 通过。共享目录上增量编译会因 UNC 锁失败（os error 87/2147024809），本机需 `CARGO_INCREMENTAL=0`。
+- 验证：`cargo test -p compose -p compose-material --tests` **113 用例全绿**（新增 repeatable 两向 / decay 收敛 / timed-wake 一次性 / update_transition 多值 5 项）；`cargo check --workspace --tests` 与 `cargo check -p examples --examples` 通过。共享目录上增量编译会因 UNC 锁失败（os error 87/2147024809），本机需 `CARGO_INCREMENTAL=0`。
 - 待办不变：story 动画演示迁移与 `layout.rs` 死赋值。
 
 ## 动画性能二轮：draw-phase 迁移 + 每帧分配清零
@@ -187,7 +187,7 @@
 - **循环依赖反转**：合并后 `compose::render::{kernel,host}` 仍会调用 compose-material 的输入路由（原 14 处 `Input*`/`SetShiftState`），而 material 依赖 compose → 成环。新建 `crates/compose/src/input_router.rs`：`struct Handlers`（13 个函数指针字段）+ `thread_local!` 注册表 + `install(&'static Handlers)` + 13 个转发函数（未注册时安全 no-op，`focused()` 返回 false）。compose 核心对 compose-material **仅保留 dev-dependency**，无编译期依赖。
 - compose-material 侧新增 `pub fn install_router()`：用本 crate 13 个无状态自由函数绑定 `INPUT_HANDLERS: static Handlers`，调用 `compose::input_router::install(&INPUT_HANDLERS)`。因 MaterialTheme 在核心无法自动挂载，入口示例（story/gallery）在 `run_app_with(...)` 前显式调用一次。
 - 迁入代码路径改写：`extern crate self as compose;` 兜住海量 `use compose::…` 自引用（edition 2024）；render 内互引 `use crate::{display_list,gpu,kernel,fonts}`→`crate::render::{…}`；`compose_render::`→`crate::render::`（render/platform 内）或 `compose::render::`（集成测试）；`kernel.rs`/`host.rs` 的 14 处输入调用改走 `crate::input_router::{…}`。
-- Cargo：`crates/compose/Cargo.toml` 追加 render+platform 依赖（log/valo 0.13/wgpu 30/pollster 1/winit 0.30/raw-window-handle 0.6）+ 保留 target-cfg 段（wasm32/android/desktop）+ `[lib] crate-type=["rlib","cdylib","staticlib"]`（承接 Android/iOS/OHOS 产物）；根 workspace members 删两 crate；examples 删 compose-platform 依赖。
+- Cargo：`crates/compose/Cargo.toml` 追加 render+platform 依赖（log/valo 0.13/wgpu 30/pollster 1/winit 0.30/raw-window-handle 0.6）+ 保留 target-cfg 段（wasm32/android/desktop）+ `[lib] crate-type=["rlib","cdylib","staticlib"]`（承接 Android/i_os/OHOS 产物）；根 workspace members 删两 crate；examples 删 compose-platform 依赖。
 - `compose/src/lib.rs` 根级 re-export（App/Kernel/GpuRenderer/WindowConfig/run_app/run_app_with + android 入口），业务侧 `use compose::{App, WindowConfig, run_app_with}` 保持可用。
 - 构建脚本：`examples/scripts/build_ios.sh` `--lib`→`-p compose --lib`、产物 `libcompose_platform.a`→`libcompose.a`；其余 build_android/apk/web/ohos 注释措辞 compose-platform→compose。
 - 验证：`cargo check -p compose`/`-p compose-material`/`-p examples --examples` 全绿（仅历史 style 告警）；`cargo test --workspace --tests` 全 `test result: ok`、0 failed；`cargo check -p compose --target aarch64-linux-android` 通过。
@@ -204,7 +204,7 @@
 
 ### ColorPicker 重写为 HSV 取色器 + 引擎二维拖拽
 - `crates/compose-material/src/widgets/input.rs`：`ColorPicker(color: MutableState<Color>, modifier)` 从色板圆点网格改为标准 HSV —— SV 方块（15×10 离散色块 + 选中圆环）+ 竖向色相条（60 段 rainbow + 白色横条指示）+ 底部预览条。内部 `h_st/s_st/v_st` 走 `remember`（首次从传入 color 播种，低饱和时 hue 不丢），每次改动同步写回 `color`；新增 `hsv_to_rgb`/`rgb_to_hsv`（无现成 helper）。
-- 引擎新增通用二维拖拽（`layout.rs`）：`thread_local DRAG_2D: RefCell<Option<Box<dyn FnMut(f32,f32)>>>` + `begin_drag_2d(on_move)`/`drag_2d_move_global(x,y)`/`drag_2d_end_global()`；`kernel.rs` 的 `pointer_move` 加 `drag_2d_move_global` 分支、`pointer_up` 的 gesture 链加 `drag_2d_end_global`。
+- 引擎新增通用二维拖拽（`layout.rs`）：`thread_local DRAG_2D: RefCell<Option<Box<dyn FnMut(f32,f32)>>>` + `begin_drag_2d(on_move)`/`drag_2dmove_global(x,y)`/`drag_2dend_global()`；`kernel.rs` 的 `pointer_move` 加 `drag_2dmove_global` 分支、`pointer_up` 的 gesture 链加 `drag_2dend_global`。
 - **命中链真 bug（用户「鼠标无法取色」）**：`dispatch_press_down` 靠 `nearest_click_idx`（沿祖先链**只认 `on_click`**）判定命中，找不到即 `hit=false` 提前返回，`on_press` 永不执行。ColorPicker 的 SV/hue 节点只设了 `on_press` 漏了 `on_click` → 取色静默失效。修复：给两节点各补空 `on_click`（取色已在按下瞬间完成）。**引擎级约定：任何用 `on_press` 做按下手势的控件必须成对配 `on_click` 放行命中链**（Slider/Splitter 早已如此）。
 - story 页分发坑（勿把行号当页下标）：`PAGES` 下标 0..102，badge 显示 1-based；ColorPicker 真实页下标 = 75（非源码行号 127），分发 `36 => d_color(), 75 => d_color_picker()`。
 - 验证：`cargo build --example story` 通过；`cargo test -p compose -p compose-material --tests` 全绿（无回归）；实跑截图确认侧栏色带间隔与滚动条贴右缘正常。GUI 鼠标注入本机不可用，ColorPicker 交互以逻辑约定 + 无头断言为准。
@@ -279,7 +279,7 @@
 - `gesture.rs` — 统一 `PointerEvent{type,x,y,dx,dy,time_ns}` + `PointerInput` 组合函数（按 NodeId 注册 handler，沿祖先链派发）+ `detect_tap_gestures`（tap/double/long，8px slop）+ `detect_drag_gestures`（touch slop）；`dispatch_press_down/up` 派发 Press/Release，新增 `dispatch_pointer_move`。
 - `semantics.rs` — 类型化 `SemanticsPropertyKey<T>` + 标准属性 + `Role`/`SemanticsAction` + `SemanticsConfig` + arena `SemanticsNode`/`SemanticsTree`（查询/命中/焦点/perform/JSON）+ `build_tree`（显式 > 派生 > DrawCmd::Text，merge/clear/hidden）；`Modifier::{semantics, content_description, test_tag, role, merge_descendants, clear_and_set_semantics, hide_from_accessibility}`。**坑**：`build_tree` 必须写入线程局部 TREE 供 `with_tree` 读；`node_absolute_bounds` 与 `with_rt_pub` 不能嵌套（RefCell 重入）。
 - `subcompose.rs` — measure 期请求队列 + `MeasureCtx::subcompose(slot, content)`；`perform_layout` 改两趟（measure 收集 → 无借用期 `subcompose_scope` keyed 组合 → 重测反馈），上限 8 轮。`runtime::subcompose_scope` 临时压入父 scope/node 栈复用 `emit_keyed_scope`。
-- Effects 完善：`TaskSlot.owner` + 作用域销毁取消协程（`spawn_task` 需在借用外取 owner，否则嵌套借 panic）；真正 `SideEffect`（post-recompose 队列，`recompose_pending` 每批后 + `set_content` 末尾 drain）；`rememberUpdatedState` / `snapshotFlow`（derivedStateOf 复用）/ `producedState`。
+- Effects 完善：`TaskSlot.owner` + 作用域销毁取消协程（`spawn_task` 需在借用外取 owner，否则嵌套借 panic）；真正 `SideEffect`（post-recompose 队列，`recompose_pending` 每批后 + `set_content` 末尾 drain）；`remember_updated_state` / `snapshot_flow`（derived_state_of 复用）/ `produced_state`。
 - GraphicsLayer：`DrawCmd::{SaveLayer, Transform, Restore}` + Hash 22/23/24 + `is_clip` 归状态栈（不进静态块）+ `Modifier::{graphics_layer, alpha, rotate, scale}` + valo `save_layer` 映射（Transform 暂降级 no-op，valo 0.13 无 builder 级变换）。
 
 ## compose-material 新模块
@@ -289,13 +289,13 @@
 - Docking：拖拽入口收窄到 tab / tab 条同一行，移除面板内容区 `on_press`（内容拖动不再触发 DnD 提示）。
 
 ## 平台 / 构建 / 网络
-- Android：入口下沉引擎层 `compose::platform::android::android_main` + 应用层 `compose_create_app_root` 注入，最终 `.so` 由 examples `story_android` cdylib 链接（对齐 cui `cui_core`/`examples` 分层）；Manifest 须 `android:hasCode="false"` + .so STORED 16KB 对齐；字体扫 `/system/fonts`（Roboto/DroidSansFallback）。
+- Android：入口下沉引擎层 `compose::platform::android::android_main` + 应用层 `compose_create_app_root` 注入，最终 `.so` 由 examples `story_android` cdylib 链接（对齐 cui `cui_core`/`examples` 分层）；Manifest 须 `android:has_code="false"` + .so STORED 16KB 对齐；字体扫 `/system/fonts`（Roboto/DroidSansFallback）。
 - `platform/services/network.rs`：`TcpStream` HTTP/1.1（http:// GET/POST），移动端经 channel；Android Manifest 加 INTERNET 权限。
 - wasm32 `Instant` 用 `web_time` cfg 别名（winit `ControlFlow::WaitUntil` 类型匹配）。
 - 构建脚本：`build_cross.sh` / `build_web.sh` / `build_android.sh` / `build_apk.sh` 全部从已删除的 gallery 改 story。
 
 ## story 演示（现 112 页 / 8 分组）
-- 新增 `pages/compose_alignment.rs` 8 页：SlotTable / Applier / Snapshot / Effects / Modifier.Node & GraphicsLayer / Subcompose & Semantics / pointerInput 手势 / AnimatedTransition。
+- 新增 `pages/compose_alignment.rs` 8 页：SlotTable / Applier / Snapshot / Effects / Modifier.Node & GraphicsLayer / Subcompose & Semantics / pointer_input 手势 / AnimatedTransition。
 - `PAGES` + `GROUPS`（Compose 对齐 104..112）+ 探针 `compose_alignment_pages_render_without_panic` 逐页渲染。
 - **坑**：Effects 页的 SideEffect 不能写会触发自身重组的 state（无限循环）→ 用 `Rc<Cell>` 计数（示例层允许 Rc）。
 
@@ -329,7 +329,7 @@
 ## 2026-11-24 修复 release story 找不到 libavformat.so.63
 - 现象：直接运行 `target/release/examples/story` 报 `libavformat.so.63: cannot open shared object file`；debug 单测正常。
 - 根因：`compose-material/build.rs` 的 `cargo:rustc-link-arg=-Wl,-rpath,...` **不会跨包传播**到 `examples` 包的 example 目标；`cargo check` 不链接所以此前未暴露。release 二进制只有 `NEEDED libav*.so`，没有 `RPATH/RUNPATH`。
-- 修复：新增 `examples/build.rs`，按 `FFMPEG_DIR` / `VCPKG_INSTALLED_DIR` / `VCPKG_ROOT/installed/*` / pkg-config 探测含 `libavformat.so*` 的目录，对该包目标发 `cargo:rustc-link-arg=-Wl,-rpath,<dir>`；Linux 额外加 `--disable-new-dtags` 生成 `DT_RPATH`（间接依赖也覆盖），macOS 跳过该开关；非 linux/macos 直接返回，不影响 wasm/android。
+- 修复：新增 `examples/build.rs`，按 `FFMPEG_DIR` / `VCPKG_INSTALLED_DIR` / `VCPKG_ROOT/installed/*` / pkg-config 探测含 `libavformat.so*` 的目录，对该包目标发 `cargo:rustc-link-arg=-Wl,-rpath,<dir>`；Linux 额外加 `--disable-new-dtags` 生成 `DT_RPATH`（间接依赖也覆盖），mac_os 跳过该开关；非 linux/macos 直接返回，不影响 wasm/android。
 - 验证：`cargo build --release --example story -p examples` 后 `readelf -d` 显示 `RPATH [/tools/dev-cache/vcpkg/installed/x64-linux-dynamic/lib]`，`ldd` 全部解析到该目录，启动无加载错误。
 
 ## 2026-11-24 修复 VideoProgress measure 期 RefCell 重入
@@ -354,7 +354,7 @@
 
 ## 2026-11-24 修复点击按钮后文本要移开鼠标才刷新
 - 现象：SlotTable 演示页点「追加 slot」，上方统计文字不动；鼠标离开按钮后才更新。
-- 根因：演示把表放在 `Rc<RefCell>`，另设 `rev = mutableStateOf(0u32)`，按钮里 `add_r.update(...)`；但**组合期没有任何作用域读 rev**。Compose 定向重组只会失效「读到该 state 的作用域」，无读者 ⇒ 不重组。宿主在 mouse-up 时虽 `request_redraw()`，但该帧无 pending 重组，Text 闭包仍是旧字符串；鼠标移动改变 hover 状态后才顺带重组刷新。
+- 根因：演示把表放在 `Rc<RefCell>`，另设 `rev = mutable_state_of(0u32)`，按钮里 `add_r.update(...)`；但**组合期没有任何作用域读 rev**。Compose 定向重组只会失效「读到该 state 的作用域」，无读者 ⇒ 不重组。宿主在 mouse-up 时虽 `request_redraw()`，但该帧无 pending 重组，Text 闭包仍是旧字符串；鼠标移动改变 hover 状态后才顺带重组刷新。
 - 修复：在读取表格数据的 Column 作用域里 `let _ = r.get();` 注册依赖。按钮 `update` 立即失效该作用域并重组。
 - 回归：`examples/story` 新增 `slot_table_button_click_recomposes_without_pointer_move`：找到「追加 slot」文字坐标→`click`→`recomp`（**不调用 pointer_move**）→断言统计文本变化。临时删掉修复行后该测试确实失败（`left == right`），恢复后通过。
 - **通用规则**：演示里用 `Rc<Cell/RefCell>` 做非响应式探针时，必须配一个**在组合期被 `.get()` 读取**的 rev state，否则写它不会重组；`let _ = r;` 只是移动句柄，不算读取。已审计其余 compose-alignment 页均有对应 `.get()`。
@@ -367,7 +367,7 @@
 ## 实现
 - 新建 CMake 工程 `cpp/CMakeLists.txt`（C++20，静态库 `compose_runtime` + `compose_tests`）；头文件在 `cpp/compose/include/compose/*.h`，实现在 `cpp/compose/src/*.cpp`（slot_table/state/applier/coroutine/composer），测试 `cpp/examples`。模板/内联留在头文件，非模板实现全部迁到 src。
 - `slot_table.h`：gap buffer（逻辑→物理映射必须走 `gap_end_`，删除圈回 gap、插入复用）。
-- `state.h`：`State/MutableState`、`mutableStateOf`、读注册依赖、写变化才失效、`Snapshot` 隔离写 + `apply()`。
+- `state.h`：`State/MutableState`、`mutable_state_of`、读注册依赖、写变化才失效、`Snapshot` 隔离写 + `apply()`。
 - `applier.h`：`Applier/ArenaApplier` + 线程局部 `current_applier` + 祖先链 `dispatch_click`；后续已去掉 `NodeArena`，改为 `LayoutNode` 对象树 + `cui::SharedPtr`。
 - `composer.h`：`Scope/SlotTable slot_cursor/Recomposer`、`Composition`、`remember`、`LaunchedEffect(key, factory)`。
 - `coroutine.h`：`Task` promise_type（初始挂起，由 `EffectScope::add` 设置归属后恢复）、单线程虚拟时钟 `Scheduler`、`Delay/NextFrame`、`EffectScope::cancel()` 通过 `await_resume` 抛 `Cancelled` 收敛。
@@ -381,12 +381,12 @@
 ## 2026-11-24 续：Skia + X11 可用界面 + 严格对齐布局
 - 用户补充：底层实现可参考 `/work/study/cui`，架构严格对齐 Jetpack Compose。
 - **Skia 来源修正**：本机 Skia 在 `/tools/dev-cache/vcpkg/installed/x64-linux-dynamic`（不是 /work/study/vcpkg）；CMake 从 `$VCPKG_ROOT/installed/x64-linux-dynamic` 追加 `CMAKE_PREFIX_PATH`，`find_package(unofficial-skia CONFIG)` + `unofficial::skia::skia`。
-- 新增 `cpp/skia_app/`：`X11Window`（XCB 建窗/事件/WM_DELETE/`xcb_put_image` blit，参考 cui `x11_window.cpp` + `app_window.cpp`）、`SkiaSurface`（`SkSurfaces::Raster(N32Premul)` + `peekPixels`）、`ComposePainter`（fontconfig + `SkFontMgr_New_FontConfig`，参考 cui `Painter`）、`demo/main.cpp`。
+- 新增 `cpp/skia_app/`：`X11Window`（XCB 建窗/事件/WM_DELETE/`xcb_put_image` blit，参考 cui `x11_window.cpp` + `app_window.cpp`）、`SkiaSurface`（`SkSurfaces::Raster(N32Premul)` + `peek_pixels`）、`ComposePainter`（fontconfig + `SkFontMgr_New_FontConfig`，参考 cui `Painter`）、`demo/main.cpp`。
 - **运行坑**：vcpkg `libskia.so` 把 webp/jpeg/png/harfbuzz/icu/freetype/z 留作外部符号；须 `find_library` 后用 `-Wl,--no-as-needed ... -Wl,--as-needed` 保活，否则运行报 `undefined symbol: WebPPictureImportRGBX` / `jpeg_resync_to_restart`。RPATH 指向 vcpkg lib 目录。
 - **协程坑**：`LaunchedEffect` 的 factory 若用 `[&]` 捕获状态，临时 lambda 销毁后引用悬空（gdb: `State<int>::read_unregistered(this=0x0)`）；改为 `[tick]() mutable` 按值捕获可 Clone 的状态句柄。
 - 架构对齐：新增 `compose/include/compose/layout.h` + `src/layout.cpp`：`Constraints`（loose/tight/constrain）、`MeasurePolicy`、`Placeable`、`MeasureResult`、两阶段 `measure_node`、`set_text_measurer`（渲染层注入字体度量）。`Node` 增加 `layout_data`。`Row`/`Column` 策略含 padding；`Composition` 根节点默认 `measure_column`。`ComposePainter` 不再自行布局，改为 `measure_node(root, Constraints)` → 递归收集 `Placeable` → 绘制/命中；hit_test 按布局顺序反向确保 z 序。
 - 测试：新增 `test_constraints_and_measure_policy`；7 项 C++ 测试全过；`compose_skia_demo` 在 `DISPLAY=:0` 下运行 3 秒无崩溃（timeout 124 正常终止）。
-- 后续：控件层拆到 `cpp/compose-material/`（`include/compose_material/widgets.h` + `src/widgets.cpp`，静态库 `compose_material`），新增 `Card/Checkbox/Switch/Slider/TextField` 及 Skia 绘制/点击；`Slider` 用 `onClickPos(local_x, node_width)`。
+- 后续：控件层拆到 `cpp/compose-material/`（`include/compose_material/widgets.h` + `src/widgets.cpp`，静态库 `compose_material`），新增 `Card/Checkbox/Switch/Slider/TextField` 及 Skia 绘制/点击；`Slider` 用 `on_click_pos(local_x, node_width)`。
 - 用户要求去掉 `NodeArena` 与 `std::shared_ptr`：改用 `LayoutNode` 对象树；所有权用 `cui::SharedPtr`（复制到 `cpp/compose/include/compose/shared_ptr.h`，非原子计数，单线程），父链用裸指针（树所有权自上而下）；`Scope/EffectScope` 也用 `cui::SharedPtr`，状态读者与 Recomposer dirty 用裸 `Scope*`；`cui::make_shared` 替代 `std::make_shared`。外部 include 路径依赖已移除。全量编译/7 项测试/Skia 演示均通过。
 - 边界：`Modifier.Node` 尚未进入 measure/draw 链；Subcompose/Semantics/手势/动画未移植；Skia 层未接 cui 完整 RenderObject/PipelineOwner。
 
@@ -396,8 +396,8 @@
 - C++ 新增 `cpp/examples/story/`：`include/story/pages.h`（PageInfo/IconName/constexpr page()/PAGES/GROUPS + 99 个 builder 声明）、`src/pages.cpp`（113 项注册表逐项对齐 Rust 的 name/icon/blurb/builder，含复用 builder）、`src/shell.cpp`（StoryApp：上一页/下一页/上一组/下一组 + 页头 + build_page_body）、`src/pages_{demos,basics,data,layout,navigation,feedback,advanced,alignment,video}.cpp`、`runner/main.cpp`、`tests/story_test.cpp`。
 - **翻页关键决策**：点击回调 `request_page()` 只登记 pending，不立即改树（否则 `dispatch_click` 的 take-put 会对已销毁节点写回 → UAF）；主循环在事件处理后 `StoryApp::rebuild()` → `Composition::set_content()` 新建 Scope/SlotTable，等价 Rust `emit_keyed_scope(idx)` 的 key 隔离。`set_content` 末尾 `Recomposer::clear()` 清掉旧 Scope* dirty。页内状态用 `remember` 创建，每页重建时自然获得全新槽位。
 - **Modifier 补齐**：`modifier.h` 原 `then()` 只接 `std::function<void(Visual&)>`，无法组合两条链；新增 `then(Modifier)` 重载（`make_move_iterator` 拼接 elements_），使 `padding().then(background())` 可用。否则 `background`/`size` 只能单独用。
-- **测试坑**：`story_test.cpp` 第 3 项先用 `find_node(nav.root(),"下一页")` 找到按钮 → `dispatch_click` → 断言 pending=1/page=0 → `rebuild()` → 断言 page=1 与正文含 "Chat"；第 4 项在 Reactive 页点 `+1` → `recompose()` → 断言 `count = 1`；第 5 项在 pointerInput 页点「点击区域」→ 断言点击次数=1。逐页渲染探针遍历全部 113 页。
-- C++ 控件层只有 9 种基础控件，未覆盖的 Rust 页统一用 `detail::placeholder(title, detail)` 明确标注（不用空壳冒充完整实现）；已落地约 28 个可交互页，覆盖 Reactive/Async/CrossFade/Buttons/Toggles/Slider/TextField/Cards/List/Table/Color/Row-Column/Modifier/SizedBox/Tabs/Stepper/Pagination/Rating/Settings/SlotTable/Snapshot/Effects/pointerInput 等。
+- **测试坑**：`story_test.cpp` 第 3 项先用 `find_node(nav.root(),"下一页")` 找到按钮 → `dispatch_click` → 断言 pending=1/page=0 → `rebuild()` → 断言 page=1 与正文含 "Chat"；第 4 项在 Reactive 页点 `+1` → `recompose()` → 断言 `count = 1`；第 5 项在 pointer_input 页点「点击区域」→ 断言点击次数=1。逐页渲染探针遍历全部 113 页。
+- C++ 控件层只有 9 种基础控件，未覆盖的 Rust 页统一用 `detail::placeholder(title, detail)` 明确标注（不用空壳冒充完整实现）；已落地约 28 个可交互页，覆盖 Reactive/Async/CrossFade/Buttons/Toggles/Slider/TextField/Cards/List/Table/Color/Row-Column/Modifier/SizedBox/Tabs/Stepper/Pagination/Rating/Settings/SlotTable/Snapshot/Effects/pointer_input 等。
 - CMake 新增 `compose_story` 静态库 + `story_tests` + `compose_story_runner`；Skia 第三方库保活/RPATH 逻辑抽成 `foreach(skia_exe compose_skia_demo compose_story_runner)` 共用。`ctest` 2/2 通过；`compose_story_runner` 在 `DISPLAY=:0` 下 `timeout 4` 返回 124（正常存活无崩溃）。
 - 文档：`cpp/README.md` 新增 Story 章节与运行命令，根 `README.md` 的 cpp 条目同步。
 
@@ -405,16 +405,16 @@
 - 用户要求「继续实现各种控件」。先读 `cpp/skia_app/src/compose_painter.cpp`：原 `paint_node` 按 `WidgetData::Kind` 硬编码 switch（Text/Button/Card/Checkbox/Switch/Slider/TextField），新增一种控件就要同时改 Kind 枚举与 switch。Rust 侧真源是 `DrawCmd`（定义在 `crates/compose/src/layout.rs:1833`，18 个变体，弧线靠采样路径），故 C++ 对齐为平台无关 `DrawOp`。
 - 新增 `cpp/compose/include/compose/draw.h`：`DrawOp { Rect, RoundRect, Circle, Line, Arc, Text }` + 工厂函数；`fill_width`/`fill_height`/`width_ratio` 解决「Divider 撑满父宽」「进度条按比例宽」。核心不依赖 Skia。
 - `WidgetData`/`WidgetConfig` 增加 `preferred_width/height` 与 `ops`；`measure_leaf` 优先用显式尺寸（否则回退文本测量）；新增 `Kind::Custom`。`ComposePainter::draw_ops()` 解释执行原语（相对节点矩形坐标 + 可选字号）。
-- **Skia 坑**：本机 vcpkg Skia 的 `SkPath` 已移除 `moveTo/lineTo`（迁到 `SkPathBuilder`）；直接用折线 `drawLine` 采样画弧，避免路径 API 版本差异。`PieChart` 是粗描边环扇（非实心扇形），已在 README 记录。
+- **Skia 坑**：本机 vcpkg Skia 的 `SkPath` 已移除 `move_to/line_to`（迁到 `SkPathBuilder`）；直接用折线 `draw_line` 采样画弧，避免路径 API 版本差异。`PieChart` 是粗描边环扇（非实心扇形），已在 README 记录。
 - 新增 `compose_material/widgets_extra.{h,cpp}` 共 18 个控件：Divider/Badge/Avatar/Kbd/Bubble/Skeleton/Chip/Radio/Link/Tab/RatingBar/LinearProgress/CircularProgress/Spinner/BarChart/LineChart/PieChart/EmptyState；`material.h` 统一入口包含它们，`CMakeLists` 把 `widgets_extra.cpp` 加进 `compose_material`。
 - Story 对应页由 `placeholder` 换成真实控件：Icon/AvatarGroup/Kbd/Link/ContextMenu/MenuBar/Toggles(+Radio)/Value Input(+LinearProgress+Spinner)/Chips/Bubble/Chart/Tabs/Breadcrumb/Toolbar/Rating/EmptyState/ProgressCircle/Skeleton。Spinner 页（与 Value Input 共用 builder）用 `LaunchedEffect + Delay{60}` 推进相位。
 - 测试：`story_test.cpp` 新增 Chip 点击两次（选择/取消）、RatingBar `dispatch_click_at` 按位置评分、Chart/Spinner 的 ops 非空断言。`ctest` 2/2 通过；`compose_story_runner` 在页 11/30/39/75/85/87/71 各跑 2 秒均返回 124（存活无崩溃）。
 - 文档：`cpp/README.md` 已实现表补 DrawOp/扩展控件行，更新 Story 页面清单与对齐边界。
 
 ## 2026-11-24 续：CMakePresets.json + vcpkg.json 集成
-- 用户要求「集成 CMakePresets.json vcpkg.json」。发现 `cpp/` 下已有两文件，但内容是从 cui 抄来的（`name=cui`、`CUI_LIBRARY_TYPE`/`CUI_SANITIZE`/`CUI_BUILD_TESTS` 等变量在本工程完全无效，还带 iOS/wasm overlay ports），属于未适配的历史残留，直接重写。
+- 用户要求「集成 CMakePresets.json vcpkg.json」。发现 `cpp/` 下已有两文件，但内容是从 cui 抄来的（`name=cui`、`CUI_LIBRARY_TYPE`/`CUI_SANITIZE`/`CUI_BUILD_TESTS` 等变量在本工程完全无效，还带 i_os/wasm overlay ports），属于未适配的历史残留，直接重写。
 - `cpp/vcpkg.json` 改为 `name=compose-cpp`，依赖按平台收敛：Linux 才装 `skia` / `libxcb` / `fontconfig`。Skia 默认 feature 在 Linux 已含 fontconfig/freetype/harfbuzz/icu/jpeg/png/webp，不再像 cui 那样额外加 vulkan/graphite（本机 port 元数据确认过）。
-- `cpp/CMakePresets.json` version 6：`base`(Ninja, binaryDir=`build-${presetName}`) → `vcpkg-linux/windows/macos` 隐藏基类（注入 `CMAKE_TOOLCHAIN_FILE=$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`、`VCPKG_TARGET_TRIPLET`、`VCPKG_INSTALLED_DIR=$env{VCPKG_ROOT}/installed`、`VCPKG_MANIFEST_INSTALL=OFF`）→ 各平台 debug/release；另有 `x64-linux-asan`（真加 `-fsanitize=address,undefined`，替换原来无效的 `CUI_SANITIZE`）与 `x64-linux-manifest`（`VCPKG_MANIFEST_INSTALL=ON`，安装到 build 目录）。build/test preset 一一对应。
+- `cpp/CMakePresets.json` version 6：`base`(Ninja, binary_dir=`build-${preset_name}`) → `vcpkg-linux/windows/macos` 隐藏基类（注入 `CMAKE_TOOLCHAIN_FILE=$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`、`VCPKG_TARGET_TRIPLET`、`VCPKG_INSTALLED_DIR=$env{VCPKG_ROOT}/installed`、`VCPKG_MANIFEST_INSTALL=OFF`）→ 各平台 debug/release；另有 `x64-linux-asan`（真加 `-fsanitize=address,undefined`，替换原来无效的 `CUI_SANITIZE`）与 `x64-linux-manifest`（`VCPKG_MANIFEST_INSTALL=ON`，安装到 build 目录）。build/test preset 一一对应。
 - `cpp/CMakeLists.txt` 去掉硬编码 `$VCPKG_ROOT/installed/x64-linux-dynamic`：计算 `COMPOSE_VCPKG_LIB_DIR`（优先 `VCPKG_INSTALLED_DIR/${VCPKG_TARGET_TRIPLET}/lib`，再 `$VCPKG_ROOT/installed/...`），用于 Skia 第三方库 `find_library` 与 BUILD_RPATH；未用 toolchain 时才把其父目录加进 `CMAKE_PREFIX_PATH`。无 preset 老命令仍可用。
 - **关键取舍**：默认 preset 用 `VCPKG_MANIFEST_INSTALL=OFF` 复用本机已装 Skia（避免 manifest install 重新下载/现编几十分钟）；`x64-linux-manifest` 留给全新机器。
 - 验证：`cmake --list-presets` 识别 4 个 Linux configure preset；`cmake --preset x64-linux-release` 成功且 `compose_skia_demo / compose_story_runner: enabled`；`cmake --build --preset x64-linux-release -j4` + `ctest --preset` 2/2 通过；`build-x64-linux-release/compose_story_runner` 跑 3 秒返回 124（存活无崩溃，RPATH 正确）；老 `cmake -S cpp -B cpp/build` 仍能配置。
@@ -429,10 +429,10 @@
 
 ## 2026-11-24 续：platform 层 + 取消独立 compose_skia
 - 用户要求「实现各个平台 /work/study/cui/cui_core/include/cui/platform」。调研确认 cui 的真实结构是 `PlatformEvent → PlatformWindow → Application/AppWindow + services/*`，没有 `platform.h`；工厂是编译期宏选择后端，服务通道是运行时注入。
-- C++ 新增 `cpp/compose/include/compose/platform/`：`event.h`（PlatformEvent/EventType/KeyCode/滚轮 56px 单位）、`platform_window.h`（纯虚核心 + IME/剪贴板/自呈现默认虚接口 + NativeHandles void* 聚合）、`platform_factory.h`（`createPlatformWindow()` 按宏选后端，Wayland 默认不接入）、`platform_info.h`，以及 `services/{method_channel,event_channel,app_lifecycle,file_dialog}.h`。
-- 实现 `cpp/compose/src/platform/`：`x11_window.cpp`（完整 XCB：事件翻译/键盘映射用 `xcb_get_keyboard_mapping` 免额外依赖/剪贴板进程内/presentPixels=xcb_put_image/合成 invalidate+wake 事件）；`win32_window.cpp`（WndProc/GDI StretchDIBits/系统剪贴板/DPI）；`cocoa_window.mm`（NSWindow+NSView/CALayer）；`android_window.cpp`（ANativeWindow_lock 整帧上屏 + AInputEvent）；`ios_window.mm`、`ohos_window.cpp`、`web_window.cpp`（宿主驱动队列 + 各自 presentPixels 契约）、`wayland_window.cpp`（接口骨架）。services 实现 4 个 cpp，Linux 文件对话框走 zenity→kdialog，其余可注入 backend。
+- C++ 新增 `cpp/compose/include/compose/platform/`：`event.h`（PlatformEvent/EventType/KeyCode/滚轮 56px 单位）、`platform_window.h`（纯虚核心 + IME/剪贴板/自呈现默认虚接口 + NativeHandles void* 聚合）、`platform_factory.h`（`create_platform_window()` 按宏选后端，Wayland 默认不接入）、`platform_info.h`，以及 `services/{method_channel,event_channel,app_lifecycle,file_dialog}.h`。
+- 实现 `cpp/compose/src/platform/`：`x11_window.cpp`（完整 XCB：事件翻译/键盘映射用 `xcb_get_keyboard_mapping` 免额外依赖/剪贴板进程内/present_pixels=xcb_put_image/合成 invalidate+wake 事件）；`win32_window.cpp`（WndProc/GDI StretchDIBits/系统剪贴板/DPI）；`cocoa_window.mm`（NSWindow+NSView/CALayer）；`android_window.cpp`（ANativeWindow_lock 整帧上屏 + AInputEvent）；`ios_window.mm`、`ohos_window.cpp`、`web_window.cpp`（宿主驱动队列 + 各自 present_pixels 契约）、`wayland_window.cpp`（接口骨架）。services 实现 4 个 cpp，Linux 文件对话框走 zenity→kdialog，其余可注入 backend。
 - **用户中途纠正「无需独立 compose_skia，只作为 compose 库一部分」**：撤销此前保留独立库的决定。CMake 重排：`compose_runtime` 现在包含 core + services + 当前平台后端 + `skia_app/{skia_surface,compose_painter}.cpp`，`compose_material` 仍独立（PRIVATE include 供 painter 使用），彻底删除 `compose_skia` target 与可执行同名混淆——GUI demo 改名为 `compose_demo`。找不到 Skia/fontconfig/平台后端时 `COMPOSE_GUI_AVAILABLE=FALSE`，只构建库与测试。
-- 删除旧 `compose/include/compose/skia_app/x11_window.h` 与 `compose/src/skia_app/x11_window.cpp`；两个示例改用 `createPlatformWindow()` + `PlatformEvent` + `window->presentPixels(...)`，不再直接 include XCB。
+- 删除旧 `compose/include/compose/skia_app/x11_window.h` 与 `compose/src/skia_app/x11_window.cpp`；两个示例改用 `create_platform_window()` + `PlatformEvent` + `window->present_pixels(...)`，不再直接 include XCB。
 - 新增 `tests/platform_test.cpp`（工厂非空、事件默认、Method/EventChannel 回环、生命周期观察者、文件对话框注入），ctest 从 2 项变 3 项。
 - **坑**：web_window.cpp 的 JS 桥接 extern "C" 不能访问匿名namespace 单例，改为命名空间的 `web_singleton()`；sed 批量替换曾把函数名误改成 `web_web_singleton`，已修正。`file_dialog.cpp` 用 `unique_ptr<FILE, decltype(&pclose)>` 触发 `-Wignored-attributes`，改成自定义 `PipeCloser` deleter。
 - 验证：`cmake --preset x64-linux-release` 显示 `GUI targets: enabled (platform=linux, Skia/XCB/fontconfig)`；39 个构建目标全过；`ctest --preset` 3/3 通过；`compose_demo` 与 `compose_story_runner` 各跑 2 秒返回 124（存活无崩溃）。
@@ -440,7 +440,7 @@
 
 ## 2026-11-25 续：cpp 液态玻璃观感修正（壁纸配色 / 同心环 / 裁切）
 - 用户反馈「液态玻璃背景不好看」。**根因不在玻璃渲染**（`ComposePainter::paint_glass` 用 `SkImageFilters::Blur` 做真 backdrop blur 是对的），而在它背后那层：cpp `ColorScheme::light()` 的 secondary=0x625B71 / tertiary=0x7D5260 是 M3 低饱和灰调，被 Rust 版壁纸直接拿来铺底 ⇒ 模糊出来是一团灰紫雾，看不出任何色彩层次。
-- 改法（`cpp/examples/story/src/shell.cpp::glass_wallpaper` + Rust 同源）：①固定高饱和桌面色板（紫罗兰 0x5B4BFF / 品红 0xFF4FA3 / 天青 0x18C2FF / 薄荷 0x2BE3A6），各自与 `cs.primary` 混 0.22 ⇒ 换 Ocean/Forest/Rose 色板时壁纸仍跟着变调；②每枚光斑由单个大实心圆改 `kGlassBlobRINGS = 12` 层**同心环**近似径向衰减（第 i 层增量 `a = (want − acc)/(1 − acc)`，`want = peak·(1 − smoothstep(f))` ⇒ 中心累计 α 恰等于峰值、边缘平滑归零），消掉 dock 缝隙里露出的硬边圆弧；③暗色主题 `gain 1.35` + 混白 0.28 提亮（玻璃 tint 本身 40% 深灰，壁纸再暗就糊成墨）；④`glass_spec()` tint 减淡一档（暗 0.50→0.40、浅 0.40→0.34），毛玻璃要「看得到背景」才像玻璃。
+- 改法（`cpp/examples/story/src/shell.cpp::glass_wallpaper` + Rust 同源）：①固定高饱和桌面色板（紫罗兰 0x5B4BFF / 品红 0xFF4FA3 / 天青 0x18C2FF / 薄荷 0x2BE3A6），各自与 `cs.primary` 混 0.22 ⇒ 换 Ocean/Forest/Rose 色板时壁纸仍跟着变调；②每枚光斑由单个大实心圆改 `k_glass_blob_rings = 12` 层**同心环**近似径向衰减（第 i 层增量 `a = (want − acc)/(1 − acc)`，`want = peak·(1 − smoothstep(f))` ⇒ 中心累计 α 恰等于峰值、边缘平滑归零），消掉 dock 缝隙里露出的硬边圆弧；③暗色主题 `gain 1.35` + 混白 0.28 提亮（玻璃 tint 本身 40% 深灰，壁纸再暗就糊成墨）；④`glass_spec()` tint 减淡一档（暗 0.50→0.40、浅 0.40→0.34），毛玻璃要「看得到背景」才像玻璃。
 - **DrawOp 无渐变无裁切**：本机 vcpkg skia 快照不导出 `SkGradientShader`（cpp/README 已记录），Rust `DrawCmd` 也只有线性渐变 ⇒ 同心环是与两侧能力等价的唯一柔和衰减手段。裁切则必须绕：cpp `draw_ops` 完全不裁，而光斑半径 `max(w,h)·0.45` 远大于节点矩形，沿窗口四周 8px 留白画出一圈「彩色画框」；`paint_node` 的 `scrollable` 只 clip **孩子**（在自身 ops 之后），故 cpp 用「`Kind::Box + scrollable=true` 裁切壳包 Custom 绘制片」两层。Rust 有真通道 `Modifier::clip()` → `DrawCmd::ClipPush` → valo `clip_rrect`，直接在 Canvas 上加 `.clip(0.0)` 即可。
 - 壁纸节点数仍恒定（关态 draw_fn 返回空 ops），不破坏 cpp 单 root scope 的「节点数恒定才能 bump 增量重组」不变式。
 - 验证回路：`build-x64-linux-debug/zz_glass.cpp` 离屏出 4 张 PNG（明/暗 × 开/关）真目视。**坑**：cpp `SetLiquidGlass` 只改裸 bool、不置脏任何作用域（Rust 走 MutableState），构造 StoryApp 后单独 `recompose()` 是空转，必须 `app.do_menu_action(2, 5|6)` 经 `bump()` 才会重跑 `emit_shell` 重读材质。
@@ -448,17 +448,17 @@
 - 验证：`ctest --preset x64-linux-debug` 3/3 全绿（compose_tests / platform_tests / story_tests）；`cargo test -p compose -p compose-material --tests` rc=0 全绿；`cargo check --workspace --tests` 仅历史告警。GUI 最终观感待用户在 CLion 目视验收。
 
 ## 2026-11-25 续：cpp 键盘焦点路由（List 页选中后方向键误切侧栏）
-- 用户报 bug：「List 页面，选中 List item，然后上下箭头，无法在 list item 间切换，却是在 sidebar 上切换」。三层根因：① **cpp 引擎根本没有键盘通道**（`LayoutNode` 无 onKey、无焦点跟踪、无 `dispatch_key`）；② material 的 `ListItems` / story 的 `page_list()` 是无焦点容器（Rust 侧 `List/ListView/GridView/TreeView/Sidebar` 全走 `focusable_full`）；③ story 用 app 级裸 bool `sidebar_focus_` 门控 `handle_key`，只有点侧栏条目才置真 ⇒ 点页面内容后方向键永远在切侧栏。
-- 引擎层（`compose/{applier.h,applier.cpp}`）：`LayoutNode` 加 `onKey` + `focusToken`，并继承 `EnableSharedFromThis`（焦点表要持弱引用）。焦点身份 = **uint64 token** 而非节点指针：thread_local `vector<FocusEntry{token, WeakPtr<LayoutNode>}>`，`register_focusable` 登记时顺带 `erase_if(expired)` 剪枝；聚焦 token 存**响应式** `MutableState<uint64_t>`（`focused_token()` 用 `get()` 注册读者 ⇒ 聚焦环自动定向重组，宿主不再需要 bool + rebuild_shell）。8 个 API：`next_focus_token/register_focusable/focused_token/is_focused/set_focus/focus_node/clear_focus/dispatch_key`。`dispatch_click` 改为 Rust 的**两条独立链各走到底**（先整链找最近 onKey 祖先定焦点，再整链找 onClick 消费），且**先定焦点再执行处理器**；点不到任何 onKey 容器时 `clear_focus()`（与 Rust 一致，故点普通内容后方向键确实不响应）。
-- material 层：`WidgetConfig` 末尾追加 `onKey/focusToken`（位置式聚合初始化，新字段只能进尾部）；`create_widget` 接线；新增三个 helper `attach_key_nav(node,on_key,token)` / `nav_index(key,cur,len)` / `list_nav_on_key(sel,len,key)`，逐项对齐 Rust `mod.rs:140`（len==0→0；Up −1 saturating / Down +1 clamp / PageUp·Down ±8 / Home 0 / End last；`list_nav_on_key` 用 `read_unregistered` 取活值再 `set`，连按不丢步）。接入点：`ListItems`、`TreeView`、`GridView`（二维）、`Sidebar`（`SidebarSpec` 加 `on_key + focus_token`）。**未接** `LazyColumn`（Rust 侧同样不走 focusable_full）。
+- 用户报 bug：「List 页面，选中 List item，然后上下箭头，无法在 list item 间切换，却是在 sidebar 上切换」。三层根因：① **cpp 引擎根本没有键盘通道**（`LayoutNode` 无 on_key、无焦点跟踪、无 `dispatch_key`）；② material 的 `ListItems` / story 的 `page_list()` 是无焦点容器（Rust 侧 `List/ListView/GridView/TreeView/Sidebar` 全走 `focusable_full`）；③ story 用 app 级裸 bool `sidebar_focus_` 门控 `handle_key`，只有点侧栏条目才置真 ⇒ 点页面内容后方向键永远在切侧栏。
+- 引擎层（`compose/{applier.h,applier.cpp}`）：`LayoutNode` 加 `on_key` + `focus_token`，并继承 `EnableSharedFromThis`（焦点表要持弱引用）。焦点身份 = **uint64 token** 而非节点指针：thread_local `vector<FocusEntry{token, WeakPtr<LayoutNode>}>`，`register_focusable` 登记时顺带 `erase_if(expired)` 剪枝；聚焦 token 存**响应式** `MutableState<uint64_t>`（`focused_token()` 用 `get()` 注册读者 ⇒ 聚焦环自动定向重组，宿主不再需要 bool + rebuild_shell）。8 个 API：`next_focus_token/register_focusable/focused_token/is_focused/set_focus/focus_node/clear_focus/dispatch_key`。`dispatch_click` 改为 Rust 的**两条独立链各走到底**（先整链找最近 on_key 祖先定焦点，再整链找 on_click 消费），且**先定焦点再执行处理器**；点不到任何 on_key 容器时 `clear_focus()`（与 Rust 一致，故点普通内容后方向键确实不响应）。
+- material 层：`WidgetConfig` 末尾追加 `on_key/focus_token`（位置式聚合初始化，新字段只能进尾部）；`create_widget` 接线；新增三个 helper `attach_key_nav(node,on_key,token)` / `nav_index(key,cur,len)` / `list_nav_on_key(sel,len,key)`，逐项对齐 Rust `mod.rs:140`（len==0→0；Up −1 saturating / Down +1 clamp / PageUp·Down ±8 / Home 0 / End last；`list_nav_on_key` 用 `read_unregistered` 取活值再 `set`，连按不丢步）。接入点：`ListItems`、`TreeView`、`GridView`（二维）、`Sidebar`（`SidebarSpec` 加 `on_key + focus_token`）。**未接** `LazyColumn`（Rust 侧同样不走 focusable_full）。
 - story 层：删 `sidebar_focus_` bool，改 `std::uint64_t sidebar_token_ = compose::next_focus_token()`（声明必须早于 `dock_/composition_`），`sidebar_focus()` 由 `compose::is_focused(sidebar_token_)` 派生；侧栏是应用骨架，token 由宿主长期持有并每次组合传回 ⇒ **跨 `set_content` 整树换代保焦点**（对齐 Rust「焦点记 owner_scope 而非 NodeId」）；页内列表 token 由节点自分配 ⇒ 换页即失焦（符合预期）。`set_sidebar_focus` 走引擎且**不再 rebuild_shell**；runner 的 KeyDown 兜底由 `app.handle_key(key)` 改 `compose::dispatch_key(key)`。
-- **关键陷阱（勿改回去）**：`create_widget` 在 `config.onKey` 为空时**绝不能清 `node->focusToken`**。「先发射容器、后 `attach_key_nav`」是本工程固定顺序，清身份 ⇒ 每轮组合换一次 token ⇒ 一次重组即失焦。`attach_key_nav` 传空 on_key 同理只解绑、保留身份。
+- **关键陷阱（勿改回去）**：`create_widget` 在 `config.on_key` 为空时**绝不能清 `node->focus_token`**。「先发射容器、后 `attach_key_nav`」是本工程固定顺序，清身份 ⇒ 每轮组合换一次 token ⇒ 一次重组即失焦。`attach_key_nav` 传空 on_key 同理只解绑、保留身份。
 - 验证：`ninja` 39/39 绿；`ctest --preset x64-linux-debug` 3/3 全绿。新增 story 测试 **12b** 三段钉住本次 bug：(a) List 页点行 → `!sidebar_focus()` + `dispatch_key(Down)` 返回真 + 行高亮从「项目文档」移到「稍后处理」且 `page()==31` 不变（高亮判据 = ListItem ops 里 `secondary_container` 填充 RoundRect）；(b) ListView 页用可见文本「选中 = N」逐项验 nav_index 语义（End/Home/PageUp·Down ±8/越界夹取）；(c) 点侧栏条目 → 焦点在侧栏 → `rebuild()` 换代后 `dispatch_key(Down)` 仍切页（token 保焦点）。既有测试 12（`set_sidebar_focus(true)` + `handle_key`）未改仍绿，证明新写法向后兼容。GUI 手感待用户在 CLion 目视验收。
 
 ## 2026-11-25 续：cpp SearchableList 内容越界（卡片须裁切 + 可滚）
-- 用户报 bug：「SearchableList 内容越界了，应在 card 内，card 应可滚动」+ 截图（Spam/Trash/Starred 画到描边框外）。根因：`pages_data.cpp::page_searchable_list()` 用**普通 `Column` + `height(240)`** 装 8×56=448px 行内容 —— painter 只对 `layout.scrollable` 的节点 `save/clipRect/restore`（`render/painter.cpp:349`），普通 Column 的定高只收口容器**自身**输出尺寸（`apply_fixed_size`），孩子照画 ⇒ 越界，且滚轮找不到可滚祖先。Rust 同源是 `VerticalScroll(fill_max_width().height(220).border(1, outline_variant, 12))`，本来就该是滚动容器。
-- 改法（`pages_data.cpp`）：外层 `Column` → **`ScrollColumn`**；发射行数由 `kRows=8` 提到 **`kAll.size()=12`**（否则过滤前 12 项只有 8 项可见、滚到底也看不到后 4 项）；每行外套 **`SizedClip(size_fn, ...)`** 把不匹配行的**自身高度收成 0** ⇒ 内容全长 = 命中行数 × 56，既不留空白行也不产生空白滚动区；视口高取组合期可算的 `min(240, 命中行数 × 56)`（命中 ≤4 行时框刚好包住内容不出条，命中多时 240 视口 + 真溢出，0 命中时自然高 0 —— 描边随 `r.isEmpty()` 一并免绘，见 painter 的「零面积⇒无盒子装饰」）。
-- **两处 C++ 侧硬约束（决定上面这套写法，勿试图绕过）**：① `Modifier::height(0.0f)` 是**空操作** —— `apply_fixed_size` 用 `if (data->visual.height > 0.0f)` 守卫，只有 `size_fn`（判据 `>= 0.0f`，负值才是「沿用自然值」）能表达 0 高；② 单 root Scope 扁平槽位流 ⇒ 发射数量必须恒定，所以不能像 Rust 那样只发射 `hits`。CommandPalette 的「`preferred_height = live ? rowH : 0`」惯用法在本管线**并不真的归零**：`measure_leaf` 在 `preferred_height<=0` 时回落到 `measure_text("")` 的高（painter 测量器恒返 `size*1.55≈26`），故过滤列表要用 `SizedClip`+`size_fn`。
+- 用户报 bug：「SearchableList 内容越界了，应在 card 内，card 应可滚动」+ 截图（Spam/Trash/Starred 画到描边框外）。根因：`pages_data.cpp::page_searchable_list()` 用**普通 `Column` + `height(240)`** 装 8×56=448px 行内容 —— painter 只对 `layout.scrollable` 的节点 `save/clip_rect/restore`（`render/painter.cpp:349`），普通 Column 的定高只收口容器**自身**输出尺寸（`apply_fixed_size`），孩子照画 ⇒ 越界，且滚轮找不到可滚祖先。Rust 同源是 `VerticalScroll(fill_max_width().height(220).border(1, outline_variant, 12))`，本来就该是滚动容器。
+- 改法（`pages_data.cpp`）：外层 `Column` → **`ScrollColumn`**；发射行数由 `k_rows=8` 提到 **`k_all.size()=12`**（否则过滤前 12 项只有 8 项可见、滚到底也看不到后 4 项）；每行外套 **`SizedClip(size_fn, ...)`** 把不匹配行的**自身高度收成 0** ⇒ 内容全长 = 命中行数 × 56，既不留空白行也不产生空白滚动区；视口高取组合期可算的 `min(240, 命中行数 × 56)`（命中 ≤4 行时框刚好包住内容不出条，命中多时 240 视口 + 真溢出，0 命中时自然高 0 —— 描边随 `r.is_empty()` 一并免绘，见 painter 的「零面积⇒无盒子装饰」）。
+- **两处 C++ 侧硬约束（决定上面这套写法，勿试图绕过）**：① `Modifier::height(0.0f)` 是**空操作** —— `apply_fixed_size` 用 `if (data->visual.height > 0.0f)` 守卫，只有 `size_fn`（判据 `>= 0.0f`，负值才是「沿用自然值」）能表达 0 高；② 单 root Scope 扁平槽位流 ⇒ 发射数量必须恒定，所以不能像 Rust 那样只发射 `hits`。CommandPalette 的「`preferred_height = live ? row_h : 0`」惯用法在本管线**并不真的归零**：`measure_leaf` 在 `preferred_height<=0` 时回落到 `measure_text("")` 的高（painter 测量器恒返 `size*1.55≈26`），故过滤列表要用 `SizedClip`+`size_fn`。
 - 顺带修两处引擎/宿主缺口（本次写法的必要前提）：
   - `compose/src/layout.cpp measure_node`：scrollable 节点测完后把 `scroll_offset` 按**新布局**夹到 `[0, content-viewport]`（主轴跟 `scroll_horizontal`）。`create_widget` 故意跨重组保留偏移，过滤/折叠使内容变短后陈旧偏移会把可见项推出视口 = 空白卡片。
   - `examples/story/runner/main.cpp` 的 MouseWheel：由「取最近可滚祖先滚一次」改为**沿父链逐个试、第一个真能量得动的生效**。纯裁切壳（`SizedClip`）也带 `scrollable` 但无溢出，只看最近一个会让滚轮在外层列表里石沉大海（嵌套滚动普遍受影响）。
@@ -467,12 +467,12 @@
 
 ## 2026-11-26 续：video 底部叠放播放控件（自动隐藏 + 自定义控件），Rust / cpp 双端对齐
 - 需求：「video 底部可内置播放控件（自动隐藏），也可设自定义的；请对齐 rust 版本」，规格真源 = `/work/study/cui/rust/examples`（`rui_extra/src/video.rs::VideoPlayerWidget` + `examples/src/pages/media.rs::page_video()`：底部 Positioned + auto_hide 2s + MouseRegion + AnimatedOpacity + IgnorePointer + `controls_builder`）。范围经用户确认 = Rust + cpp 双端都补。
-- Rust（`crates/compose-material/src/widgets/video.rs`）：新增 `type VideoControlsBuilder = Rc<dyn Fn(bool)>`、`VideoControlsOverlay(controller, modifier)`（半透深底内置条）、`VideoPlayerWidget(controller, modifier, auto_hide, Option<VideoControlsBuilder>)`。`collapsed = remember(mutableStateOf(false))`，`show = !ready || !auto_hide || !collapsed`；`hoverable` 包舞台（进入 ⇒ seq+1 + collapsed=false；移出且 auto_hide ⇒ collapsed=true），底层 `Clickable(Video)`（点画面 toggle_play + 重新显形），上层 `Box(fill_max_size().alpha(animate_float_as_state(show?1.0,0.0, Tween(STAGE_FADE_SECS))) (+show?():.no_hit()), BottomStart)` 放 builder 或内置条；收起靠 `feedback::auto_hide_after(seq, STAGE_HIDE_DELAY_SECS=2.0, armed=show, …)`（**armed=show** ⇒ 只要处于显形态就挂着倒计时，不需先有鼠标事件）；`controller.session_id()` 变化 ⇒ collapsed 复位。常量 `STAGE_HIDE_DELAY_SECS=2.0 / STAGE_FADE_SECS=0.2`。story 页（`examples/story/pages/video.rs`）：舞台 `fill_max_width().height(280).background(黑,8)` + 「使用自定义控件 / 切回内置控件」开关（自定义 builder = 单条蓝底画布、13px 文本），页底独立的 播放/暂停·关闭 按钮与 Slider 删除。回归 `crates/compose-material/tests/video_player_overlay.rs` 5 项。
-- cpp 库层：新建 `compose-material/include/compose_material/widgets_video.h` + `src/widgets_video.cpp`（已加入 `cpp/CMakeLists.txt` 的 compose_material 源列表）：`VideoControls(VideoStatePtr, Modifier={}, bool overlay=false)` / `VideoPlayer(VideoStatePtr, Modifier={}, bool auto_hide=true, std::function<void(bool)> controls_builder={})`。`VideoState` **末尾**追加 `atomic<float> volume` + `uint64_t session` 与 5 个动作 helper（`togglePlay/seekTo/setVolume/openSource/closeSource`，后两者顺带 `++session`）—— 控件只改这些字段 / 往 `cmds` 无锁队列发命令，解码与音频输出仍归宿主 worker；`pumpAudio` 在 `pa_simple_write` 前按 `volume` 做 16.8 定点缩放。
+- Rust（`crates/compose-material/src/widgets/video.rs`）：新增 `type VideoControlsBuilder = Rc<dyn Fn(bool)>`、`VideoControlsOverlay(controller, modifier)`（半透深底内置条）、`VideoPlayerWidget(controller, modifier, auto_hide, Option<VideoControlsBuilder>)`。`collapsed = remember(mutable_state_of(false))`，`show = !ready || !auto_hide || !collapsed`；`hoverable` 包舞台（进入 ⇒ seq+1 + collapsed=false；移出且 auto_hide ⇒ collapsed=true），底层 `Clickable(Video)`（点画面 toggle_play + 重新显形），上层 `Box(fill_max_size().alpha(animate_float_as_state(show?1.0,0.0, Tween(STAGE_FADE_SECS))) (+show?():.no_hit()), BottomStart)` 放 builder 或内置条；收起靠 `feedback::auto_hide_after(seq, STAGE_HIDE_DELAY_SECS=2.0, armed=show, …)`（**armed=show** ⇒ 只要处于显形态就挂着倒计时，不需先有鼠标事件）；`controller.session_id()` 变化 ⇒ collapsed 复位。常量 `STAGE_HIDE_DELAY_SECS=2.0 / STAGE_FADE_SECS=0.2`。story 页（`examples/story/pages/video.rs`）：舞台 `fill_max_width().height(280).background(黑,8)` + 「使用自定义控件 / 切回内置控件」开关（自定义 builder = 单条蓝底画布、13px 文本），页底独立的 播放/暂停·关闭 按钮与 Slider 删除。回归 `crates/compose-material/tests/video_player_overlay.rs` 5 项。
+- cpp 库层：新建 `compose-material/include/compose_material/widgets_video.h` + `src/widgets_video.cpp`（已加入 `cpp/CMakeLists.txt` 的 compose_material 源列表）：`VideoControls(VideoStatePtr, Modifier={}, bool overlay=false)` / `VideoPlayer(VideoStatePtr, Modifier={}, bool auto_hide=true, std::function<void(bool)> controls_builder={})`。`VideoState` **末尾**追加 `atomic<float> volume` + `uint64_t session` 与 5 个动作 helper（`toggle_play/seek_to/set_volume/open_source/close_source`，后两者顺带 `++session`）—— 控件只改这些字段 / 往 `cmds` 无锁队列发命令，解码与音频输出仍归宿主 worker；`pump_audio` 在 `pa_simple_write` 前按 `volume` 做 16.8 定点缩放。
 - cpp 实现要点（引擎能力差异，别当 bug 查）：
   - **节点拓扑恒定**：舞台(`video_stage`) / 画面 / 控制条容器(`video_bar`) 常驻发射，隐藏 = `layer_fn` 的 alpha 0 + 组合期 `visual.no_hit` ⇒ 点击穿透而非删节点，故可增量重组；而页面级「内置 ↔ 自定义」两条子树节点数不同 ⇒ 必须整体重建。为此新增 `story::request_shell_structural_rebuild()`（shell.h/.cpp，= `StoryApp::rebuild_shell()` = set_content），与既有 `request_shell_rebuild()`（bump，仅增量重组、不删旧节点）分工写死。
   - 计时取 `compose::Scheduler::instance().now_ms()` 逻辑钟（宿主每圈按真实耗时 advance ⇒ 生产仍是墙钟，但无头测试能直接推进）；`compose::animation::clock_nanos()` 是 steady_clock，测试推不动。
-  - 收起倒计时挂在控制条的 `size_fn`（测量期）：到点 `collapsed.set(true)`，未到点 `request_anim_frame_after(剩余秒)` 定点唤醒；淡入淡出在 `layer_fn` 里按 easeOutCubic 求值，未播完 `request_anim_frames()`。
+  - 收起倒计时挂在控制条的 `size_fn`（测量期）：到点 `collapsed.set(true)`，未到点 `request_anim_frame_after(剩余秒)` 定点唤醒；淡入淡出在 `layer_fn` 里按 ease_out_cubic 求值，未播完 `request_anim_frames()`。
   - cpp 无子树 MaterialTheme ⇒ 叠放条用显式配色（`0x8C000000` 底 + 白字）；hover 只在命中节点变化时触发 ⇒「移动即续期」退化为「进入 / 点击时重新计时」。
   - `stage_cfg.box_align = BottomStart`：画面 `fill_max_size()` 铺满、控制条按**自然高**贴底边 —— 若让控制条容器也铺满舞台，它会吞掉画面上半部的点击。
 - 测试：story 块 42 断言随页面改造更新（不再找「播放 / 暂停」「关闭」，改找 `video_stage`/`video_bar` + 内置条的「播放/暂停」「音量+」）；新增**块 57** 八段（叠放几何 280 + 贴底 + 画面铺满、未就绪常显、就绪后 2 秒自动收起且 `count_nodes` 恒定、`ComposePainter::hit_test` 真实命中链路验穿透、点画面重新显形、hover 移出即收起 / 移入即显形、自定义 builder 整体替换且自带交互、切页撤离）。
@@ -490,9 +490,9 @@
 - 用户约束继续有效：只验证 desktop；不覆盖预存工作树修改；未经明确要求不提交、不改全局 git 配置；不用删除测试或绕过检查掩盖既有并行 GPU 崩溃。
 - Overlay：`SCOPE_HOST` 持久记录内容 scope → Host 身份，`current_host` 沿 scope 祖先链解析；Host 重组后 Popup 仍挂原 Host。`top_popup` 按 Host 注册/视觉顺序反向查找，Back/Escape 只关闭最上层；跨 Host 焦点会话随视觉顺序切换，关闭上层后下层接管，最后关闭恢复原焦点。
 - Snapshot：创建时隔离读、StateRecord MVCC 历史、apply/current reads、read/write observer 与定向重组已落地；effect 工厂、取消、任务归属与析构继续遵守 RuntimeData 借用外执行。
-- Semantics：命中按视觉 z-order；`mergeDescendants` 合并嵌套文本/属性并经动作源路由执行；`no_hit` 在语义命中递归继承，但不禁用直接 accessibility action。新增 Scroll / SetText / LongClick 执行通道；`on_press` 不再冒充 LongClick。
+- Semantics：命中按视觉 z-order；`merge_descendants` 合并嵌套文本/属性并经动作源路由执行；`no_hit` 在语义命中递归继承，但不禁用直接 accessibility action。新增 Scroll / SetText / LongClick 执行通道；`on_press` 不再冒充 LongClick。
 - SubcomposeLayout：`MeasureCtx::subcompose` 在 measure 期同步组合并返回 NodeId，可在同一次 measure 中测量。布局递归通过 `with_runtime_lease` 接管 RuntimeData 所有权，执行用户 policy 前 `park_runtime` 换回 RefCell，支持用户组合与嵌套 SubcomposeLayout，无 unsafe。显式 key 保留真实 u64；Subcompose 路径允许复用父组合已触达的 keyed slot，普通组合仍防止同轮重复复用。
-- LongClick：`Node.on_long_click` + `LongClickable` + `LONG_PRESS_MS=500`；按住达到时限即触发（不等抬起），同次按压抑制 click；`dispatch_press_move` 越 tap slop 取消；长按与 Semantics LongClick 回调均 take-put 且在运行时借用外执行。无波纹节点通过 `request_anim_frame_after` 定点唤醒，不常驻 60fps。story pointerInput 页新增 combinedClickable 短按/长按互斥演示。
+- LongClick：`Node.on_long_click` + `LongClickable` + `LONG_PRESS_MS=500`；按住达到时限即触发（不等抬起），同次按压抑制 click；`dispatch_press_move` 越 tap slop 取消；长按与 Semantics LongClick 回调均 take-put 且在运行时借用外执行。无波纹节点通过 `request_anim_frame_after` 定点唤醒，不常驻 60fps。story pointer_input 页新增 combined_clickable 短按/长按互斥演示。
 - Dialog：`use_platform_default_width` 开启时桌面 560 / 移动端 280，受窗口约束；关闭保持自然宽。默认宽度包装保留原焦点 session 逻辑。
 - 节点身份：`Node` 增加 arena `generation` 与作用域内稳定发射 `identity`。点击允许同一组合槽跨重组结算；长按只认原节点代际；波纹按身份/代际迁移、绘制与剪枝，避免 arena 槽复用后点击、长按或视觉串到其他控件。删除按几何相同认定控件的启发式。
 - 布局加固：`MeasureCtx::measure` 强制按新约束重测；`dry_measure` 不提交尺寸、cell 或 placements。用户组合、Subcompose、detached scope、Custom measure policy 在 panic 后恢复运行时借用、scope/parent/read/content/root/window 栈及 take 出的 policy，再原样抛出，不吞异常。长按触发帧清除额外 0 秒 wake 请求。
@@ -501,25 +501,25 @@
 
 ## 2026-11-30 Navigation 3（状态驱动导航栈）落地
 
-- 用户请求：「实现 navigation3（androidx navigation3）」。范围 = NavKey / NavBackStack / NavEntry / entryProvider / NavEntryDecorator / Scene+OverlayScene / SceneStrategy / SceneState / NavDisplay（转场 + 对话框场景 + 返回键），含测试、story 演示页与文档。
+- 用户请求：「实现 navigation3（androidx navigation3）」。范围 = NavKey / NavBackStack / NavEntry / entry_provider / NavEntryDecorator / Scene+OverlayScene / SceneStrategy / SceneState / NavDisplay（转场 + 对话框场景 + 返回键），含测试、story 演示页与文档。
 - 新模块 `crates/compose-material/src/nav3.rs`（约 1100 行，`pub mod nav3`）：
   - **NavKey**：空标记 trait（`Clone + PartialEq + Eq + Hash + Debug + 'static`）+ 全类型 blanket impl；`default_content_key` = `"<type>:<Debug>"`。
   - **类型化元数据**：`NavMetadataKey<T>` / `NavMetadata`（`Rc<dyn Any>` 表）；`TRANSITION_KEY` / `POP_TRANSITION_KEY` / `DIALOG_KEY` + `transition_metadata` / `pop_transition_metadata` / `dialog_metadata`。
   - **NavEntry**：`key` / `content_key` / `metadata` / `content: Rc<dyn Fn(&K)>`；`Content()` 组合自身。
   - **NavBackStack**：`MutableState<Vec<K>>` 的 Copy 句柄（手写 Copy/Clone），`entries()` 响应式读（`read_clone`）、`entries_unregistered()` 用 `peek_mut`；push/pop/remove/set/clear；`remember_nav_back_stack`。
   - **EntryProvider**：`entry_provider(|key| match ...)` 返回 `NavEntry`。
-  - **NavEntryDecorator**：`new(decorate)` + `.on_pop(f)`；`decorate_entry` 先包内层（`disposable_effect(content_key 哈希)`：弹栈后 entry 作用域销毁时，仅当 key 已不在栈中才回调所有 decorator 的 `onPop`），再按 **decorators[0] 最外层** 逆序包裹（对齐上游嵌套顺序）。
-  - **Scene / SceneStrategy / SceneState**：`Scene::new` 用 contentKey+Debug 指纹生成稳定 key（`|1`）、metadata 取栈顶 entry；`as_overlay` / `with_dialog(props, dismiss)`；`SinglePaneSceneStrategy`（只组合栈顶）、`DialogSceneStrategy`（栈顶带 `DIALOG_KEY` 且 len≥2 → 覆盖层 + 其余 entry 继续走后续策略）；`calculate_scene_state` 对齐上游「overlaid 循环 → 当前场景 + 被完全覆盖的历史场景」。
+  - **NavEntryDecorator**：`new(decorate)` + `.on_pop(f)`；`decorate_entry` 先包内层（`disposable_effect(content_key 哈希)`：弹栈后 entry 作用域销毁时，仅当 key 已不在栈中才回调所有 decorator 的 `on_pop`），再按 **decorators[0] 最外层** 逆序包裹（对齐上游嵌套顺序）。
+  - **Scene / SceneStrategy / SceneState**：`Scene::new` 用 content_key+Debug 指纹生成稳定 key（`|1`）、metadata 取栈顶 entry；`as_overlay` / `with_dialog(props, dismiss)`；`SinglePaneSceneStrategy`（只组合栈顶）、`DialogSceneStrategy`（栈顶带 `DIALOG_KEY` 且 len≥2 → 覆盖层 + 其余 entry 继续走后续策略）；`calculate_scene_state` 对齐上游「overlaid 循环 → 当前场景 + 被完全覆盖的历史场景」。
   - **NavDisplay**：构建器（modifier / entry_provider / decorators / scene_strategies / transition / pop_transition / on_back）+ `show()`。默认 on_back = 栈深>1 弹栈；内部 `remember` 保存 `NavMotion`（上一场景、出场场景、规格、栈深），主场景 key 变化时按「栈变短 = pop」选择 pop/enter 规格，`remember_animatable` + `Tween(duration)` 驱动 `graphics_layer`（alpha/scale/translate）；出场场景在进度到位且动画停止后卸下。场景各占一个 `emit_keyed_scope(scene.key)`（Scene 指纹即组合身份）；对话框场景经 `WindowDialog` 渲染（需外层 `OverlayHost`）。
   - **返回键**：thread-local 注册表 `register_back(token, cb, alive)`（同 token 原位刷新，避免频繁重组打乱多个 NavDisplay 的栈序）+ `dispatch_back()`（从最上层取活动回调）；`disposable_effect(back_token)` 在离开组合时注销。
 - **返回键接线**：`compose-material` 的 `InputEscape()` 记录 menu / tab 下拉 / 自动隐藏预览是否消费；都未消费时调 `crate::nav3::dispatch_back()`（核心 `input_router` 先走 `ui::window::dispatch_back` 关平台浮层 → material Escape → nav3，层级正确：Esc 先关对话框）。
 - 导出：`lib.rs` 根选择性 re-export（`NavKey` trait 故意不放根：与 `compose::runtime::NavKey` 键盘枚举同名）；prelude 增 `DialogSceneStrategy / NavBackStack / NavDisplay / NavEntry / NavTransition / SinglePaneSceneStrategy / entry_provider / remember_nav_back_stack`。
-- 已知边界（模块文档已写）：无 SaveableState 装饰器（离开组合的 entry 状态即释放）；`OverlayScene.onRemove`（挂起退场动画）未实现；预测性返回不适用桌面；对话框场景必须有 `OverlayHost`。
+- 已知边界（模块文档已写）：无 SaveableState 装饰器（离开组合的 entry 状态即释放）；`OverlayScene.on_remove`（挂起退场动画）未实现；预测性返回不适用桌面；对话框场景必须有 `OverlayHost`。
 - 回归测试 `crates/compose-material/tests/nav3.rs` 5 项全绿：push 换页 + 返回弹栈（转场 15 帧内收敛）、自定义 on_back 接管且不改栈、装饰器包裹 + 弹出后 on_pop 精确一次、对话框场景叠加（底层仍组合；`ui::window::dispatch_back` 关闭并弹栈）、自定义 SceneStrategy 双栏同组合两个 entry。
-- story 新增「Navigation 3」页（`examples/story/pages/nav3.rs`，Compose 对齐组第 9 页）：路由 `List / Detail(u32) / Confirm`，工具栏 push/pop/对话框/重置，栈深 + 栈顶 + 完整栈文本探针；`Box(220px, border + clip)` 内放 NavDisplay（SinglePane + Dialog 策略、slide 转场、contentKey 装饰器）。`PAGES` 注册 + `GROUPS` 改（Compose 对齐 104..113 / 多媒体 113..114 / Platform 114..115）；文档页数 114→115（`main.rs` / `prelude.rs` / README 三处）。
-- 顺带修复：story prelude 的 `compose::layout` 导入缺 `LongClickable`（上一轮 combinedClickable 演示遗留的编译中断，`cargo check --example story` 才暴露）。
+- story 新增「Navigation 3」页（`examples/story/pages/nav3.rs`，Compose 对齐组第 9 页）：路由 `List / Detail(u32) / Confirm`，工具栏 push/pop/对话框/重置，栈深 + 栈顶 + 完整栈文本探针；`Box(220px, border + clip)` 内放 NavDisplay（SinglePane + Dialog 策略、slide 转场、content_key 装饰器）。`PAGES` 注册 + `GROUPS` 改（Compose 对齐 104..113 / 多媒体 113..114 / Platform 114..115）；文档页数 114→115（`main.rs` / `prelude.rs` / README 三处）。
+- 顺带修复：story prelude 的 `compose::layout` 导入缺 `LongClickable`（上一轮 combined_clickable 演示遗留的编译中断，`cargo check --example story` 才暴露）。
 - 验证（only desktop）：`cargo test -p rustmp-material --test nav3` 5/5；`cargo test -p examples --example story` 15/15（含「Navigation 3」逐页渲染探针）；`cargo check -p examples --example story` 无 error；`cargo test --workspace --tests` 全 `test result: ok`、0 failed（回归）。
-- 环境备忘：本机 dlltool 在 `/d/local/msys2/mingw64/bin`（不是 minGW64 旧路径），Windows 测试二进制链接必须把它加进 PATH，否则 `error calling dlltool`。共享目录宿主盘只剩 ~250MB 时链接会报 `ld: final link failed: No space left on device`——`rm -rf target/debug/incremental`（6.2G，`CARGO_INCREMENTAL=0` 下无用途）即可恢复。
+- 环境备忘：本机 dlltool 在 `/d/local/msys2/mingw64/bin`（不是 min_gw64 旧路径），Windows 测试二进制链接必须把它加进 PATH，否则 `error calling dlltool`。共享目录宿主盘只剩 ~250MB 时链接会报 `ld: final link failed: No space left on device`——`rm -rf target/debug/incremental`（6.2G，`CARGO_INCREMENTAL=0` 下无用途）即可恢复。
 
 
 

@@ -1,7 +1,7 @@
 //! 停靠布局模型对齐回归 —— 对齐 compose-docking 的 `model/DockLayout.kt`。
 //!
 //! 覆盖：KT 不变式（窗口列表非空 / 首个是主窗口 / 其余是浮动窗口 / id 不重复）、
-//! 访问器（`mainWindow` / `floatingWindows` / `window` / `requireWindow` / `replaceWindow`）、
+//! 访问器（`main_window` / `floating_windows` / `window` / `require_window` / `replace_window`）、
 //! `MaximizedState` 的纯值还原语义、`dl1` 文本往返、以及运行时模型 ↔ 窗口布局的投影。
 
 use compose_material::{
@@ -76,7 +76,7 @@ fn layout_invariants_match_kotlin() {
     assert!(ok.is_valid());
 }
 
-/// KT 访问器：window / requireWindow / replaceWindow / floatingWindows。
+/// KT 访问器：window / require_window / replace_window / floating_windows。
 #[test]
 fn layout_accessors_match_kotlin() {
     let l = DockLayout {
@@ -100,7 +100,7 @@ fn layout_accessors_match_kotlin() {
     assert_eq!(l.floating_windows().len(), 1);
     assert_eq!(l.floating_windows()[0].bounds.unwrap().width, 300.0);
 
-    // replaceWindow：替换同 id 窗口，其余保持不变
+    // replace_window：替换同 id 窗口，其余保持不变
     let mut replacement = win(7, WindowKind::Floating, None);
     replacement.bounds = Some(WindowBounds {
         x: 1.0,

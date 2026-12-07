@@ -637,6 +637,7 @@ impl ChartOptions {
 ///       ChartOptions::default().title("月度销量").data_labels(true),
 ///       Modifier::new().fill_max_width().height(240.0));
 /// ```
+#[compose::composable]
 pub fn Chart(chart_type: ChartType, data: ChartData, opts: ChartOptions, modifier: Modifier) {
     let colors = theme_colors();
     let h = opts.height;
@@ -670,7 +671,7 @@ fn pick_color(c: Color, index: usize, opts: &ChartOptions) -> Color {
 }
 
 /// 应用 Y 轴上下界覆盖。
-fn apply_y_opts(lo: f32, hi: f32, opts: &ChartOptions) -> (f32, f32) {
+fn apply_yopts(lo: f32, hi: f32, opts: &ChartOptions) -> (f32, f32) {
     let lo = opts.y_min.unwrap_or(lo);
     let hi = opts.y_max.unwrap_or(hi);
     if (hi - lo).abs() < 1e-6 {
@@ -926,12 +927,12 @@ fn draw_cartesian(
             let (lo, hi) = series_domain(series);
             let (lo, hi) = (lo.min(0.0), hi.max(0.0));
             let (lo, hi) = nice_linear_domain(lo, hi, opts.y_tick_count);
-            apply_y_opts(lo, hi, opts)
+            apply_yopts(lo, hi, opts)
         }
         _ => {
             let (lo, hi) = series_domain(series);
             let (lo, hi) = nice_linear_domain(lo, hi, opts.y_tick_count);
-            apply_y_opts(lo, hi, opts)
+            apply_yopts(lo, hi, opts)
         }
     };
     let f = draw_frame(b, x, y, w, h, ymin, ymax, n_cat, &labels, opts, colors);
@@ -1236,7 +1237,7 @@ fn draw_xy(
     let (xlo, xhi) = nice_linear_domain(xlo, xhi, opts.y_tick_count);
     let (ylo, yhi) = series_domain(series);
     let (ylo, yhi) = nice_linear_domain(ylo, yhi, opts.y_tick_count);
-    let (ylo, yhi) = apply_y_opts(ylo, yhi, opts);
+    let (ylo, yhi) = apply_yopts(ylo, yhi, opts);
     let f = draw_frame(b, x, y, w, h, ylo, yhi, 0, &[], opts, colors);
     let xs = ScaleLinear::new([xlo, xhi], [f.x0, f.x0 + f.pw]);
     for (si, s) in series.iter().enumerate() {

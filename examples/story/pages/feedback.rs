@@ -3,10 +3,11 @@
 use crate::common::*;
 use crate::prelude::*;
 
+#[composable]
 pub(crate) fn page_progress_circle() {
     let colors = theme_colors();
     section("ProgressCircle（CircularProgress / Spinner）");
-    let v = remember(|| mutableStateOf(0.65_f32));
+    let v = remember(|| mutable_state_of(0.65_f32));
     let vc = v.clone();
     Row(
         Modifier::new().fill_max_width().height(80.0),
@@ -28,10 +29,11 @@ pub(crate) fn page_progress_circle() {
     Slider(v.clone(), Modifier::new().fill_max_width());
 }
 
+#[composable]
 pub(crate) fn page_color_picker() {
     let colors = theme_colors();
     section("ColorPicker（HSV 取色器）");
-    let picked = remember(|| mutableStateOf(colors.primary));
+    let picked = remember(|| mutable_state_of(colors.primary));
     ColorPicker(picked, Modifier::new());
     Spacer(Modifier::new().height(12.0));
     let c = picked.get();
@@ -47,9 +49,10 @@ pub(crate) fn page_color_picker() {
     );
 }
 
+#[composable]
 pub(crate) fn page_rating() {
     let colors = theme_colors();
-    let r = remember(|| mutableStateOf(3i32));
+    let r = remember(|| mutable_state_of(3i32));
     section("Rating（RatingBar）");
     RatingBar(r.clone(), 5, Modifier::new());
     Spacer(Modifier::new().height(8.0));
@@ -60,23 +63,26 @@ pub(crate) fn page_rating() {
     );
 }
 
+#[composable]
 pub(crate) fn page_time_picker() {
     let colors = theme_colors();
-    let h = remember(|| mutableStateOf(9));
-    let m = remember(|| mutableStateOf(30));
+    let h = remember(|| mutable_state_of(9));
+    let m = remember(|| mutable_state_of(30));
     section("TimePicker");
     TimePicker(h.clone(), m.clone(), Modifier::new().fill_max_width());
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_date_picker() {
     let colors = theme_colors();
-    let sel = remember(|| mutableStateOf(31u32));
+    let sel = remember(|| mutable_state_of(31u32));
     section("DatePicker");
     DatePicker(2026, 10, sel.clone(), Modifier::new().fill_max_width());
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_snackbar() {
     // 与壳层 `SnackbarHost(sn)` 共用同一宿主句柄（`story_shell` 写入 `SNACK_HOST`）。
     let snack = SNACK_HOST.with(|c| c.get()).expect("snackbar host");
@@ -103,9 +109,10 @@ pub(crate) fn page_snackbar() {
     );
 }
 
+#[composable]
 pub(crate) fn page_alert() {
     let colors = theme_colors();
-    let open = remember(|| mutableStateOf(false));
+    let open = remember(|| mutable_state_of(false));
     section("Alert（AlertDialog / InlineAlert）");
     InlineAlert(
         AlertKind::Info,
@@ -136,10 +143,11 @@ pub(crate) fn page_alert() {
     }
 }
 
+#[composable]
 pub(crate) fn page_command_palette() {
     let colors = theme_colors();
-    let open = remember(|| mutableStateOf(false));
-    let q = remember(|| mutableStateOf(String::new()));
+    let open = remember(|| mutable_state_of(false));
+    let q = remember(|| mutable_state_of(String::new()));
     section("CommandPalette（Ctrl+K 占位）");
     Button(
         Modifier::new(),
@@ -165,6 +173,7 @@ pub(crate) fn page_command_palette() {
     );
 }
 
+#[composable]
 pub(crate) fn page_empty_state() {
     section("EmptyState");
     EmptyState(
@@ -176,6 +185,7 @@ pub(crate) fn page_empty_state() {
     );
 }
 
+#[composable]
 pub(crate) fn page_hover_card() {
     let colors = theme_colors();
     section("HoverCard");
@@ -192,8 +202,9 @@ pub(crate) fn page_hover_card() {
     );
 }
 
+#[composable]
 pub(crate) fn page_notification() {
-    let show = remember(|| mutableStateOf(false));
+    let show = remember(|| mutable_state_of(false));
     let colors = theme_colors();
     section("Notification");
     Button(
@@ -221,6 +232,7 @@ pub(crate) fn page_notification() {
     }
 }
 
+#[composable]
 pub(crate) fn page_skeleton() {
     let colors = theme_colors();
     section("Skeleton（loading placeholder）");
@@ -238,6 +250,7 @@ pub(crate) fn page_skeleton() {
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_tooltip() {
     let colors = theme_colors();
     section("Tooltip");
@@ -252,9 +265,10 @@ pub(crate) fn page_tooltip() {
     });
 }
 
+#[composable]
 pub(crate) fn page_dialog() {
     let colors = theme_colors();
-    let open = remember(|| mutableStateOf(false));
+    let open = remember(|| mutable_state_of(false));
     section("Dialog（Dialog）");
     Button(
         Modifier::new(),

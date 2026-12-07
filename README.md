@@ -12,13 +12,13 @@
 
 </div>
 
-> 状态说明：核心与控件库已发布到 crates.io（`rustmp` / `rustmp-material` v0.1.0，库名仍为 `compose` / `compose_material`）。Desktop 在 Linux 实机验证；Android 编译 + APK 安装验证；Web/WASM 编译通过。Windows / macOS / iOS / OHOS 已有平台代码，但尚未在本环境实机验证。仓库目前没有 GitHub Release、npm 包或 CI workflow；`stars` 为 GitHub 实时数据。
+> 状态说明：核心与控件库已发布到 crates.io（`rustmp` / `rustmp-material` v0.1.0，库名仍为 `compose` / `compose_material`）。Desktop 在 Linux 实机验证；Android 编译 + APK 安装验证；Web/WASM 编译通过。Windows / mac_os / i_os / OHOS 已有平台代码，但尚未在本环境实机验证。仓库目前没有 GitHub Release、npm 包或 CI workflow；`stars` 为 GitHub 实时数据。
 
 跨平台 Rust GUI 库，**架构严格对齐 Jetpack Compose**（SlotTable gap-buffer / Applier / Snapshot / CompositionLocal / Recomposer / Modifier.Node / GraphicsLayer / Semantics / SubcomposeLayout / 手势 / Effects 均已落地）。渲染管线：**winit 0.30 + valo + wgpu 30**（valo = 类 Flutter Impeller 的 GPU 2D 引擎）。
 
 ```rust
 // 就是 Jetpack Compose 的写法（组合函数不接 `&mut Composer` 首参，内容闭包即 trailing lambda）
-let count = remember(|| mutableStateOf(0i32));
+let count = remember(|| mutable_state_of(0i32));
 Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment::Center, || {
     Text(format!("Count: {}", count.get()), TextStyle::new().size(32.0), Modifier::new().padding(16.0));
     Button(Modifier::new(), move || count.set(count.get() + 1), || {
@@ -52,7 +52,7 @@ Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment:
 | `crates/compose` | 核心：runtime / foundation / layout / material / animation，并含渲染层 `compose::render`（valo DisplayList + wgpu GpuRenderer + 帧内核 `Kernel` + 字体 + 各平台 `surface` 入口）与跨平台宿主粘合 `compose::platform`（按 target 条件编译 `platform/{desktop,web,android,ios,ohos,services}`）；原 `compose-render`、`compose-platform` 已并入此 crate 对应命名空间 |
 | `crates/compose-material` | composable 控件集（Text/Button/Card/Checkbox/Switch/Slider/TextField/Scroll…）；入口先调 `install_router()` 向核心注册输入路由 |
 | `examples/` | 独立示例 crate，`story` 为 Storybook 式 115 页组件画廊（含「Compose 对齐」「多媒体」「Platform」演示分组） |
-| `cpp/` | C++20 协程版 Compose 核心（头文件 `cpp/compose/include/compose/`，实现 `cpp/compose/src/`）：SlotTable / State / Snapshot / Applier / Recomposer / Modifier / Constraints-MeasurePolicy-Placeable 两阶段布局 / Widget / LaunchedEffect（`Task` + `EffectScope` 结构化取消）；平台层（X11/Win32/Cocoa/Android/iOS/OHOS/Web）+ Skia 适配层均编入单一 `compose` 静态库，界面示例 `compose_demo` 与对齐 Rust `examples/story` 的 Storybook 画廊 `compose_story_runner`（113 页 / 9 分组，`PageInfo`/`PAGES`/`GROUPS` 唯一真源 + 无头逐页探针 `story_tests`）；控件层含 9 种基础控件与 18 种 `DrawOp` 组合控件（Chip/Radio/RatingBar/图表/进度等），详见 `cpp/README.md` |
+| `cpp/` | C++20 协程版 Compose 核心（头文件 `cpp/compose/include/compose/`，实现 `cpp/compose/src/`）：SlotTable / State / Snapshot / Applier / Recomposer / Modifier / Constraints-MeasurePolicy-Placeable 两阶段布局 / Widget / LaunchedEffect（`Task` + `EffectScope` 结构化取消）；平台层（X11/Win32/Cocoa/Android/i_os/OHOS/Web）+ Skia 适配层均编入单一 `compose` 静态库，界面示例 `compose_demo` 与对齐 Rust `examples/story` 的 Storybook 画廊 `compose_story_runner`（113 页 / 9 分组，`PageInfo`/`PAGES`/`GROUPS` 唯一真源 + 无头逐页探针 `story_tests`）；控件层含 9 种基础控件与 18 种 `DrawOp` 组合控件（Chip/Radio/RatingBar/图表/进度等），详见 `cpp/README.md` |
 
 ## 架构（Compose 概念 → 本库实现）
 
@@ -61,24 +61,30 @@ Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment:
 | `@Composable fun` | 普通 `fn(..)`（无 `&mut Composer` 首参）+ trailing 闭包 | 内容闭包 = trailing lambda；作用域/节点隐式取自 thread_local 运行时 |
 | `SlotTable` gap-buffer | `compose::slot_table::SlotTable` | 线性槽数组 + 可搬移 gap + group 头 + Anchor；删除圈回 gap、插入复用不扩容；`ScopeData.slots` 已接入 |
 | `Applier` / `AbstractApplier` | `compose::applier::NodeApplier` / `TreeApplier` | 节点插入/删除/移动/清空统一经可替换 applier；宿主可 `with_applier` 注入 |
-| `MutableState` / `Snapshot` | `mutableStateOf` / `compose::snapshot::{snapshot, withMutableSnapshot, apply_snapshot}` | 读注册依赖、写失效读者；创建时刻隔离读 + StateRecord 历史 + 批量写 + apply 提交 + read/write observer |
+| `MutableState` / `Snapshot` | `mutable_state_of` / `compose::snapshot::{snapshot, with_mutable_snapshot, apply_snapshot}` | 读注册依赖、写失效读者；创建时刻隔离读 + StateRecord 历史 + 批量写 + apply 提交 + read/write observer |
 | 定向重组 | `RecomposeScope` 精确失效 | 状态变化只重跑**读到它**的作用域 |
-| `remember` / `keyed_remember` / `rememberUpdatedState` | 同名 | 位置即身份；`rememberUpdatedState` 原地更新不重启 effect |
-| `derivedStateOf` / `snapshotFlow` | 同名 | 观察者重算 + 下游失效；`snapshotFlow` 仅在值变化时发射 |
-| `CompositionLocal` | `CompositionLocal<T>::provides / current` | 沿作用域祖先链查找（Compose 语义：本身不注册读取依赖） |
-| `Modifier` 值链 + `Modifier.then/thenIf` | `Modifier::new().padding(..).then(..)` | 不可变值，clone 廉价；顺序敏感（measure 后写收紧） |
+| `remember` / `keyed_remember` / `remember_updated_state` | 同名 + `remember_with_keys(&[k1, k2], ..)` | 位置即身份；多键 remember 任一 key 变化即重新初始化；`remember_updated_state` 原地更新不重启 effect |
+| `derived_state_of` / `derived_state_from` / `snapshot_flow` | 同名 | 观察者重算 + 下游失效；`derived_state_from` 从单个只读状态构造派生状态；`snapshot_flow` 仅在值变化时发射 |
+| `CompositionLocal` / `composition_local_of` / `static_composition_local_of` / `CompositionLocalProvider` | `CompositionLocal<T>::provides/current` + `CompositionLocalEntries` + 同名工厂/入口 | 沿作用域祖先链查找；`CompositionLocalProvider` 一次注入多组 local；`composition_local_of` 带默认工厂回退，`LocalDensity` 在组合根默认 provide |
+| `Dp` / `TextUnit(Sp)` / `IntSize` / `DpSize` / `Shape` / `ColorFilter` / `Density` | `compose::foundation::{Dp, TextUnit, IntSize, IntOffset, IntRect, DpSize, DpOffset, Shape, RoundedCornerShape, ColorFilter, Density}` | 值类型 + 运算符 + `round_to_px`；`TextStyle.size` 统一为 `TextUnit`，`Density.font_scale` 参与 sp→px；`Shape`/`ColorFilter` 提供 Compose 风格图形值类型 |
+| `State<T>` / `SnapshotStateList` / `SnapshotStateMap` | `compose::runtime::{State, StateRead, SnapshotStateList, SnapshotStateMap, Snapshot}` | 只读状态抽象 + 可观察集合 + `Snapshot {}` 门面；`derived_state_of`/`snapshot_flow` 仍返回 `MutableState` 以兼容既有写入 |
+| `remember_coroutine_scope()` | 同名 | 绑定到当前组合作用域，`CoroutineScope.launch` 启动 arena 化任务，作用域销毁自动取消 |
+| 应用 `Application` | `Application<T>` / `LocalApplication<T>::provides / current` | 跨重组共享全局变量；句柄可传进组合外回调，字段放 `MutableState` 即参与定向重组；可选 `set_global` / `global` |
+| `@Composable` 参数注入（L2） | `#[composable]` / `compose_call!` / `Compose!{}` | proc macro 生成带 `__compose_composer` / `__compose_changed` 的隐藏实现并保留原签名；`Composer` 由 RAII 栈真实压入/恢复（携带调用点、作用域、changed），`Changed` 在调用点对字面量实参按值生成位掩码（变量/闭包等保守标记变化，受稳定 Rust 类型擦除限制），函数体可经 `current_composer()` / `current_changed()` 读取；compose-material 全部控件与 story 组合函数已标注并用 `Compose!{}` 包裹；restart group 按调用点隔离、状态失效按组粒度，`changed==0` 且组未失效时跳过函数体并回放节点/remember 槽位/状态依赖（仅返回 `()` 的 composable 参与跳过） |
+| `Modifier` 值链 + `Modifier.then/then_if` | `Modifier::new().padding(..).then(..)` | 不可变值，clone 廉价；顺序敏感（measure 后写收紧） |
 | `Modifier.Node` / `ModifierNodeElement` | `compose::modifier_node::{ModifierNodeImpl, delta_modifier}` | 带身份/生命周期的节点元素，`measure`/`draw` 阶段按链序参与 |
-| `graphicsLayer` / `alpha` / `rotate` / `scale` | `Modifier::graphics_layer/alpha/rotate/scale` | `SaveLayer`/`Transform`/`Restore` 命令，子树整体图层合成 |
+| `graphics_layer` / `alpha` / `rotate` / `scale` | `Modifier::graphics_layer/alpha/rotate/scale` | `SaveLayer`/`Transform`/`Restore` 命令，子树整体图层合成 |
 | `MeasurePolicy` / `Constraints` / `Placeable` | 同名 | 单趟测量，weight 孩子最后测 |
 | `SubcomposeLayout` | `SubcomposeLayout` / `MeasureCtx::{subcompose, measure, dry_measure}` | measure 期按 slot 同步组合并同轮测量；显式 measure 强制按新约束重测，dry measure 不提交尺寸/落位；组合或 policy panic 后恢复运行时栈与 policy |
+| `LayoutCoordinates` / `Modifier.on_globally_positioned` / `IntrinsicMeasureScope` / `MeasureScope` / `PlacementScope` | 同名 + `MeasureCtx::{min/max_intrinsic_width/height, placement_scope}` | 布局完成后按节点触发全局定位回调（take-put 防重入）；`MeasureScope` 从 owner 作用域读 Density/LayoutDirection；`PlacementScope` 支持 `place_relative_to` RTL 镜像 |
 | `LazyColumn` / `LazyRow` | 同名 | 真正虚拟列表：只组合可见区间 + 前后占位，keyed scope 视口外回收 |
 | `Column` / `Row` / `Box` / `Layout` | 同名 | `Arrangement` / `Alignment` / weight / stretch |
 | `Button` / `Surface` / `Card` / `Checkbox` / `Switch` / `Slider` / `TextField` | 同名 | Material 3 精简色板（light/dark） |
-| `pointerInput` / `detectTapGestures` / `detectDragGestures` | `compose::gesture::{PointerInput, detect_*}` | 统一 `PointerEvent` + tap/drag 检测器（slop / 长按 / 双击） |
-| `Semantics` / `SemanticsNode` / `Modifier.semantics` | `compose::semantics::{build_tree, SemanticsTree}` | 语义树（label/role/state/actions/merge/clear）+ 视觉 z-order 命中/焦点/动作源路由；可执行 Click / LongClick / Focus / Scroll / SetText；`no_hit` 沿祖先继承；JSON 导出 |
-| `combinedClickable` | `LongClickable` / `Modifier` + `Node.on_long_click` | 抬起结算点击，按住达到 500ms 触发长按并抑制同次点击；越过 tap slop 取消；点击按组合槽身份跨重组结算，长按只认原节点代际，回调在运行时借用外执行 |
-| `LaunchedEffect` / `DisposableEffect` / `SideEffect` / `producedState` | 同名 | 协程 arena 化；`SideEffect` 重组后执行；协程随作用域销毁取消 |
-| `animateFloatAsState` / `AnimatedVisibility` / `AnimatedContent` | 同名 + `AnimatedVisibilityEx` | 帧驱动 + Enter/Exit 生命周期 + key 切换入场转场 |
+| `pointer_input` / `detect_tap_gestures` / `detect_drag_gestures` / `VelocityTracker` | `compose::gesture::{PointerInput, detect_*, VelocityTracker}` | 统一 `PointerEvent` + tap/drag 检测器（slop / 长按 / 双击）；`VelocityTracker` 100ms 滑动窗口最小二乘测速，`detect_drag_gestures_with_velocity` 把末速度交给衰减动画 |
+| `Semantics` / `SemanticsNode` / `Modifier.semantics` | `compose::semantics::{build_tree, SemanticsTree}` | 语义树（label/role/state/actions/merge/clear）+ 视觉 z-order 命中/焦点/动作源路由；标准属性含 ToggleableState / ProgressBarRangeInfo / Heading / PaneTitle / TraversalIndex；lambda 动作 `on_click/on_long_click/on_focus/on_scroll_by/on_set_text` 以 arena 句柄执行；`no_hit` 沿祖先继承；JSON 导出 |
+| `combined_clickable` | `LongClickable` / `Modifier` + `Node.on_long_click` | 抬起结算点击，按住达到 500ms 触发长按并抑制同次点击；越过 tap slop 取消；点击按组合槽身份跨重组结算，长按只认原节点代际，回调在运行时借用外执行 |
+| `LaunchedEffect` / `DisposableEffect` / `SideEffect` / `produced_state` | 同名（PascalCase 入口与 snake_case 别名并存） | 协程 arena 化；`DisposableEffect` 守卫在 key 变化/作用域销毁时执行 cleanup；`SideEffect` 重组后执行；协程随作用域销毁取消 |
+| `animate_float_as_state` / `AnimatedVisibility` / `AnimatedContent` | 同名 + `AnimatedVisibilityEx` | 帧驱动 + Enter/Exit 生命周期 + key 切换入场转场 |
 | `Canvas` / `DrawScope` | `Canvas(m, |b, x, y, w, h| ..)` | 产出平台无关 `DrawCmd` |
 | Media3 / `VideoPlayer` | `compose_material::widgets::video::{Video, VideoControls, VideoPlayer}` | 解码线程 + 单槽帧邮箱 + 主线程纹理上传；后端表 / 状态机 / 控制器对齐 `rui_packages::video` |
 
@@ -87,7 +93,7 @@ Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment:
 **交互 / 布局约定**：
 
 - 按下即起手势（拖动、取色）挂 `Node.on_press`，但**必须成对配一个 `on_click`**（可为空）——`dispatch_press_down` 靠 `nearest_click_node`（沿祖先链只认 `on_click`）判定命中链，缺 `on_click` 则命中失败、`on_press` 静默不执行（Slider / Splitter / ColorPicker 皆成对设置）。
-- 新的 `pointerInput` 体系独立于此：`PointerInput(modifier, content, handler)` 注册的处理器由 `dispatch_pointer_event` 沿祖先链派发，**不需要** `on_click`；tap/drag 检测器消费统一 `PointerEvent`。
+- 新的 `pointer_input` 体系独立于此：`PointerInput(modifier, content, handler)` 注册的处理器由 `dispatch_pointer_event` 沿祖先链派发，**不需要** `on_click`；tap/drag 检测器消费统一 `PointerEvent`。
 - 滚动容器在 `measure`/`place` 阶段自动为滚动条预留 `SCROLLBAR_GUTTER`（12px）交叉轴空间，内容不被滚动条覆盖；移动端（android/ios）不预留。
 - Dock 拖拽入口只在 tab / tab 条同一行；面板内容区刻意不挂 `on_press`，不触发 drag & drop 提示。
 
@@ -95,16 +101,52 @@ Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment:
 
 | 模块 | 职责 | 主要 API |
 |---|---|---|
+| `compose::application` | 应用级全局对象与作用域注入 | `Application::{new, with, with_mut, get, set, set_global, global, clear_global}`、`LocalApplication::{provides, current, try_current}` |
+| `compose_macros` | L2 宏层：参数注入与块级调用改写 | `#[composable]`、`compose_call!`、`Compose!`、`runtime::{Changed, current_composer, with_composer}` |
 | `compose::slot_table` | SlotTable gap-buffer（线性槽 + gap + group + Anchor） | `SlotTable::{insert_data, set_data, get_data, remove_data, start_group, end_group, truncate_data, anchor, resolve}` |
 | `compose::applier` | 节点树变更抽象 | `NodeApplier`、`TreeApplier`、`with_applier`、`move_node`、`children_of` |
-| `compose::snapshot` | 事务性状态与观察 | `snapshot`、`withMutableSnapshot`、`apply_snapshot`（runtime）、`register_read/write_observer` |
+| `compose::snapshot` | 事务性状态与观察 | `snapshot`、`with_mutable_snapshot`、`apply_snapshot`（runtime）、`register_read/write_observer` |
 | `compose::modifier_node` | Modifier.Node 生命周期 | `ModifierNodeImpl`、`update`、`detach`、`delta_modifier` |
-| `compose::gesture` | pointerInput 手势 | `PointerEvent`、`PointerInput`、`detect_tap_gestures`、`detect_drag_gestures`、`dispatch_pointer_move` |
+| `compose::gesture` | pointer_input 手势 | `PointerEvent`、`PointerInput`、`detect_tap_gestures`、`detect_drag_gestures`、`dispatch_pointer_move` |
 | `compose::semantics` | 语义树 / 无障碍 | `build_tree`、`SemanticsTree::{find_by_test_tag, hit_test, focus_next, perform, perform_scroll, perform_set_text, to_json}`、`Modifier::{semantics, content_description, test_tag, role, merge_descendants, clear_and_set_semantics, hide_from_accessibility}` |
 | `compose::subcompose` | 兼容子组合请求队列 | `subcompose`、`pending`、`drain_requests`；常规 `MeasureCtx::subcompose` 已走同步路径 |
 | `compose-material::widgets::transition` | 可见性 / 内容转场 | `AnimatedVisibilityEx`、`AnimatedContent`、`VisibilityTransition`、`ContentTransform` |
-| `compose-material::nav3` | 状态驱动导航（对齐 AndroidX Navigation 3） | `NavKey`、`NavBackStack` / `remember_nav_back_stack`、`NavEntry`、`entry_provider`、`NavEntryDecorator`（`onPop` + 包裹）、`Scene` / `SceneState` / `SceneStrategy`、`SinglePaneSceneStrategy`、`DialogSceneStrategy`、`NavDisplay` + `NavDisplayBuilder`（转场 / 覆盖层 / 返回键注册）、`dispatch_back` |
+| `compose-material::nav3` | 状态驱动导航（对齐 AndroidX Navigation 3） | `NavKey`、`NavBackStack` / `remember_nav_back_stack`、`NavEntry`、`entry_provider`、`NavEntryDecorator`（`on_pop` + 包裹）、`Scene` / `SceneState` / `SceneStrategy`、`SinglePaneSceneStrategy`、`DialogSceneStrategy`、`NavDisplay` + `NavDisplayBuilder`（转场 / 覆盖层 / 返回键注册）、`dispatch_back` |
 | `compose-material::widgets::video` | 视频播放（参考 `rui_packages::video`） | `VideoSource`、`VideoDecoderBackend`、`VideoBackendCatalog`、`VideoPlayback`、`VideoPlayerController`、`Video`、`VideoControls`、`VideoPlayer`、`MockVideoBackend`；`build.rs` 探测 vcpkg/pkg-config FFmpeg 后启用 `cfg(compose_ffmpeg)` 真解码 |
+
+```rust
+struct Globals { route: MutableState<String>, launches: u32 }
+
+let globals = Application::new(Globals {
+    route: mutable_state_of("home".to_string()),
+    launches: 0,
+});
+Application::set_global(globals.clone()); // 可选：组合外也能 LocalApplication::current()
+
+struct MyApp { globals: Application<Globals> }
+impl App for MyApp {
+    fn content(&self) {
+        let globals = self.globals.clone();
+        LocalApplication::<Globals>::provides(globals, || { /* 组合内容 */ });
+    }
+}
+```
+
+```rust
+#[composable]
+fn Counter(label: &'static str, count: MutableState<i32>) {
+    Text(format!("{label}: {}", count.get()));
+}
+
+// 块内 PascalCase 调用自动穿线，无需逐个写 compose_call!
+Compose! {
+    Counter("count", count_state);
+    Text("plain", TextStyle::new(), Modifier::new());
+}
+
+// 非 PascalCase 或需排除的调用可用显式白名单
+Compose!([Counter], { Counter("count", count_state); });
+```
 
 > 对齐边界（诚实记录）：无 `@Composable` 编译器插件（Rust 手写闭包）；`SubcomposeLayout` 已支持同步组合与同轮测量，但停用 slot 的主动回收仍依赖作用域生命周期，`AnimatedContent` 旧内容尚不并行 exit；独立 `gesture::detect_tap_gestures` 仍是简化的 Release 判定，精确的按住即长按/单击延迟与双击互斥以 `LongClickable` 为准；GraphicsLayer 的 GPU 级变换受 valo 后端能力限制（alpha 生效，transform 命令已生成但渲染层暂降级）；平台无障碍桥接尚未接线（`to_json()` 是桥接数据契约）。
 
@@ -187,7 +229,7 @@ FabEx(IconName::Add, FabSize::Large, Modifier::new(), || {});
 ExtendedFab(IconName::Add, "Extended", Modifier::new(), || {});
 
 // 可展开 FAB：Up（向上）/ Side（向左）/ Fan（扇形）
-let open = remember(|| mutableStateOf(false));
+let open = remember(|| mutable_state_of(false));
 ExpandableFab(
     IconName::Add,
     &[(IconName::Edit, "编辑".into()), (IconName::Share, "分享".into())],
@@ -289,7 +331,7 @@ ctest --preset x64-linux-release
 ./examples/scripts/build_cross.sh wasm         # 只构建 Web/WASM
 ./examples/scripts/build_cross.sh android      # 只构建 Android
 
-# Web（wasm32 + wgpu WebGPU/WebGL，winit web 的 spawn_app / rAF 事件泵）
+# Web（wasm32 + wgpu WebGPU/WebGL，winit web 的 spawn_app / r_af 事件泵）
 ./examples/scripts/build_web.sh                # → story.wasm +（可选）web_dist/ 胶水
 ./examples/scripts/build_web.sh serve          # 本地静态服务器预览 web_dist
 #   等价于：cargo build --release --target wasm32-unknown-unknown -p examples --example story
@@ -302,7 +344,7 @@ ctest --preset x64-linux-release
 #   examples/story/android_lib.rs 只实现 compose_create_app_root 应用根注入；
 #   最终 .so 由 examples 的 story_android cdylib 链接两者产出。
 
-# iOS / OHOS（宿主驱动 C ABI；iOS 经 Swift/UIKit，OHOS 经 ArkTS/NAPI）
+# i_os / OHOS（宿主驱动 C ABI；i_os 经 Swift/UIKit，OHOS 经 ArkTS/NAPI）
 #   导出符号见 platform/ios.rs / platform/ohos.rs 顶部的符号表，
 #   宿主工程用 native/ 桥接模板（ComposeHost.swift / ComposeBridge.ets）
 ```
@@ -314,10 +356,10 @@ ctest --preset x64-linux-release
 | 能力 | 模块 | 桌面 | Web / 移动端 |
 |---|---|---|---|
 | 平台通道（Rust ↔ 宿主） | `services::channel` | 进程内注册表 | 宿主 C ABI 桥接 |
-| 剪贴板 | `services::clipboard` | `arboard` 真实实现 | 经 channel（`clipboardSet`/`clipboardGet`） |
-| 权限 | `services::permission` | 视为已授权 | 经 channel（`requestPermission`） |
+| 剪贴板 | `services::clipboard` | `arboard` 真实实现 | 经 channel（`clipboard_set`/`clipboard_get`） |
+| 权限 | `services::permission` | 视为已授权 | 经 channel（`request_permission`） |
 | 原生对话框 | `platform::dialog::NativeDialog` / `services::file_dialog` | `rfd` 真实实现：文件/多选/保存/文件夹/消息框，类型化结果 + 主线程回调 | `ErrorKind::Unavailable`（后续经宿主 `channel` 补齐） |
-| 网络请求 | `services::network` | `TcpStream` HTTP/1.1（`http://` GET/POST，零新增依赖） | 经 `channel`（`httpGet`/`httpPost`）交给宿主 fetch/OkHttp，支持 HTTPS |
+| 网络请求 | `services::network` | `TcpStream` HTTP/1.1（`http://` GET/POST，零新增依赖） | 经 `channel`（`http_get`/`http_post`）交给宿主 fetch/OkHttp，支持 HTTPS |
 | 应用生命周期 | `services::lifecycle` | Android 事件循环已接入（InitWindow→Resumed / TerminateWindow→Paused） |
 | 相机 / 蓝牙 | `platform/camera.rs` / `platform/bluetooth.rs` | 占位实现（`available()=false`），按平台经 cfg 接入 |
 
@@ -345,11 +387,11 @@ if let Ok(resp) = network::get("http://example.com/ping") {
 | `build_ios.sh` | `aarch64-apple-ios` 静态库 `libcompose.a` |
 | `build_ohos.sh` | `aarch64-unknown-linux-ohos`（Tier 3，`-Z build-std`） |
 
-> 注：iOS 需要 macOS + Xcode 工具链，OHOS 需要 DevEco + OHOS SDK，`aarch64-unknown-linux-ohos` target 需额外 `rustup target add` 且为 Tier 3。本环境已验证 `desktop`（含真实 arboard/rfd 后端）/ `aarch64-linux-android` / `wasm32-unknown-unknown`（`story` 示例）三端编译通过。Web 端 wasm-bindgen 版本须与 `Cargo.lock` 中的 `wasm-bindgen` crate 一致。
+> 注：i_os 需要 mac_os + Xcode 工具链，OHOS 需要 DevEco + OHOS SDK，`aarch64-unknown-linux-ohos` target 需额外 `rustup target add` 且为 Tier 3。本环境已验证 `desktop`（含真实 arboard/rfd 后端）/ `aarch64-linux-android` / `wasm32-unknown-unknown`（`story` 示例）三端编译通过。Web 端 wasm-bindgen 版本须与 `Cargo.lock` 中的 `wasm-bindgen` crate 一致。
 
 story 为 Storybook 式画廊，115 页分 10 大分组（Demos / Basics / Data Display / Layout / Navigation / Feedback / Advanced / Compose 对齐 / 多媒体 / Platform），每页用 `compose_material` 真实控件渲染；外壳为「分组侧栏 + 标题栏/菜单栏 + 状态栏 + 页面容器按需替换」。主题（Light/Dark）与种子色板（`THEME_PRESETS` + `ColorScheme::from_seed`）均在 Theme 菜单运行时切换（启动默认 light、palette 0）。
 
-**「Compose 对齐」演示分组（9 页）**：`SlotTable`（gap-buffer 增删探针）、`Applier`（自定义 applier 拦截计数）、`Snapshot`（隔离读 + 延迟写）、`Effects`（SideEffect / producedState / snapshotFlow / rememberUpdatedState）、`Modifier.Node & GraphicsLayer`（自定义测量节点 + 图层变换）、`Subcompose & Semantics`（按需子组合 + 语义树 JSON）、`pointerInput 手势`（tap/drag 实时计数 + combinedClickable 短按/长按互斥）、`AnimatedTransition`（Enter/Exit 与内容入场）、`Navigation 3`（状态驱动导航栈：push/pop、装饰器、对话框场景、返回键派发）。每页都带可交互控件 + 内部状态探针，便于对照 Jetpack Compose。
+**「Compose 对齐」演示分组（9 页）**：`SlotTable`（gap-buffer 增删探针）、`Applier`（自定义 applier 拦截计数）、`Snapshot`（隔离读 + 延迟写）、`Effects`（SideEffect / produced_state / snapshot_flow / remember_updated_state）、`Modifier.Node & GraphicsLayer`（自定义测量节点 + 图层变换）、`Subcompose & Semantics`（按需子组合 + 语义树 JSON）、`pointer_input 手势`（tap/drag 实时计数 + combined_clickable 短按/长按互斥）、`AnimatedTransition`（Enter/Exit 与内容入场）、`Navigation 3`（状态驱动导航栈：push/pop、装饰器、对话框场景、返回键派发）。每页都带可交互控件 + 内部状态探针，便于对照 Jetpack Compose。
 
 **「多媒体」演示分组（1 页）**：`Video` 默认播放内置 `MockVideoBackend` 帧源（无需素材即可看到画面），可用原生对话框打开本地 mp4/mkv/gif 等。解码在独立线程按 PTS 与墙钟对齐产出 RGBA，经单槽邮箱交回主线程逐帧分配新 `image_id` 上传 GPU；`VideoControls` 提供播放/暂停、首尾、±5s、点击进度条 seek，状态文本显示后端、分辨率、时钟、文件打开失败原因与解码错误。`build.rs` 探测到 vcpkg/pkg-config 的 FFmpeg 时启用真解码（本机已启用），否则自动退回 Mock 后端。`examples/build.rs` 为示例二进制写入 `DT_RPATH`（依赖库目录），因此直接运行 `target/release/examples/story` 无需再设 `LD_LIBRARY_PATH`。音频探测可见但当前无输出后端，播放为静音。
 
@@ -377,7 +419,7 @@ story 为 Storybook 式画廊，115 页分 10 大分组（Demos / Basics / Data 
      → valo::Context::render() → surface.acquire()/present()
 ```
 
-字体：扫描系统目录按 UI 优先级注册（拉丁/CJK/等宽各取一个，避免多份 TTC 常驻）+ `sans-serif`/`monospace` 别名；桌面扫 `/usr/share/fonts` 等，**Android 扫 `/system/fonts`**（Roboto + DroidSansFallback，真机可显示中文），iOS/OHOS 扫各自系统目录；只有 Web(wasm32) 无文件系统时用启发式度量兜底。文本度量经全局 `TextMeasurer` 注入布局阶段。
+字体：扫描系统目录按 UI 优先级注册（拉丁/CJK/等宽各取一个，避免多份 TTC 常驻）+ `sans-serif`/`monospace` 别名；桌面扫 `/usr/share/fonts` 等，**Android 扫 `/system/fonts`**（Roboto + DroidSansFallback，真机可显示中文），i_os/OHOS 扫各自系统目录；只有 Web(wasm32) 无文件系统时用启发式度量兜底。文本度量经全局 `TextMeasurer` 注入布局阶段。
 
 帧调度门控：交互事件立即渲染；`animations_active()` 期间连续帧；空闲 `Wait`。
 
@@ -387,19 +429,19 @@ story 为 Storybook 式画廊，115 页分 10 大分组（Demos / Basics / Data 
 
 | Compose | 本库（`compose::animation`） | 说明 |
 | --- | --- | --- |
-| `MonotonicFrameClock` / `withFrameNanos` | `clock_nanos()`（`advance_frame` 累积帧间隔） | **时长以墙钟为准**：同一 spec 在 30/60/120/144Hz 下历时一致 |
+| `MonotonicFrameClock` / `with_frame_nanos` | `clock_nanos()`（`advance_frame` 累积帧间隔） | **时长以墙钟为准**：同一 spec 在 30/60/120/144Hz 下历时一致 |
 | `AnimationSpec`（Tween/Spring/Snap/Keyframes/Infinite） | `AnimSpec` + `Tween` / `Spring` / `Snap` / `Keyframes` / `Infinite` | `Spring` 用阻尼振子**闭式解**（欠/临界/过阻尼），`Infinite` 带 `LoopMode::{Restart, Reverse}` |
 | `VectorConverter` / `AnimationVector` | `AnimatableValue`（`T ⇄ [f32;4]`）+ `AnimVector` | 一套仿真同时服务 `f32`/`Dp`/`Offset`/`Color` |
 | `Animatable<T, V>` | `Animatable<T>`（`remember_animatable` / `animate_to` / `snap_to` / `velocity`） | 中断续接**保留速度**（手势甩动交给弹簧） |
 | `Recomposer` 动画集合 | `RUNNING` 注册表（`tick_animations` 每帧驱动） | **静止即退集**：到位 / 不再被采样 / 作用域销毁即出集 |
-| `animateFloatAsState` | `animate_float_as_state` / `animate_dp_as_state` / `animate_color_as_state` | 追新目标；首帧静止落位（不入场补间） |
+| `animate_float_as_state` | `animate_float_as_state` / `animate_dp_as_state` / `animate_color_as_state` | 追新目标；首帧静止落位（不入场补间） |
 | `AnimatedVisibility` 入场 | `animate_progress_on(key, spec)` | key 变化即从 0 重播，播完退集 |
 
 补间**只在未到达目标时**留在注册表里；帧时钟只调度这些作用域做定向重组，
 到位后自动退出 → 静止画面零重组、零绘制、零上传。实测：`story` 空闲 CPU 时间增量为 0
 （改造前约 45% 常驻）。旧实现的两处结构性缺陷已消除：
 
-- 每个 `animateXAsState` 各挂一条**永久** `add_frame_driver` 且从不注销——每帧成本是
+- 每个 `animate_xas_state` 各挂一条**永久** `add_frame_driver` 且从不注销——每帧成本是
   O(创建过的动画数)；现在是 O(正在跑的动画数)。
 - 计时按「帧数 ÷ 假定 60fps」——高刷屏上 0.3s 动效实际只跑 0.15s，掉帧时又拖长；
   且弹簧的物理常数（单位/秒²）无从定义。
@@ -456,7 +498,7 @@ Snap / 重播 / 孤儿剪枝）、`crates/compose/tests/animation_idle.rs`（停
 
 | API | 说明 |
 |---|---|
-| `WindowConfig` | 标题 + 逻辑尺寸（`None` = 平台默认，语义同 `Dp.Unspecified`） |
+| `WindowConfig` | 标题 + 逻辑尺寸（`None` = 平台默认，语义同 `Dp.Unspecified`）+ `insets` | 窗口 `insets` 在首次组合前注入 `LocalWindowInsets`；`Modifier::window_insets_padding` / `ime_padding` 消费系统栏/输入法边距 |
 | `open_window(config, app) -> WindowHandle` | 打开新窗口；`app` 拥有该窗口的内容与主题（`App::content` / `App::theme`）。可在组合闭包或事件回调里调用（实际建窗在下一次事件循环迭代，避免重入运行时） |
 | `close_window(handle)` | 请求关闭；最后一个窗口关闭时应用退出 |
 | `current_window() -> Option<WindowHandle>` | 组合期 / 该窗口事件派发期间的当前窗口（子窗口里「关闭自己」的按钮用它） |
@@ -472,22 +514,22 @@ Snap / 重播 / 孤儿剪枝）、`crates/compose/tests/animation_idle.rs`（停
 - **输入态**：每窗口独立鼠标坐标；全局键盘焦点在窗口失焦时释放（`Focused(false) → clear_focus`）、指针离开窗口清悬停（`CursorLeft → pointer_leave`）；光标形状只应用到最近活动的窗口。
 - **关窗回收**：`Composition::dispose()` 回收该根的作用域 / 节点 / 视口 / 布局约束（根节点无父节点，可达性 GC 会把它当独立根保活，必须显式 `release_node`），随后 drop `Arc<Window>` 由平台销毁窗口。
 
-平台覆盖：桌面 / Web（winit 多窗口）完整支持；Android / iOS / OHOS 由各自宿主驱动单 Surface，多窗口需平台后端提供多个窗口句柄（story 的 Multiple Windows 页在这些平台显示说明占位）。
+平台覆盖：桌面 / Web（winit 多窗口）完整支持；Android / i_os / OHOS 由各自宿主驱动单 Surface，多窗口需平台后端提供多个窗口句柄（story 的 Multiple Windows 页在这些平台显示说明占位）。
 
 回归：`crates/compose/tests/multi_window.rs`（视口 / 布局 / 脏区按根隔离 + 关窗只回收本根）。
 
 ## 已知限制（第一阶段）
 
 - **多窗口已支持**（见上节「多窗口」）：每窗口一个 `Kernel`，共享同一运行时（节点对象图 + 状态/作用域 arena）。仍未支持的是「同一窗口内的多个 Composition 并存」——`DockLayout` 的「浮动窗口」仍是树内绝对定位浮层（带标题栏拖动/缩放/回靠），不是 OS 级独立窗口
-- Docking 面板注册表为 thread_local 全局表（单组合前提）：注册表与几何表按组合期刷新，跨组合/多实例并存需额外隔离；标签头拖放的释放点依赖核心 `begin_drag_2d_with_end` 的抬起回调
+- Docking 面板注册表为 thread_local 全局表（单组合前提）：注册表与几何表按组合期刷新，跨组合/多实例并存需额外隔离；标签头拖放的释放点依赖核心 `begin_drag_2dwith_end` 的抬起回调
 - 重组复用按位置编码（对齐 SlotTable 语义），**同作用域内 if/else 分支结构需稳定**（Compose 同规则，需 key 的场景用 `keyed_remember`）
 - `TextField` 为精简版（点击聚焦 + 字符/退格路由 + 鼠标拖选）；无 IME / 复杂选区；`RichTextEditor` 有完整跨块拖选 + 撤销重做 + 查找
 - 坐标系为窗口物理像素，`Density` 贯通（dp 逻辑像素）待接
 - 平台覆盖：
   - **desktop**：✅ 编译并通过 GUI 实机验证（本机 Intel UHD 730 + wgpu 正常出帧，空闲 CPU 实测 0%）。
-  - **Android**：✅ `aarch64-linux-android` 编译通过 + APK 打包/安装验证（`platform/android.rs` 用 `android-activity` 的 `poll_events` 直驱，从 `native_window()` 取 `ANativeWindow` 喂 `create_surface_from_native_window`；触摸→鼠标单指映射）。Manifest 须 `android:hasCode="false"`（纯 NativeActivity 无 dex）且 .so 以 STORED 打入并 16KB 对齐，否则 `INSTALL_FAILED_INVALID_APK: code is missing`。字体从 `/system/fonts` 加载 Roboto/DroidSansFallback，真机文字正常显示。
+  - **Android**：✅ `aarch64-linux-android` 编译通过 + APK 打包/安装验证（`platform/android.rs` 用 `android-activity` 的 `poll_events` 直驱，从 `native_window()` 取 `ANativeWindow` 喂 `create_surface_from_native_window`；触摸→鼠标单指映射）。Manifest 须 `android:has_code="false"`（纯 NativeActivity 无 dex）且 .so 以 STORED 打入并 16KB 对齐，否则 `INSTALL_FAILED_INVALID_APK: code is missing`。字体从 `/system/fonts` 加载 Roboto/DroidSansFallback，真机文字正常显示。
   - **Web (wasm32)**：✅ 编译通过（`compose` 库 + `story` 示例，`cargo check/build --target wasm32-unknown-unknown -p examples --example story` 实测 Finished）；winit 在 wasm32 下使用 `web_time::Instant`，已通过 cfg 别名兼容。本环境因 overlayfs 拒绝 `utimes` 导致 cargo 解包失败，需 `LD_PRELOAD` 一个把 `utimes/utimensat` 置为 no-op 的 shim 才能跑通，普通机器无需此步）。
-  - **iOS / OHOS**：代码采用宿主驱动 C ABI 模型（`platform/ios.rs` / `platform/ohos.rs` 导出 `compose_ios_*` / `compose_ohos_*` 符号），但需 macOS+Xcode / DevEco+OHOS SDK 实机接入，暂未在本环境编译。
+  - **i_os / OHOS**：代码采用宿主驱动 C ABI 模型（`platform/ios.rs` / `platform/ohos.rs` 导出 `compose_ios_*` / `compose_ohos_*` 符号），但需 mac_os+Xcode / DevEco+OHOS SDK 实机接入，暂未在本环境编译。
 - 权重布局 `Modifier.weight(w, fill)` 已实现，`IntrinsicMeasurements` 未实现
 
 ## 验证策略

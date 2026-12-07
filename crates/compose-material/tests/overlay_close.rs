@@ -13,7 +13,7 @@ use compose::layout::{
     set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, advance_frame, mutableStateOf, remember};
+use compose::runtime::{Composition, Recomposer, advance_frame, mutable_state_of, remember};
 use compose_material::{BottomSheet, OverlayHost, SnackbarHost, RememberSnackbarHostState, Text};
 
 fn pump(root: compose::layout::NodeRef) {
@@ -31,7 +31,7 @@ fn bottom_sheet_closes_on_scrim_click() {
     comp.set_content(move || {
         let s = s.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let open = remember(|| mutableStateOf(false));
+            let open = remember(|| mutable_state_of(false));
             *s.borrow_mut() = Some(open);
             OverlayHost(Modifier::new().fill_max_size(), move || {
                 BottomSheet(open, 160.0, || {

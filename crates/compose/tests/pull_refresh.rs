@@ -6,13 +6,13 @@ use compose::layout::{
     pull_move_global, DrawCmd, Modifier, TextStyle,
 };
 use compose::material::{MaterialTheme, ColorScheme};
-use compose::runtime::{mutableStateOf, Composer};
+use compose::runtime::{mutable_state_of, Composer};
 use compose_material::{PullToRefresh, Text};
 
 /// 组装一个含 `PullToRefresh` 的页面，返回 (root, refreshing, 触发次数)。
 fn setup() -> (compose::layout::NodeRef, compose::runtime::MutableState<bool>, compose::runtime::MutableState<usize>) {
-    let refreshing = mutableStateOf(false);
-    let triggered = mutableStateOf(0usize);
+    let refreshing = mutable_state_of(false);
+    let triggered = mutable_state_of(0usize);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {
@@ -74,7 +74,7 @@ fn pull_outside_target_is_ignored() {
 /// 刷新态应渲染「液面 + 谷底进度环」（液态下拉刷新视觉路径真正执行）。
 #[test]
 fn pull_refresh_draws_indicator_when_refreshing() {
-    let refreshing = mutableStateOf(true);
+    let refreshing = mutable_state_of(true);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = compose::runtime::Composition::new(root.clone());
     comp.set_content(move || {

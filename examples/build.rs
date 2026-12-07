@@ -82,7 +82,7 @@ fn main() {
     for dir in candidate_lib_dirs() {
         if has_ffmpeg_lib(&dir) {
             if target_os == "linux" {
-                // DT_RPATH 也覆盖间接依赖；macOS 不支持该开关。
+                // DT_RPATH 也覆盖间接依赖；mac_os 不支持该开关。
                 println!("cargo:rustc-link-arg=-Wl,--disable-new-dtags");
             }
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());

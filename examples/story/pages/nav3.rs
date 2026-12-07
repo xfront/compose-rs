@@ -22,6 +22,7 @@ fn dialog_props() -> DialogProperties {
     }
 }
 
+#[composable]
 fn build_entry(key: &Route, stack: NavBackStack<Route>) -> NavEntry<Route> {
     match key {
         Route::List => NavEntry::new(key.clone(), move |_| {
@@ -119,6 +120,7 @@ fn build_entry(key: &Route, stack: NavBackStack<Route>) -> NavEntry<Route> {
     }
 }
 
+#[composable]
 pub(crate) fn page_nav3() {
     let stack = remember(|| NavBackStack::new(vec![Route::List]));
     let s = stack;
@@ -221,7 +223,7 @@ pub(crate) fn page_nav3() {
     );
     Spacer(Modifier::new().height(8.0));
     Text(
-        "Escape 键 = 系统返回：对话框中先关对话框，单页时由 NavDisplay 的 onBack 接管（默认栈深 > 1 才弹栈）。",
+        "Escape 键 = 系统返回：对话框中先关对话框，单页时由 NavDisplay 的 on_back 接管（默认栈深 > 1 才弹栈）。",
         TextStyle::new()
             .size(11.0)
             .color(theme_colors().on_surface_variant),

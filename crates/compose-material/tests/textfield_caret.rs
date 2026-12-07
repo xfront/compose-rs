@@ -8,7 +8,7 @@ use compose::layout::{
     perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composer, Composition, Recomposer, mutableStateOf};
+use compose::runtime::{Composer, Composition, Recomposer, mutable_state_of};
 use compose_material::{InputChar, TextField};
 
 fn setup() -> (
@@ -16,7 +16,7 @@ fn setup() -> (
     compose::runtime::MutableState<String>,
 ) {
     let root = create_root_node(Alignment::TopStart);
-    let value = mutableStateOf(String::new());
+    let value = mutable_state_of(String::new());
     let comp = Composition::new(root.clone());
     let v2 = value;
     comp.set_content(move || {

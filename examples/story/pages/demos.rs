@@ -3,6 +3,7 @@
 use crate::common::*;
 use crate::prelude::*;
 
+#[composable]
 pub(crate) fn page_spreadsheet() {
     let colors = theme_colors();
     section("Quarterly report · Q4 2026");
@@ -43,9 +44,7 @@ pub(crate) fn page_spreadsheet() {
             Spacer(Modifier::new().width(10.0));
             Text(
                 "=SUM(D2:D7)  ·  毛利率 = (收入 − 成本) / 收入  ·  数据每 5 分钟刷新",
-                TextStyle::new()
-                    .size(11.5)
-                    .color(colors.on_surface_variant),
+                TextStyle::new().size(11.5).color(colors.on_surface_variant),
                 Modifier::new(),
             );
         },
@@ -102,7 +101,13 @@ pub(crate) fn page_spreadsheet() {
     );
 }
 
-pub(crate) fn stat_card(label: &'static str, value: &'static str, delta: &'static str, positive: bool) {
+#[composable]
+pub(crate) fn stat_card(
+    label: &'static str,
+    value: &'static str,
+    delta: &'static str,
+    positive: bool,
+) {
     let colors = theme_colors();
     let chip_fg = if positive {
         Color::rgb(0.13, 0.53, 0.30)
@@ -153,9 +158,7 @@ pub(crate) fn stat_card(label: &'static str, value: &'static str, delta: &'stati
                     Spacer(Modifier::new().width(6.0));
                     Text(
                         "vs last quarter",
-                        TextStyle::new()
-                            .size(10.0)
-                            .color(colors.on_surface_variant),
+                        TextStyle::new().size(10.0).color(colors.on_surface_variant),
                         Modifier::new(),
                     );
                 },
@@ -164,11 +167,12 @@ pub(crate) fn stat_card(label: &'static str, value: &'static str, delta: &'stati
     );
 }
 
+#[composable]
 pub(crate) fn page_chat() {
-    let input = remember(|| mutableStateOf(String::new()));
-    let rich = remember(|| mutableStateOf(String::new()));
+    let input = remember(|| mutable_state_of(String::new()));
+    let rich = remember(|| mutable_state_of(String::new()));
     let msgs = remember(|| {
-        mutableStateOf(vec![
+        mutable_state_of(vec![
             ("Hey! The new story build looks sharp.".to_string(), false, "09:41".to_string()),
             ("Thanks — gradients and the new hero header just landed.".to_string(), true, "09:42".to_string()),
             ("Can you ship the hero transition demo too?".to_string(), false, "09:42".to_string()),
@@ -248,9 +252,7 @@ pub(crate) fn page_chat() {
                             if mine {
                                 Text(
                                     at.clone(),
-                                    TextStyle::new()
-                                        .size(9.5)
-                                        .color(colors.on_surface_variant),
+                                    TextStyle::new().size(9.5).color(colors.on_surface_variant),
                                     Modifier::new().padding_hv(0.0, 6.0),
                                 );
                                 Spacer(Modifier::new().width(6.0));
@@ -260,9 +262,7 @@ pub(crate) fn page_chat() {
                                 Spacer(Modifier::new().width(6.0));
                                 Text(
                                     at.clone(),
-                                    TextStyle::new()
-                                        .size(9.5)
-                                        .color(colors.on_surface_variant),
+                                    TextStyle::new().size(9.5).color(colors.on_surface_variant),
                                     Modifier::new().padding_hv(0.0, 6.0),
                                 );
                             }
@@ -399,10 +399,10 @@ pub(crate) struct AnimCtrl {
 impl AnimCtrl {
     fn new(duration: f32, looping: bool) -> Self {
         Self {
-            start: mutableStateOf(None),
-            paused_total: mutableStateOf(0.0),
-            paused_at: mutableStateOf(None),
-            velocity: mutableStateOf(0.0),
+            start: mutable_state_of(None),
+            paused_total: mutable_state_of(0.0),
+            paused_at: mutable_state_of(None),
+            velocity: mutable_state_of(0.0),
             duration,
             looping,
         }
@@ -714,6 +714,7 @@ pub(crate) fn register_anim_driver(ctrl: AnimCtrl) {
 }
 
 /// 演示卡片：画布在上，编号说明与按钮在下（`make_section`）。
+#[composable]
 pub(crate) fn anim_card(
     caption: &str,
     buttons: Vec<(&'static str, std::rc::Rc<dyn Fn()>)>,
@@ -767,6 +768,7 @@ pub(crate) fn anim_card(
     Spacer(Modifier::new().height(12.0));
 }
 
+#[composable]
 pub(crate) fn page_animation() {
     section("Animation");
     Spacer(Modifier::new().height(8.0));
@@ -774,8 +776,8 @@ pub(crate) fn page_animation() {
     // ── 1 · Tween — 一个控制器同时驱动位置 + 颜色 + 尺寸（自动循环）──
     // 绘制闭包只读取「组合阶段捕获的值」，绝不在绘制时访问 MutableState（避免 with_rt 重入）。
     {
-        let run = remember(|| mutableStateOf(true));
-        let t0 = remember(|| mutableStateOf(Some(std::time::Instant::now())));
+        let run = remember(|| mutable_state_of(true));
+        let t0 = remember(|| mutable_state_of(Some(std::time::Instant::now())));
         let sid = current_scope_id();
         remember(|| {
             if let Some(sid) = sid {
@@ -837,8 +839,8 @@ pub(crate) fn page_animation() {
 
     // ── 2 · SpringSimulation — underdamped / critical / overdamped ──
     {
-        let run = remember(|| mutableStateOf(false));
-        let t0 = remember(|| mutableStateOf(None::<std::time::Instant>));
+        let run = remember(|| mutable_state_of(false));
+        let t0 = remember(|| mutable_state_of(None::<std::time::Instant>));
         let sid = current_scope_id();
         remember(|| {
             if let Some(sid) = sid {
@@ -905,8 +907,8 @@ pub(crate) fn page_animation() {
 
     // ── 3 · CurvedAnimation — 同一控制器，四种曲线（自动循环）──
     {
-        let run = remember(|| mutableStateOf(true));
-        let t0 = remember(|| mutableStateOf(Some(std::time::Instant::now())));
+        let run = remember(|| mutable_state_of(true));
+        let t0 = remember(|| mutable_state_of(Some(std::time::Instant::now())));
         let sid = current_scope_id();
         remember(|| {
             if let Some(sid) = sid {
@@ -978,12 +980,12 @@ pub(crate) fn page_animation() {
     {
         type BallState = (f32, f32, f32, (f32, f32, f32));
         let cur: MutableState<BallState> =
-            remember(|| mutableStateOf((0.2f32, 30.0f32, 12.0f32, (0.2f32, 0.6f32, 1.0f32))));
+            remember(|| mutable_state_of((0.2f32, 30.0f32, 12.0f32, (0.2f32, 0.6f32, 1.0f32))));
         let tgt: MutableState<BallState> =
-            remember(|| mutableStateOf((0.2f32, 30.0f32, 12.0f32, (0.2f32, 0.6f32, 1.0f32))));
-        let t0 = remember(|| mutableStateOf(None::<std::time::Instant>));
-        let run = remember(|| mutableStateOf(false));
-        let seed = remember(|| mutableStateOf(1u64));
+            remember(|| mutable_state_of((0.2f32, 30.0f32, 12.0f32, (0.2f32, 0.6f32, 1.0f32))));
+        let t0 = remember(|| mutable_state_of(None::<std::time::Instant>));
+        let run = remember(|| mutable_state_of(false));
+        let seed = remember(|| mutable_state_of(1u64));
         let sid = current_scope_id();
         remember(|| {
             if let Some(sid) = sid {
@@ -1486,6 +1488,7 @@ pub(crate) fn motion_tone(colors: ColorScheme, i: usize) -> (Color, Color) {
 }
 
 /// SharedAxis / FadeScale 的演示内容：一整块「列表项」卡片。
+#[composable]
 pub(crate) fn motion_panel(
     bg: Color,
     fg: Color,
@@ -1538,9 +1541,7 @@ pub(crate) fn motion_panel(
                                     Spacer(Modifier::new().height(3.0));
                                     Text(
                                         sub,
-                                        TextStyle::new()
-                                            .size(12.0)
-                                            .color(fg.mix(bg, 0.26)),
+                                        TextStyle::new().size(12.0).color(fg.mix(bg, 0.26)),
                                         Modifier::new(),
                                     );
                                 },
@@ -1556,6 +1557,7 @@ pub(crate) fn motion_panel(
     );
 }
 
+#[composable]
 pub(crate) fn page_material_motion() {
     let colors = theme_colors();
     section("Material Motion（SharedAxis / FadeScale）");
@@ -1568,8 +1570,8 @@ pub(crate) fn page_material_motion() {
     Spacer(Modifier::new().height(12.0));
 
     // ── SharedAxis · X ──
-    let hkey = remember(|| mutableStateOf(0u64));
-    let hfwd = remember(|| mutableStateOf(true));
+    let hkey = remember(|| mutable_state_of(0u64));
+    let hfwd = remember(|| mutable_state_of(true));
     {
         let (k, f) = (hkey, hfwd);
         let prev = btn("Previous", move || {
@@ -1602,8 +1604,8 @@ pub(crate) fn page_material_motion() {
     }
 
     // ── SharedAxis · Y ──
-    let vkey = remember(|| mutableStateOf(0u64));
-    let vfwd = remember(|| mutableStateOf(true));
+    let vkey = remember(|| mutable_state_of(0u64));
+    let vfwd = remember(|| mutable_state_of(true));
     {
         let (k, f) = (vkey, vfwd);
         let prev = btn("Previous", move || {
@@ -1630,7 +1632,7 @@ pub(crate) fn page_material_motion() {
     }
 
     // ── FadeScale ──
-    let fkey = remember(|| mutableStateOf(0u64));
+    let fkey = remember(|| mutable_state_of(0u64));
     {
         let k = fkey;
         let replay = btn("Replay", move || k.update(|n| *n += 1));
@@ -1648,11 +1650,12 @@ pub(crate) fn page_material_motion() {
     }
 }
 
+#[composable]
 pub(crate) fn page_pull_refresh() {
     let colors = theme_colors();
-    let refreshing = remember(|| mutableStateOf(false));
-    let stamp = remember(|| mutableStateOf(0usize));
-    let tick = remember(|| mutableStateOf(0u32));
+    let refreshing = remember(|| mutable_state_of(false));
+    let stamp = remember(|| mutable_state_of(0usize));
+    let tick = remember(|| mutable_state_of(0u32));
     // 模拟 ~0.5s 网络延迟后完成刷新。驱动只在组合时注册一次（回调里注册会
     // 随刷新次数累积泄漏）；结束写 false 仅在 true→false 时刻发生一次。
     remember(|| {
@@ -1728,6 +1731,7 @@ pub(crate) fn page_pull_refresh() {
     );
 }
 
+#[composable]
 pub(crate) fn mini_stat(label: &'static str, value: &'static str, colors: ColorScheme) {
     Column(
         Modifier::new(),
@@ -1749,9 +1753,10 @@ pub(crate) fn mini_stat(label: &'static str, value: &'static str, colors: ColorS
     );
 }
 
+#[composable]
 pub(crate) fn page_hero() {
     let colors = theme_colors();
-    let open = remember(|| mutableStateOf(false));
+    let open = remember(|| mutable_state_of(false));
     // 单一进度 t 驱动头图高度 / 头像尺寸 / 详情透明度，展开收拢天然同步。
     let t = animate_float_as_state(
         if open.get() { 1.0 } else { 0.0 },
@@ -1826,9 +1831,7 @@ pub(crate) fn page_hero() {
                                 Spacer(Modifier::new().height(2.0));
                                 Text(
                                     "Staff Engineer · Design Systems",
-                                    TextStyle::new()
-                                        .size(12.0)
-                                        .color(colors.on_surface_variant),
+                                    TextStyle::new().size(12.0).color(colors.on_surface_variant),
                                     Modifier::new(),
                                 );
                             },
@@ -1837,10 +1840,7 @@ pub(crate) fn page_hero() {
                 );
                 // 高度与透明度都随 t 增长：t=0 时整块被裁掉，不占位。
                 Box(
-                    Modifier::new()
-                        .fill_max_width()
-                        .height(t * 84.0)
-                        .clip(0.0),
+                    Modifier::new().fill_max_width().height(t * 84.0).clip(0.0),
                     Alignment::TopStart,
                     move || {
                         Column(
@@ -1895,6 +1895,7 @@ pub(crate) fn page_hero() {
     );
 }
 
+#[composable]
 pub(crate) fn fade_panel(
     bg1: Color,
     bg2: Color,
@@ -1953,9 +1954,10 @@ pub(crate) fn fade_panel(
     );
 }
 
+#[composable]
 pub(crate) fn page_cross_fade() {
     let colors = theme_colors();
-    let sel = remember(|| mutableStateOf(0usize));
+    let sel = remember(|| mutable_state_of(0usize));
     section("Cross Fade（内容渐隐渐显）");
     Text(
         "切换选项：旧内容淡出、新内容淡入，同一容器内交叉过渡".to_string(),
@@ -2016,9 +2018,10 @@ pub(crate) fn page_cross_fade() {
     );
 }
 
+#[composable]
 pub(crate) fn page_custom_widget() {
     let colors = theme_colors();
-    let v = remember(|| mutableStateOf(0.62f32));
+    let v = remember(|| mutable_state_of(0.62f32));
     let shown = animate_float_as_state(v.get(), Spring::bouncy());
     section("Custom Widget（Canvas 自绘仪表盘）");
     Text(
@@ -2129,6 +2132,7 @@ pub(crate) fn page_custom_widget() {
     });
 }
 
+#[composable]
 pub(crate) fn status_pill(text: &'static str, bg: Color, fg: Color) {
     Box(
         Modifier::new().background(bg, 999.0).padding_ltrb(10.0, 4.0, 10.0, 4.0),
@@ -2144,6 +2148,7 @@ pub(crate) fn status_pill(text: &'static str, bg: Color, fg: Color) {
 }
 
 /// 异步任务的步骤行：圆点（待办 / 进行中 / 完成）+ 名称 + 状态。
+#[composable]
 pub(crate) fn async_step(label: &'static str, state: u8, colors: ColorScheme) {
     let (dot, text) = match state {
         0 => (colors.outline_variant, colors.on_surface_variant),
@@ -2195,24 +2200,23 @@ pub(crate) fn async_step(label: &'static str, state: u8, colors: ColorScheme) {
             );
             Text(
                 status,
-                TextStyle::new()
-                    .size(11.0)
-                    .color(if state == 0 {
-                        colors.outline
-                    } else {
-                        colors.primary
-                    }),
+                TextStyle::new().size(11.0).color(if state == 0 {
+                    colors.outline
+                } else {
+                    colors.primary
+                }),
                 Modifier::new(),
             );
         },
     );
 }
 
+#[composable]
 pub(crate) fn page_async() {
     let colors = theme_colors();
     // 0 = idle / 1 = running / 2 = done
-    let phase = remember(|| mutableStateOf(0u8));
-    let prog = remember(|| mutableStateOf(0.0f32));
+    let phase = remember(|| mutable_state_of(0u8));
+    let prog = remember(|| mutable_state_of(0.0f32));
     // 组合期注册一次：只有运行中才请求续帧（结束即停驱，保持空闲休眠）。
     remember(|| {
         let (phase, prog) = (phase, prog);
@@ -2241,7 +2245,7 @@ pub(crate) fn page_async() {
     Spacer(Modifier::new().height(8.0));
     // 真实协程：compose::async_rt 的 spawn/sleep 按 feature 走 tokio / async-std / 默认帧时钟。
     // Future 在主线程 poll ⇒ await 之后可直接更新状态；外部执行器只负责定时/阻塞池。
-    let coroutines = remember(|| mutableStateOf(0u32));
+    let coroutines = remember(|| mutable_state_of(0u32));
     Row(
         Modifier::new().fill_max_width(),
         Arrangement::Start,
@@ -2326,11 +2330,7 @@ pub(crate) fn page_async() {
                                 colors.on_primary_container,
                             );
                         } else {
-                            status_pill(
-                                "IDLE",
-                                colors.surface_variant,
-                                colors.on_surface_variant,
-                            );
+                            status_pill("IDLE", colors.surface_variant, colors.on_surface_variant);
                         }
                     },
                 );
@@ -2393,19 +2393,16 @@ pub(crate) fn page_async() {
                 );
                 Spacer(Modifier::new().width(8.0));
                 let (ph, pg) = (phase, prog);
-                TextButton(
-                    "Reset",
-                    Modifier::new(),
-                    move || {
-                        pg.set(0.0);
-                        ph.set(0);
-                    },
-                );
+                TextButton("Reset", Modifier::new(), move || {
+                    pg.set(0.0);
+                    ph.set(0);
+                });
             },
         );
     });
 }
 
+#[composable]
 pub(crate) fn metric_tile(label: &'static str, value: String, color: Color, colors: ColorScheme) {
     Column(
         Modifier::new().padding_ltrb(20.0, 8.0, 20.0, 8.0),
@@ -2427,10 +2424,11 @@ pub(crate) fn metric_tile(label: &'static str, value: String, color: Color, colo
     );
 }
 
+#[composable]
 pub(crate) fn page_reactive() {
     let colors = theme_colors();
-    let count = remember(|| mutableStateOf(3i32));
-    let step = remember(|| mutableStateOf(1i32));
+    let count = remember(|| mutable_state_of(3i32));
+    let step = remember(|| mutable_state_of(1i32));
     section("Reactive & DSL（state → UI 自动刷新）");
     Text(
         "只修改状态，界面由组合自动推导；派生值在组合期直接计算，无手动刷新".to_string(),
@@ -2449,12 +2447,7 @@ pub(crate) fn page_reactive() {
             move || {
                 metric_tile("count", format!("{}", n), colors.primary, colors);
                 metric_tile("count × 2", format!("{}", n * 2), colors.tertiary, colors);
-                metric_tile(
-                    "count²",
-                    format!("{}", n * n),
-                    colors.secondary,
-                    colors,
-                );
+                metric_tile("count²", format!("{}", n * n), colors.secondary, colors);
                 metric_tile(
                     "parity",
                     if n % 2 == 0 { "even" } else { "odd" }.to_string(),
@@ -2519,7 +2512,7 @@ pub(crate) fn page_reactive() {
 
     card_section("声明式组合", move || {
         CodeBlock(
-            "let count = remember(|| mutableStateOf(3));\nlet step  = remember(|| mutableStateOf(1));\n\nText(format!(\"count = {}\", count.get()), ..);\n\nButton(Modifier::new(), move || {\n    count.update(|v| *v += step.get());\n}, ..);",
+            "let count = remember(|| mutable_state_of(3));\nlet step  = remember(|| mutable_state_of(1));\n\n_text(format!(\"count = {}\", count.get()), ..);\n\n_button(Modifier::new(), move || {\n    count.update(|v| *v += step.get());\n}, ..);",
             Modifier::new(),
         );
     });

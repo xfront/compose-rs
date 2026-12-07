@@ -12,7 +12,7 @@ use compose::layout::{
     set_viewport,
 };
 use compose::material::{ColorScheme, IconName, MaterialTheme};
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, remember, with_rt_pub};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of, remember, with_runtime};
 use compose_material::{
     AppBarAction, AutoHideToolbar, OverlayHost, Text, Toolbar, ToolbarEx, VerticalScroll,
     close_top_overlay, open_overlay,
@@ -31,7 +31,7 @@ fn pump(root: NodeRef, frames: usize) {
 }
 
 fn scroll_nodes() -> Vec<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         rt.all_nodes()
             .filter(|n| n.borrow().scroll.as_ref().map(|s| s.vertical).unwrap_or(false))
             .cloned()
@@ -40,7 +40,7 @@ fn scroll_nodes() -> Vec<NodeRef> {
 }
 
 fn clickable_nodes() -> Vec<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         rt.all_nodes()
             .filter(|n| n.borrow().on_click.is_some())
             .cloned()
@@ -136,7 +136,7 @@ fn auto_hide_toolbar_keeps_expanded_while_menu_open() {
     let root = boot(move || {
         let slot = slot.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let h = remember(|| mutableStateOf(false));
+            let h = remember(|| mutable_state_of(false));
             *slot.borrow_mut() = Some(h);
             AutoHideToolbar(h, 48.0, Modifier::new().background(SHELL_BG, 0.0), move || {
                 Toolbar(
@@ -405,7 +405,7 @@ fn scaffold_autohide_menu_select_then_reopen() {
     let root = boot(move || {
         let slot = slot.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
+            let hidden = remember(|| mutable_state_of(false));
             let slot = slot.clone();
             OverlayHost(Modifier::new().fill_max_size(), move || {
                 let slot = slot.clone();
@@ -479,7 +479,7 @@ fn menu_stays_clickable_under_high_frequency_recompose() {
         let slot = slot.clone();
         let frame = frame_slot.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
+            let hidden = remember(|| mutable_state_of(false));
             let slot = slot.clone();
             let frame = frame.clone();
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -562,7 +562,7 @@ fn scaffold_autohide_menu_state_change_then_reopen() {
     let root = boot(move || {
         let slot = slot.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
+            let hidden = remember(|| mutable_state_of(false));
             let slot = slot.clone();
             OverlayHost(Modifier::new().fill_max_size(), move || {
                 let slot = slot.clone();
@@ -575,7 +575,7 @@ fn scaffold_autohide_menu_state_change_then_reopen() {
                         AutoHideToolbar(hidden, 48.0, Modifier::new(), move || {
                             let slot = slot.clone();
                             // 关键：菜单回调写 compose state，且 toolbar 读取它 ⇒ 重组
-                            let quality = remember(|| mutableStateOf(0usize));
+                            let quality = remember(|| mutable_state_of(0usize));
                             let _current = quality.get();
                             let q = quality;
                             let slots = slot.clone();
@@ -633,7 +633,7 @@ fn labeled_quality_menu_open_then_all_controls_responsive() {
     let root = boot(move || {
         let slot = slot.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
+            let hidden = remember(|| mutable_state_of(false));
             let slot = slot.clone();
             OverlayHost(Modifier::new().fill_max_size(), move || {
                 let slot = slot.clone();

@@ -12,7 +12,7 @@
 //! **架构约束**：布局几何挂在 `DockLayout` 根节点上（每趟重建），悬停/双击等交互瞬时
 //! 状态由 `remember` 持有同一 `Rc<RefCell>` 并挂到该节点，绘制闭包捕获句柄直接读，
 //! 不经 runtime（避免借用重入）。组合外 API（面板注册表、事件队列、布局存储、主题镜像）
-//! 仍用 `rt_local!`，见各处注释。拖拽提交点依赖核心引擎的 `begin_drag_2d_with_end`
+//! 仍用 `rt_local!`，见各处注释。拖拽提交点依赖核心引擎的 `begin_drag_2dwith_end`
 //! （抬起时给出最终全局坐标）。
 
 use std::cell::{Cell, RefCell};
@@ -26,18 +26,18 @@ use compose::cursor::{Cursor, set_cursor};
 use compose::foundation::Color;
 use compose::layout::{
     Alignment, Arrangement, Box, Canvas, Clickable, Column, CrossAxisAlignment, DrawBuilder,
-    GlassSpec, Modifier, NodeRef, Policy, Row, Spacer, add_node, begin_drag_2d_full,
-    drag_2d_cancel_global, hoverable, invalidate_draw_node,
+    GlassSpec, Modifier, NodeRef, Policy, Row, Spacer, add_node, begin_drag_2dfull,
+    drag_2dcancel_global, hoverable, invalidate_draw_node,
     last_pointer_global, node_abs_rect, scroll_by, scroll_metrics, viewport_size,
     with_content_scope,
 };
 use compose::material::{ColorScheme, IconName, glass_spec, icon, theme_colors};
-use compose::runtime::{MutableState, mutableStateOf, remember, with_rt_pub};
+use compose::runtime::{MutableState, mutable_state_of, remember, with_runtime};
 
 use crate::tokens;
 use crate::widgets::{GlassOrBg, HorizontalScroll, Text};
 
-use super::dock_layout::{DockLayout, WINDOW_MAIN, WindowBounds, WindowId};
+use super::dock_layout::{DockLayout as DockLayoutModel, WINDOW_MAIN, WindowBounds, WindowId};
 pub use super::dock_model::{
     AnchorId, DockDirection, DockNodeId, DockRegion, DockTarget, DockableOptions, DockingSettings,
     DockingStyle, EmptyAnchorVisibility, NodeIdGenerator, TabPreference, region_is_allowed,
@@ -205,6 +205,7 @@ pub fn docking_theme() -> DockingTheme {
 }
 
 /// `ProvideDockingTheme(theme) { content }`（KT `DockingTheme` 顶层 Provider）。
+#[compose::composable]
 pub fn ProvideDockingTheme(theme: DockingTheme, content: impl Fn() + 'static) {
     set_docking_theme_global(theme);
     content();
@@ -531,7 +532,7 @@ impl PartialEq for DockNode {
 compose::rt_local! {
     /// 节点 id 生成器（会话基址 + 计数器，见 [`NodeIdGenerator`]）。
     static NODE_IDS: RefCell<NodeIdGenerator> = RefCell::new(NodeIdGenerator::new());
-    /// 全局标签条位置偏好（`TabPreference::Default` 解析为此值，对齐 KT 的全局 tabPosition）。
+    /// 全局标签条位置偏好（`TabPreference::Default` 解析为此值，对齐 KT 的全局 tab_position）。
     static TAB_DEFAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
@@ -660,7 +661,7 @@ fn leaf_min_along(id: PanelId, along_width: bool, settings: DockingSettings) -> 
     }
 }
 
-/// 子树沿某轴所需的最小尺寸（对齐 KT `clampProportion` 的尺寸传播）。
+/// 子树沿某轴所需的最小尺寸（对齐 KT `clamp_proportion` 的尺寸传播）。
 ///
 /// 同轴分割累加、异轴分割取最大——嵌套分割时两侧的可压缩量不同。
 fn min_extent_along(node: &DockNode, along_width: bool, settings: DockingSettings) -> f32 {
@@ -685,7 +686,7 @@ fn min_extent_along(node: &DockNode, along_width: bool, settings: DockingSetting
     }
 }
 
-/// `path` 所指分割节点两侧的钳制比例（对齐 KT `clampProportion`）。
+/// `path` 所指分割节点两侧的钳制比例（对齐 KT `clamp_proportion`）。
 ///
 /// 返回 `(lo, hi)`：`first` 侧占比的合法区间；空间不足以容纳两侧最小尺寸时
 /// 退化为中点，保证区间始终合法且非空。
@@ -920,7 +921,7 @@ impl DockNode {
     }
 }
 
-/// 由面板列表构造标签组，并选中指定面板（KT `Tabs(selectedIndex)` 语义）。
+/// 由面板列表构造标签组，并选中指定面板（KT `Tabs(selected_index)` 语义）。
 fn tabs_group(items: &[PanelId], active: PanelId) -> DockNode {
     let mut tabs: Vec<DockNode> = items.iter().map(|&p| DockNode::leaf(p)).collect();
     let selected_index = tabs
@@ -1170,7 +1171,7 @@ fn ratio_by_path(node: &DockNode, path: &[u8]) -> Option<f32> {
     }
 }
 
-/// 按**节点 id** 更新分割比例（KT `setSplitProportion(nodeId, proportion)` 的寻址方式）。
+/// 按**节点 id** 更新分割比例（KT `set_split_proportion(node_id, proportion)` 的寻址方式）。
 fn set_proportion_by_node_id(node: &mut DockNode, node_id: DockNodeId, proportion: f32) -> bool {
     if node.id() == node_id {
         if let DockNode::Split { proportion: r, .. } = node {
@@ -1210,7 +1211,7 @@ fn find_group(node: &DockNode, id: PanelId) -> Option<DockNode> {
     }
 }
 
-/// 选中某面板所在的标签组（KT `selectTab` 的语义，按面板 id）。
+/// 选中某面板所在的标签组（KT `select_tab` 的语义，按面板 id）。
 fn set_active(node: &mut DockNode, id: PanelId) {
     match node {
         DockNode::Tabs {
@@ -1368,10 +1369,10 @@ pub fn dock_preview_rect(rect: DockRect, dir: DockDirection) -> DockRect {
 
 /// 树 → 文本（节点带稳定 id）：
 ///
-/// * `L(<nodeId>,<dockableId>)` 单面板叶子；
-/// * `S(<nodeId>,<H|V>,<proportion>,<child1>,<child2>)` 二分节点；
-/// * `T(<nodeId>,<selectedIndex>,<leaf1>,<leaf2>,…)` 标签组；
-/// * `A(<nodeId>,<anchorId>)` 命名锚点占位。
+/// * `L(<node_id>,<dockable_id>)` 单面板叶子；
+/// * `S(<node_id>,<H|V>,<proportion>,<child1>,<child2>)` 二分节点；
+/// * `T(<node_id>,<selected_index>,<leaf1>,<leaf2>,…)` 标签组；
+/// * `A(<node_id>,<anchor_id>)` 命名锚点占位。
 ///
 /// 解析端仍兼容旧格式 `T(id1,id2|active)` / `S(H,ratio,c1,c2)`（无节点 id）。
 pub fn serialize_dock_node(node: &DockNode) -> String {
@@ -1448,7 +1449,7 @@ fn split_top_level(s: &str) -> Vec<&str> {
 
 /// 解析一个节点，返回（节点, 消耗长度）。
 fn parse_node(s: &str) -> Option<(DockNode, usize)> {
-    // 单面板叶子：L(<nodeId>,<dockableId>)
+    // 单面板叶子：L(<node_id>,<dockable_id>)
     if s.starts_with("L(") {
         let close = find_close_paren(s, 1)?;
         let parts = split_top_level(&s[2..close]);
@@ -1465,7 +1466,7 @@ fn parse_node(s: &str) -> Option<(DockNode, usize)> {
             close + 1,
         ));
     }
-    // 命名锚点：A(<nodeId>,<anchorId>)
+    // 命名锚点：A(<node_id>,<anchor_id>)
     if s.starts_with("A(") {
         let close = find_close_paren(s, 1)?;
         let parts = split_top_level(&s[2..close]);
@@ -1479,7 +1480,7 @@ fn parse_node(s: &str) -> Option<(DockNode, usize)> {
             close + 1,
         ));
     }
-    // 标签组：T(<nodeId>,<selectedIndex>,<leaf…>)；旧格式 T(id1,…|active) 亦兼容。
+    // 标签组：T(<node_id>,<selected_index>,<leaf…>)；旧格式 T(id1,…|active) 亦兼容。
     if s.starts_with("T(") {
         let close = find_close_paren(s, 1)?;
         let inner = &s[2..close];
@@ -1528,7 +1529,7 @@ fn parse_node(s: &str) -> Option<(DockNode, usize)> {
             close + 1,
         ));
     }
-    // 二分节点：S(<nodeId>,<H|V>,<proportion>,<c1>,<c2>)；旧格式 S(H,ratio,c1,c2) 兼容。
+    // 二分节点：S(<node_id>,<H|V>,<proportion>,<c1>,<c2>)；旧格式 S(H,ratio,c1,c2) 兼容。
     if s.starts_with("S(") {
         let close = find_close_paren(s, 1)?;
         let parts = split_top_level(&s[2..close]);
@@ -1874,7 +1875,7 @@ impl DockModel {
 /// 停靠事件（对齐参考实现的 13 种事件，含其未接线的 `Hidden/Pinned/Unpinned`）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DockingEvent {
-    /// 停靠完成（对齐 KT `Docked(dockableId, windowId, isTemporary)`）。
+    /// 停靠完成（对齐 KT `Docked(dockable_id, window_id, is_temporary)`）。
     Docked(PanelId, WindowId, bool),
     /// 从停靠位置移除（`is_temporary` 标记「移动」产生的临时摘除）。
     Undocked(PanelId, bool),
@@ -2205,7 +2206,7 @@ pub struct DockState {
     tab_dropdown: MutableState<DockTabDropdown>,
     hover_tab: MutableState<PanelId>,
     settings: MutableState<DockingSettings>,
-    /// 最近聚焦的面板（KT `DockState.activeDockableId`）。
+    /// 最近聚焦的面板（KT `DockState.active_dockable_id`）。
     active: MutableState<Option<PanelId>>,
     /// 具名布局快照（KT `NamedLayouts`）。
     named: MutableState<HashMap<String, DockModel>>,
@@ -2218,18 +2219,18 @@ pub struct DockState {
 pub fn dock_state(initial: DockModel) -> DockState {
     let seed_active = initial.root.as_ref().and_then(|r| r.first_id());
     DockState {
-        model: mutableStateOf(initial),
-        drag: mutableStateOf(DockDragUi::idle()),
-        menu: mutableStateOf(DockContextMenu::idle()),
-        tab_dropdown: mutableStateOf(None),
-        hover_tab: mutableStateOf(0),
-        settings: mutableStateOf(DockingSettings {
+        model: mutable_state_of(initial),
+        drag: mutable_state_of(DockDragUi::idle()),
+        menu: mutable_state_of(DockContextMenu::idle()),
+        tab_dropdown: mutable_state_of(None),
+        hover_tab: mutable_state_of(0),
+        settings: mutable_state_of(DockingSettings {
             default_tab_preference: default_tab_preference(),
             ..DockingSettings::default()
         }),
-        active: mutableStateOf(seed_active),
-        named: mutableStateOf(HashMap::new()),
-        node: mutableStateOf(None),
+        active: mutable_state_of(seed_active),
+        named: mutable_state_of(HashMap::new()),
+        node: mutable_state_of(None),
     }
 }
 
@@ -2239,7 +2240,7 @@ pub fn remember_dock_state(initial: DockModel) -> DockState {
 }
 
 /// 组合期创建状态句柄，并用 `dock_layout {}` DSL 的声明结果作初始布局
-/// （对齐 KT `rememberDockState { mainWindow { … } }`）。
+/// （对齐 KT `remember_dock_state { main_window { … } }`）。
 pub fn remember_dock_state_in(
     layout: &DockLayoutSpec,
     settings: DockingSettings,
@@ -2267,14 +2268,14 @@ impl DockState {
     ///
     /// 这是 KT 语义的「唯一真源」——布局 = 主窗口 + 浮动窗口列表；
     /// 拖拽中、菜单、边条 peek 等瞬时 UI 状态不在其中。
-    pub fn layout(&self) -> DockLayout {
-        DockLayout::from_model(&self.model())
+    pub fn layout(&self) -> DockLayoutModel {
+        DockLayoutModel::from_model(&self.model())
     }
 
     /// 用一份窗口布局替换当前状态（对齐 KT「计算整份下一份布局再赋值」）。
     ///
     /// 自动隐藏边条等 Rust 扩展状态保持不变。
-    pub fn set_layout(&self, layout: &DockLayout) {
+    pub fn set_layout(&self, layout: &DockLayoutModel) {
         self.mutate(|m| layout.apply_to(m));
     }
 
@@ -2318,7 +2319,7 @@ impl DockState {
         self.read(|m| m.maximized == Some(id))
     }
 
-    // ──────────── 设置 / 活动面板 / 显隐（KT `DockingSettings`·`activeDockableId`·`show`）
+    // ──────────── 设置 / 活动面板 / 显隐（KT `DockingSettings`·`active_dockable_id`·`show`）
 
     /// 当前停靠设置（组合期读取会订阅：改设置即重渲染）。
     pub fn settings(&self) -> DockingSettings {
@@ -2336,7 +2337,7 @@ impl DockState {
         self
     }
 
-    /// 最近聚焦的面板（KT `activeDockableId`）。
+    /// 最近聚焦的面板（KT `active_dockable_id`）。
     ///
     /// 记录的面板已关闭或从未打开时，回落到布局树里的第一个面板。
     pub fn active_dockable(&self) -> Option<PanelId> {
@@ -2354,14 +2355,14 @@ impl DockState {
         }
     }
 
-    /// 该面板能否浮起为独立窗口（KT `canFloat`：已注册且 `options.floatable`）。
+    /// 该面板能否浮起为独立窗口（KT `can_float`：已注册且 `options.floatable`）。
     pub fn can_float(&self, id: PanelId) -> bool {
         dock_panel_info(id)
             .map(|i| i.options.floatable)
             .unwrap_or(false)
     }
 
-    /// 该面板能否关闭（KT `canClose`：已注册且 `options.closable`）。
+    /// 该面板能否关闭（KT `can_close`：已注册且 `options.closable`）。
     pub fn can_close(&self, id: PanelId) -> bool {
         dock_panel_info(id)
             .map(|i| i.options.closable)
@@ -2405,9 +2406,9 @@ impl DockState {
         self.undock(id);
     }
 
-    // ──────────── 窗口级操作（KT `setWindowBounds`·`closeWindow`·`restoreWindow`）
+    // ──────────── 窗口级操作（KT `set_window_bounds`·`close_window`·`restore_window`）
 
-    /// 设置某窗口的位置与尺寸（KT `setWindowBounds`）。主窗口无边界，忽略。
+    /// 设置某窗口的位置与尺寸（KT `set_window_bounds`）。主窗口无边界，忽略。
     pub fn set_window_bounds(&self, window: WindowId, bounds: WindowBounds) {
         if window == WINDOW_MAIN {
             return;
@@ -2487,7 +2488,7 @@ impl DockState {
         });
     }
 
-    /// 取消某窗口里面板的最大化（KT `restore(windowId)`）。
+    /// 取消某窗口里面板的最大化（KT `restore(window_id)`）。
     ///
     /// 最大化只有一份全局记录：若活动最大化面板属于 `window` 则还原，否则不动。
     pub fn restore_window(&self, window: WindowId) {
@@ -2499,14 +2500,14 @@ impl DockState {
         }
     }
 
-    // ──────────── 具名布局 / 快照（KT `NamedLayouts`·`captureLayout`）
+    // ──────────── 具名布局 / 快照（KT `NamedLayouts`·`capture_layout`）
 
     /// 内存快照：整份停靠状态（含浮动窗口与自动隐藏）。
     pub fn capture(&self) -> DockModel {
         self.model()
     }
 
-    /// 恢复内存快照（对齐 KT `restoreLayout`），并派发 `LayoutChanged`。
+    /// 恢复内存快照（对齐 KT `restore_layout`），并派发 `LayoutChanged`。
     pub fn restore_capture(&self, snapshot: &DockModel) {
         self.model.set(snapshot.clone());
         fire(DockingEvent::LayoutChanged(LayoutChangeKind::Restored));
@@ -3000,7 +3001,7 @@ impl DockState {
     /// 完整状态（树 / 最大化 / 隐藏 / 浮动）。格式头 `mdl2`。
     ///
     /// `mdl2` 的浮动行携带**窗口 id 与整棵布局树**（字段用 `;` 分隔——树文本里含 `|`）：
-    /// `float=wid;x,y,w,h;savedSib;savedDir;savedRatio;TREE`。
+    /// `float=wid;x,y,w,h;saved_sib;saved_dir;saved_ratio;TREE`。
     /// 读取仍兼容 `mdl1`（旧浮动行是扁平标签组）。
     pub fn save_full_state(&self) -> String {
         Self::encode_model(&self.model())
@@ -3015,7 +3016,7 @@ impl DockState {
         s.push_str("max=");
         s.push_str(&m.maximized.map(|v| v.to_string()).unwrap_or_else(|| "-".into()));
         s.push('\n');
-        s.push_str("savedMax=");
+        s.push_str("saved_max=");
         s.push_str(
             &m.saved_before_maximize
                 .as_ref()
@@ -3151,7 +3152,7 @@ impl DockState {
                 // resolver 映射（升级后旧 id → 新面板），映射后再统一 prune。
                 "tree" => tree = parse_dock_layout(v),
                 "max" => max = v.parse().ok(),
-                "savedMax" => saved_max = parse_dock_layout(v),
+                "saved_max" => saved_max = parse_dock_layout(v),
                 "hidden" => {
                     let p: Vec<&str> = v.split('|').collect();
                     if p.len() >= 6 {
@@ -3257,7 +3258,7 @@ impl DockState {
 
     // ══════════════ KT 对齐操作层（compose-docking `state/DockState.kt`） ══════════════
 
-    /// 停靠到指定目标（对齐 KT `DockState.dock(dockableId, target, region, proportion)`）。
+    /// 停靠到指定目标（对齐 KT `DockState.dock(dockable_id, target, region, proportion)`）。
     ///
     /// `proportion` 为 `None` 时用 KT 默认值：窗口根停靠 `0.25`、相对其它停靠项 `0.5`。
     /// 返回是否真的发生了停靠（目标已消失 / 风格不允许时返回 `false`）。
@@ -3342,7 +3343,7 @@ impl DockState {
         fire(DockingEvent::Undocked(id, false));
     }
 
-    /// 移入新的浮动窗口（对齐 KT `DockState.moveToNewWindow`）。
+    /// 移入新的浮动窗口（对齐 KT `DockState.move_to_new_window`）。
     ///
     /// 面板不可浮起（`options.floatable == false`）时不做任何事。
     pub fn move_to_new_window(&self, id: PanelId, bounds: Option<WindowBounds>) {
@@ -3382,7 +3383,7 @@ impl DockState {
         });
     }
 
-    /// 该停靠是否合法（对齐 KT `DockState.canDock`）。
+    /// 该停靠是否合法（对齐 KT `DockState.can_dock`）。
     ///
     /// 校验三件事：目标风格与被拖风格**双向**允许该区域、
     /// `limited_to_window` 面板不得跨窗口、被拖面板必须已注册。
@@ -3434,7 +3435,7 @@ impl DockState {
         true
     }
 
-    /// 确保主窗口里有指定锚点（对齐 KT `DockState.ensureAnchor`）。
+    /// 确保主窗口里有指定锚点（对齐 KT `DockState.ensure_anchor`）。
     ///
     /// 缺失时按 `region` 补一个占位节点；已存在（占位或已有成员）时返回 `false`。
     /// 该操作**幂等**。
@@ -3482,7 +3483,7 @@ impl DockState {
         true
     }
 
-    /// 按**节点 id** 选中标签（对齐 KT `DockState.selectTab(nodeId, index)`）。
+    /// 按**节点 id** 选中标签（对齐 KT `DockState.select_tab(node_id, index)`）。
     pub fn select_tab(&self, node_id: DockNodeId, index: usize) -> bool {
         let mut ok = false;
         self.mutate(|m| {
@@ -3512,7 +3513,7 @@ impl DockState {
         ok
     }
 
-    /// 按**节点 id** 移动标签（对齐 KT `DockState.moveTab(nodeId, fromIndex, toIndex)`）。
+    /// 按**节点 id** 移动标签（对齐 KT `DockState.move_tab(node_id, from_index, to_index)`）。
     pub fn move_tab(&self, node_id: DockNodeId, from: usize, to: usize) -> bool {
         let mut ok = false;
         self.mutate(|m| {
@@ -3528,7 +3529,7 @@ impl DockState {
         ok
     }
 
-    /// 按**节点 id** 设置分割比例（对齐 KT `DockState.setSplitProportion(nodeId, proportion)`）。
+    /// 按**节点 id** 设置分割比例（对齐 KT `DockState.set_split_proportion(node_id, proportion)`）。
     pub fn set_split_proportion(&self, node_id: DockNodeId, proportion: f32) -> bool {
         let mut ok = false;
         self.mutate(|m| {
@@ -3539,12 +3540,12 @@ impl DockState {
         ok
     }
 
-    /// 分割条双击复位为均分（对齐 KT `DockState.resetSplitProportion(nodeId)`）。
+    /// 分割条双击复位为均分（对齐 KT `DockState.reset_split_proportion(node_id)`）。
     pub fn reset_split_proportion(&self, node_id: DockNodeId) -> bool {
         self.set_split_proportion(node_id, 0.5)
     }
 
-    /// 面板所在窗口 id（对齐 KT `DockState.windowOf`）：主窗口 = 0，浮动窗口 = 其 id。
+    /// 面板所在窗口 id（对齐 KT `DockState.window_of`）：主窗口 = 0，浮动窗口 = 其 id。
     pub fn window_of(&self, id: PanelId) -> Option<WindowId> {
         self.read(|m| {
             if let Some(f) = m.floating.iter().find(|f| f.contains(id)) {
@@ -3557,7 +3558,7 @@ impl DockState {
         })
     }
 
-    /// 面板是否在布局中（停靠 / 隐藏 / 浮动都算，对齐 KT `DockState.isOpen`）。
+    /// 面板是否在布局中（停靠 / 隐藏 / 浮动都算，对齐 KT `DockState.is_open`）。
     pub fn is_open(&self, id: PanelId) -> bool {
         self.is_docked(id) || self.is_hidden(id) || self.is_floating(id)
     }
@@ -3911,7 +3912,7 @@ impl DockState {
         }
     }
 
-    /// 把所有浮动窗口合回主窗口（KT `mergeFloatingIntoMain`）。
+    /// 把所有浮动窗口合回主窗口（KT `merge_floating_into_main`）。
     pub fn merge_floating_into_main(&self) {
         let wins: Vec<WindowId> = self.read(|m| m.floating.iter().map(|f| f.id).collect());
         for w in wins {
@@ -3919,14 +3920,14 @@ impl DockState {
         }
     }
 
-    /// 把当前完整状态写入存储（KT `saveLayout`）。
+    /// 把当前完整状态写入存储（KT `save_layout`）。
     pub fn save_layout_to(&self, storage: &dyn LayoutStorage, key: &str) {
         let text = self.save_full_state();
         storage.save_layout(key, &text);
         fire(DockingEvent::LayoutChanged(LayoutChangeKind::Persisted));
     }
 
-    /// 从存储恢复完整状态；键不存在或数据非法返回 `false`（KT `restoreLayout`）。
+    /// 从存储恢复完整状态；键不存在或数据非法返回 `false`（KT `restore_layout`）。
     pub fn restore_layout_from(&self, storage: &dyn LayoutStorage, key: &str) -> bool {
         self.restore_layout_from_with(storage, key, &mut |id| Some(id))
     }
@@ -3944,7 +3945,7 @@ impl DockState {
         }
     }
 
-    /// 删除存储里的单个布局（KT `removeSavedLayout`）。
+    /// 删除存储里的单个布局（KT `remove_saved_layout`）。
     pub fn remove_saved_layout(&self, storage: &dyn LayoutStorage, key: &str) {
         storage.remove_layout(key);
     }
@@ -3987,7 +3988,7 @@ impl DockState {
     }
 }
 
-/// 布局变化后自动落盘（对齐 KT `rememberAutoPersist(state, storage, key, intervalMs)`）。
+/// 布局变化后自动落盘（对齐 KT `remember_auto_persist(state, storage, key, interval_ms)`）。
 ///
 /// 只在组合期调用。布局一变即重组 → 比较状态指纹；**到点才序列化写盘**，未到点则登记
 /// 一条定点唤醒帧驱动（`min_interval_ms` 后补写并自注销）。于是连续拖拽期间不会每帧写盘，
@@ -4076,7 +4077,7 @@ pub fn remember_auto_persist(
 
 // ══════════════════════════ 声明式布局构造 ══════════════════════════
 //
-// 对齐 KT 的 `dockLayout { window(WINDOW_MAIN) { … } }` DSL：KT 在组合期注册 dockable，
+// 对齐 KT 的 `dock_layout { window(WINDOW_MAIN) { … } }` DSL：KT 在组合期注册 dockable，
 // Rust 侧面板由 `register_dock_panel` 先拿到 [`PanelId`]，因此本 DSL 只做**声明式布局树构造**，
 // 产物 [`DockLayoutSpec`] 可转成 [`DockModel`]（`dock_state(spec.to_model())`）或 [`DockLayout`]。
 
@@ -4306,7 +4307,7 @@ pub struct DockWindowSpec {
     pub node: Option<DockNode>,
 }
 
-/// 顶层布局声明（KT `dockLayout {}` 的产物）。
+/// 顶层布局声明（KT `dock_layout {}` 的产物）。
 #[derive(Clone, PartialEq, Debug)]
 pub struct DockLayoutSpec {
     /// 主窗口内容树。
@@ -4343,8 +4344,8 @@ impl DockLayoutSpec {
     }
 
     /// 转成窗口列表视图（持久化模型）。
-    pub fn to_layout(&self) -> DockLayout {
-        DockLayout::from_model(&self.to_model())
+    pub fn to_layout(&self) -> DockLayoutModel {
+        DockLayoutModel::from_model(&self.to_model())
     }
 }
 
@@ -4392,7 +4393,7 @@ impl DockLayoutBuilder {
         self.main = Some(node);
     }
 
-    /// 把 `id` 停靠到已有面板 `lead` 的某方向（KT `dockOn`）。
+    /// 把 `id` 停靠到已有面板 `lead` 的某方向（KT `dock_on`）。
     ///
     /// `lead` 尚未出现在布局里时退化为追加到主窗口。
     pub fn dock_on(&mut self, lead: PanelId, direction: DockDirection, id: PanelId, proportion: f32) {
@@ -4409,7 +4410,7 @@ impl DockLayoutBuilder {
         });
     }
 
-    /// 在主窗口某边缘放一个锚点占位（KT `anchorAtRoot`）。
+    /// 在主窗口某边缘放一个锚点占位（KT `anchor_at_root`）。
     pub fn anchor_at_root(&mut self, region: DockRegion, anchor_id: AnchorId, proportion: f32) {
         let node = DockNode::anchor(anchor_id);
         self.main = Some(match self.main.take() {
@@ -4418,7 +4419,7 @@ impl DockLayoutBuilder {
         });
     }
 
-    /// 声明一个浮动窗口（KT `floatingWindow`）。
+    /// 声明一个浮动窗口（KT `floating_window`）。
     pub fn floating_window(
         &mut self,
         bounds: WindowBounds,
@@ -4478,7 +4479,7 @@ impl DockFloatingBuilder {
     }
 }
 
-/// 声明式构造布局（KT `dockLayout {}`）。
+/// 声明式构造布局（KT `dock_layout {}`）。
 ///
 /// ```ignore
 /// let spec = dock_layout(|l| {
@@ -4828,7 +4829,7 @@ fn begin_tab_drag(state: DockState, ids: Vec<PanelId>) {
         set_cursor(Cursor::Default);
         state.drag.set(DockDragUi::idle());
     };
-    begin_drag_2d_full(on_move, on_end, on_cancel);
+    begin_drag_2dfull(on_move, on_end, on_cancel);
 }
 
 /// 把投放判定写进拖拽反馈（旧字段保留兼容，新字段驱动 VS 指南渲染）。
@@ -4936,7 +4937,7 @@ fn path_key(path: &[u8]) -> u64 {
 }
 
 fn begin_splitter_drag(rid: NodeRef, path: Vec<u8>, horizontal: bool, state: DockState) {
-    let parent = with_rt_pub(|rt| rt.node(rid).parent_ref());
+    let parent = with_runtime(|rt| rt.node(rid).parent_ref());
     let Some(p) = parent else {
         return;
     };
@@ -4967,7 +4968,7 @@ fn begin_splitter_drag(rid: NodeRef, path: Vec<u8>, horizontal: bool, state: Doc
         }
         set_cursor(Cursor::Default);
     };
-    begin_drag_2d_full(on_move, on_end, on_cancel);
+    begin_drag_2dfull(on_move, on_end, on_cancel);
 }
 
 // ══════════════════════════════ 渲染 ══════════════════════════════
@@ -4977,6 +4978,7 @@ fn begin_splitter_drag(rid: NodeRef, path: Vec<u8>, horizontal: bool, state: Doc
 /// KT 用 `DockArea` 命名渲染槽位、`DockLayout` 命名持久化模型；本库的渲染入口历史上
 /// 叫 `DockLayout`，故两者都可用，新代码建议按 KT 语义写 [`DockArea`]。
 #[allow(non_snake_case)]
+#[compose::composable]
 pub fn DockArea(state: DockState, modifier: Modifier) {
     DockLayout(state, modifier)
 }
@@ -5165,7 +5167,7 @@ fn render_splitter(state: DockState, path: &[u8], horizontal: bool) {
     let flags = ui_flags(state).expect("render_splitter 必须发生在 DockLayout 组合期");
     let flags_click = flags.clone();
     let flags_draw = flags.clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = rid.clone();
         let mut n = __n_h.borrow_mut();
         // `dispatch_press_down` 只认「最近的 on_click 祖先」，故 on_press 必须成对挂 on_click。
@@ -5254,7 +5256,7 @@ fn render_panel_group(state: DockState, node: &DockNode, modifier: Modifier) {
         dock_surface(
             modifier,
             glass_spec(),
-            colors.Surface,
+            colors.surface,
             tokens::SHAPE_EXTRA_SMALL,
             0.5,
             colors.outline_variant,
@@ -5383,7 +5385,7 @@ fn render_tab_bar(state: DockState, items: &[PanelId], active: PanelId, colors: 
     });
     let bar_ids = items.clone();
     let bar_state = state;
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __node_h = bar.clone();
         let mut node = __node_h.borrow_mut();
         // 空 on_click 仅用于让按下派发把本节点识别为「可交互链」（ dispatch_press_down
@@ -5520,7 +5522,7 @@ fn render_tab(state: DockState, id: PanelId, active: bool, is_doc: bool, colors:
     let flags = ui_flags(state).expect("render_tab 必须发生在 DockLayout 组合期");
     let flags_click = flags.clone();
     let flags_draw = flags.clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = cid.clone();
         let mut n = __n_h.borrow_mut();
         // 单击切换 / 双击最大化（0.4s 阈值）。
@@ -5561,7 +5563,7 @@ fn render_tab(state: DockState, id: PanelId, active: bool, is_doc: bool, colors:
             move |b: &mut DrawBuilder, x, y, w: f32, h: f32| {
                 let hot = flags_draw.borrow().hover_tab == id;
                 let bg = if active {
-                    dock_inner_color(colors.Surface, g)
+                    dock_inner_color(colors.surface, g)
                 } else if hot {
                     dock_inner_color(colors.surface_container_high, g)
                 } else {
@@ -5695,7 +5697,7 @@ fn render_drag_overlay(state: DockState, d: DockDragUi, colors: ColorScheme) {
             // 5) 跟随光标的幽灵窗口（VS 拖拽时的半透明工具窗快照）。
             let (gx, gy, gw, gh) = (d.x + 14.0, d.y + 18.0, 210.0, 132.0);
             b.fill_rrect(gx + 4.0, gy + 6.0, gw, gh, 6.0, Color::BLACK.with_alpha(0.18));
-            b.fill_rrect(gx, gy, gw, gh, 6.0, colors.Surface.with_alpha(0.94));
+            b.fill_rrect(gx, gy, gw, gh, 6.0, colors.surface.with_alpha(0.94));
             b.stroke_rrect(gx, gy, gw, gh, 6.0, colors.outline.with_alpha(0.7), 1.0);
             b.fill_rrect(gx, gy, gw, 26.0, 6.0, primary.with_alpha(0.92));
             b.fill_rect(gx, gy + 16.0, gw, 10.0, primary.with_alpha(0.92));
@@ -5732,7 +5734,7 @@ fn draw_guide_box(
     let fill = if hot {
         dock_accent(colors).with_alpha(0.95)
     } else {
-        colors.Surface.with_alpha(0.94)
+        colors.surface.with_alpha(0.94)
     };
     b.fill_rrect(bx, by, s, s, 5.0, fill);
     b.stroke_rrect(
@@ -6128,7 +6130,7 @@ fn render_strip_tab(
         let cid_cap = cid.clone();
         let flags = ui_flags(state).expect("render_strip_tab 必须发生在 DockLayout 组合期");
         let flags_draw = flags.clone();
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             let mut __n_h = cid.clone().clone();
             let mut n = __n_h.borrow_mut();
             n.hover_handler = Some(Box::new(move |enter| {
@@ -6164,7 +6166,7 @@ fn render_strip_tab(
             ));
         });
         let cid_cap = cid.clone();
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             let mut __n_h = cid.clone().clone();
             let mut n = __n_h.borrow_mut();
             n.on_click = Some(Box::new(move || {
@@ -6345,7 +6347,7 @@ fn render_floating(state: DockState, f: &FloatingPanel, colors: ColorScheme) {
                 );
                 let flags_click = ui_flags(state)
                     .expect("render_floating 必须发生在 DockLayout 组合期");
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     let mut __n_h = bar.clone();
                     let mut n = __n_h.borrow_mut();
                     n.on_click = Some(Box::new(move || {
@@ -6410,11 +6412,11 @@ fn render_floating(state: DockState, f: &FloatingPanel, colors: ColorScheme) {
         Modifier::new().offset(x, y).size(w, h).no_hit(),
     );
     flags.borrow_mut().float_ghost_node = Some(ghost_id.clone());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         ghost_id.clone().borrow_mut().draw = Some(Box::new(
             move |b: &mut DrawBuilder, gx, gy, gw, gh| {
                 if flags_draw.borrow().float_ghost {
-                    b.fill_rrect(gx, gy, gw, gh, 6.0, colors.Surface.with_alpha(0.5));
+                    b.fill_rrect(gx, gy, gw, gh, 6.0, colors.surface.with_alpha(0.5));
                 }
             },
         ));
@@ -6451,7 +6453,7 @@ fn floating_resize_handles(
         let hid = add_node(Policy::Leaf, m);
         let flags_hover = flags.clone();
         let flags_draw = flags.clone();
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             let mut __n_h = hid.clone();
             let mut n = __n_h.borrow_mut();
             n.on_click = Some(Box::new(|| {}));
@@ -6510,8 +6512,9 @@ fn set_float_ghost(state: DockState, on: bool) {
 
 /// Esc：取消进行中的拖拽（分割条 / 标签 / 浮动窗，恢复拖拽前状态），并关闭上下文菜单 /
 /// 标签下拉 / 滑出预览。由核心 `input_router` 在宿主收到 Escape 时转发。
+#[compose::composable]
 pub fn InputEscape() {
-    drag_2d_cancel_global();
+    drag_2dcancel_global();
     let mut handled = false;
     if let Some(st) = ACTIVE_DOCK.with(|c| c.get()) {
         if st.menu.get().panel.is_some() {
@@ -6616,7 +6619,7 @@ fn begin_floating_move(
         state.drag.set(DockDragUi::idle());
         state.set_floating_rect(lead, x0, y0, w0, h0);
     };
-    begin_drag_2d_full(on_move, on_end, on_cancel);
+    begin_drag_2dfull(on_move, on_end, on_cancel);
 }
 
 /// 八向缩放：mask 位 L/R/T/B；保持最小尺寸并限制在主窗口内。
@@ -6677,5 +6680,5 @@ fn begin_floating_resize(
         set_cursor(Cursor::Default);
         state.set_floating_rect(lead, x0, y0, w0, h0);
     };
-    begin_drag_2d_full(on_move, on_end, on_cancel);
+    begin_drag_2dfull(on_move, on_end, on_cancel);
 }

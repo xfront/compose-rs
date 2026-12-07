@@ -40,7 +40,7 @@ pub mod video;
 use compose::foundation::Color;
 use compose::layout::{DrawBuilder, GlassSpec, Modifier, NodeRef, Policy, TextStyle, add_node};
 use compose::material::{LocalContentColor, theme_colors};
-use compose::runtime::{MutableState, NavKey, with_rt_pub};
+use compose::runtime::{MutableState, NavKey, with_runtime};
 
 // ══════════════════════════════ 共享基础 ══════════════════════════════
 
@@ -48,6 +48,7 @@ use compose::runtime::{MutableState, NavKey, with_rt_pub};
 ///
 /// 未显式着色（默认 BLACK）的文本继承 `LocalContentColor`（容器给的前景色），
 /// 容器未提供时回退主题 `on_surface` —— 暗色主题因此默认可读，按钮禁用态也只算一次。
+#[compose::composable]
 pub fn Text(txt: impl Into<String>, style: TextStyle, modifier: Modifier) {
     let txt = txt.into();
     let style = if style.color == Color::BLACK {
@@ -56,7 +57,7 @@ pub fn Text(txt: impl Into<String>, style: TextStyle, modifier: Modifier) {
         style
     };
     let id = add_node(Policy::Leaf, modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(
             move |b: &mut DrawBuilder, x, y, w: f32, _h: f32| {
                 // 折行宽度 = 节点宽度，和测量阶段（leaf_intrinsic 传父级可用宽）一致，
@@ -68,6 +69,7 @@ pub fn Text(txt: impl Into<String>, style: TextStyle, modifier: Modifier) {
 }
 
 /// 主题化文本色：`BLACK`（未指定）→ `on_surface`。
+#[compose::composable]
 pub fn ThemedColor(color: Color) -> Color {
     if color == Color::BLACK {
         theme_colors().on_surface
@@ -78,12 +80,13 @@ pub fn ThemedColor(color: Color) -> Color {
 
 /// `RotatingChevron(up, size, color, modifier)` — M3 `AnimatedRotation` 风格的展开箭头。
 ///
-/// `up` 从 0（向下）连续转到 1（向上）。引擎没有 rotate/graphicsLayer，故直接算
+/// `up` 从 0（向下）连续转到 1（向上）。引擎没有 rotate/graphics_layer，故直接算
 /// 旋转后的折线顶点：基础形状是绕中心的一个 V，按 `up·π` 旋转。
+#[compose::composable]
 pub fn RotatingChevron(up: f32, size: f32, color: Color, modifier: Modifier) {
     let id = add_node(Policy::Leaf, modifier.size(size, size));
     let (a, c) = (up, color);
-    with_rt_pub(move |rt| {
+    with_runtime(move |rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             let (si, co) = (a * std::f32::consts::PI).sin_cos();
             let (cx, cy) = (x + size * 0.5, y + size * 0.5);
@@ -105,11 +108,13 @@ pub fn RotatingChevron(up: f32, size: f32, color: Color, modifier: Modifier) {
 ///
 /// `RotatingChevron` 的角度轴是「下(0) ⇄ 上(1)」，转半圈 = π。折叠态要停在「右」，
 /// 即比「下」再倒退 90° ⇒ `up = frac·0.5 − 0.5`（0 ⇒ 右，1 ⇒ 下）。
+#[compose::composable]
 pub fn RotatingExpander(frac: f32, size: f32, color: Color, modifier: Modifier) {
     RotatingChevron(frac * 0.5 - 0.5, size, color, modifier);
 }
 
 /// 液态玻璃 / 普通底色的统一入口：玻璃态用背景模糊材质，否则用不透明底色。
+#[compose::composable]
 pub fn GlassOrBg(m: Modifier, g: GlassSpec, color: Color, radius: f32) -> Modifier {
     if g.enabled {
         m.glass(g.with_radius(radius))
@@ -119,8 +124,9 @@ pub fn GlassOrBg(m: Modifier, g: GlassSpec, color: Color, radius: f32) -> Modifi
 }
 
 /// 节点在窗口内的绝对位置（浮层锚定用；沿父链累加，忽略滚动偏移）。
+#[compose::composable]
 pub fn NodeAbsPos(id: NodeRef) -> (f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut x = 0.0f32;
         let mut y = 0.0f32;
         let mut cur = Some(id);

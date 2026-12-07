@@ -76,9 +76,9 @@ fn https_is_rejected_with_unavailable() {
 #[test]
 fn channel_host_bridge_is_used_when_registered() {
     // 桌面路径不走 channel；本用例验证 invoke 约定在宿主注册后能被网络解析逻辑消费。
-    // 通过 register_static 注册 httpGet 的「STATUS\nBODY」响应，确认通道原语可用。
-    compose::platform::services::channel::register_static(&[("httpGet", "200\nfrom-host")]);
-    let raw = compose::platform::services::channel::invoke("httpGet", "http://x/").expect("channel 应命中");
+    // 通过 register_static 注册 http_get 的「STATUS\n_body」响应，确认通道原语可用。
+    compose::platform::services::channel::register_static(&[("http_get", "200\nfrom-host")]);
+    let raw = compose::platform::services::channel::invoke("http_get", "http://x/").expect("channel 应命中");
     let (status, body) = raw.split_once('\n').unwrap();
     assert_eq!(status.parse::<u16>().unwrap(), 200);
     assert_eq!(body, "from-host");

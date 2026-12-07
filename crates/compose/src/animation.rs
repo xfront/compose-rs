@@ -12,10 +12,10 @@
 //! **两条性能/正确性不变式（均为旧实现的缺口）**
 //! 1. *静止即停驱*：对齐 Compose `AnimationState`——只有未到达目标的动画留在注册表里、
 //!    由帧时钟调度其作用域重组；`t >= 1` 即退集，该作用域不再每帧重跑，帧循环得以休眠。
-//!    旧实现给每个 `animateXAsState` 注册一条**永久**帧驱动且从不注销（作用域销毁后仍在
+//!    旧实现给每个 `animate_xas_state` 注册一条**永久**帧驱动且从不注销（作用域销毁后仍在
 //!    跑、`remember` 每次重建又加一条），动画一多就常驻重组；现在注册表按 id 自删 +
 //!    按作用域存活剪枝，每帧成本从 O(创建过的动画数) 降到 O(在跑的动画数)。
-//! 2. *时长以墙钟为准*：对齐 `withFrameNanos`——补间进度用累积帧时钟计算。旧实现按
+//! 2. *时长以墙钟为准*：对齐 `with_frame_nanos`——补间进度用累积帧时钟计算。旧实现按
 //!    「帧数 ÷ 假定 60fps」计时，120Hz 屏上 0.3s 动效实际只跑 0.15s、掉帧时又拖长，
 //!    且 `SpringSpec` 的物理常数（单位/秒²）根本无从定义。墙钟化后同一 spec 在任何帧率
 //!    下历时一致。
@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use crate::foundation::{Color, Dp, Offset};
 use crate::runtime::{
     MutableState, ScopeId, current_scope_id, frame_time_and_scope, frame_time_nanos,
-    keyed_remember, mutableStateOf, remember, scope_alive, schedule_scope,
+    keyed_remember, mutable_state_of, remember, scope_alive, schedule_scope,
 };
 
 // ══════════════════════════════ Easing ══════════════════════════════
@@ -99,11 +99,11 @@ fn cubic_bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 pub fn emphasized(t: f32) -> f32 {
     cubic_bezier(t, 0.2, 0.0, 0.0, 1.0)
 }
-/// M3 `emphasizedAccelerate`：出场 / 加速离开。
+/// M3 `emphasized_accelerate`：出场 / 加速离开。
 pub fn emphasized_accelerate(t: f32) -> f32 {
     cubic_bezier(t, 0.3, 0.0, 0.8, 0.15)
 }
-/// M3 `emphasizedDecelerate`：入场 / 减速到位。
+/// M3 `emphasized_decelerate`：入场 / 减速到位。
 pub fn emphasized_decelerate(t: f32) -> f32 {
     cubic_bezier(t, 0.05, 0.7, 0.1, 1.0)
 }
@@ -111,11 +111,11 @@ pub fn emphasized_decelerate(t: f32) -> f32 {
 pub fn standard(t: f32) -> f32 {
     cubic_bezier(t, 0.2, 0.0, 0.1, 1.0)
 }
-/// M3 `standardAccelerate`。
+/// M3 `standard_accelerate`。
 pub fn standard_accelerate(t: f32) -> f32 {
     cubic_bezier(t, 0.3, 0.0, 0.8, 0.15)
 }
-/// M3 `standardDecelerate`。
+/// M3 `standard_decelerate`。
 pub fn standard_decelerate(t: f32) -> f32 {
     cubic_bezier(t, 0.05, 0.7, 0.1, 1.0)
 }
@@ -224,7 +224,7 @@ const ABS_EPSILON: f32 = 1e-4;
 /// 物理模型与 Compose 一致：`mass = 1`，固有频率 `ω0 = sqrt(stiffness)`，
 /// 阻尼系数 `damping = 2 · damping_ratio · ω0`；闭式解见 [`Spring::simulate`]。
 ///
-/// **与 Compose 的一处必要偏差**：Compose 的 `visibilityThreshold` 是**绝对**值
+/// **与 Compose 的一处必要偏差**：Compose 的 `visibility_threshold` 是**绝对**值
 /// （`Float.VisibilityThreshold = 1.5f`、`Alpha` 用 `0.01`），因为它的动画值类型自带单位。
 /// 本库的 `f32` 既表示 0..1 归一化 alpha 又表示像素尺寸，绝对阈值无法通用，故
 /// `visibility_threshold` 取**相对**语义：实际阈值 = `visibility_threshold · |target − from|`
@@ -419,7 +419,7 @@ pub struct Snap;
 ///
 /// `iterations` 次迭代后停止；[`LoopMode::Reverse`] 让奇数次迭代反向播放（来回摆动）。
 /// 内层只接受时长规格（Tween / Keyframes / Snap），对齐 Compose
-/// `repeatable(iterations, animation: DurationBasedAnimationSpec, repeatMode)`；
+/// `repeatable(iterations, animation: DurationBasedAnimationSpec, repeat_mode)`；
 /// 若误传弹簧等无时长规格，则退化为同等时长的线性补间。
 #[derive(Clone, PartialEq, Debug)]
 pub struct Repeatable {
@@ -437,10 +437,10 @@ pub fn repeatable(iterations: i32, animation: impl Into<AnimSpec>, mode: LoopMod
     }
 }
 
-/// 指数摩擦衰减 — Compose `ExponentialDecaySpec`（`animateDecay` 的规格）。
+/// 指数摩擦衰减 — Compose `ExponentialDecaySpec`（`animate_decay` 的规格）。
 ///
 /// 速度按 `v(t) = v₀·e^(−kt)` 衰减、位移是它的积分，`k = 4·friction`（1/秒）。
-/// `velocity_threshold` 是判停的绝对速度阈值（Compose `absVelocityThreshold`）。
+/// `velocity_threshold` 是判停的绝对速度阈值（Compose `abs_velocity_threshold`）。
 /// 与 Compose 一致，衰减只作用于标量的首分量（`Float` 语义），其余分量保持在起点。
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Decay {
@@ -449,7 +449,7 @@ pub struct Decay {
 }
 
 impl Decay {
-    /// Compose `exponentialDecay(frictionMultiplier = 1f, absVelocityThreshold = 0.1f)`。
+    /// Compose `exponential_decay(friction_multiplier = 1f, abs_velocity_threshold = 0.1f)`。
     pub fn new() -> Self {
         Self {
             friction: 1.0,
@@ -496,7 +496,7 @@ pub struct KeyframesVec {
 ///
 /// [`Tween`] / [`Spring`] / [`Snap`] / [`Keyframes<T>`] / [`Infinite`] 经 `From` 汇入，
 /// 故 `animate_float_as_state(x, Tween::new(0.3))` 与 `animate_float_as_state(x, spring())`
-/// 共用同一签名（对齐 Compose 的 `animationSpec` 默认参数重载）。
+/// 共用同一签名（对齐 Compose 的 `animation_spec` 默认参数重载）。
 #[derive(Clone, PartialEq, Debug)]
 pub enum AnimSpec {
     Tween(Tween),
@@ -633,11 +633,11 @@ impl<T: AnimatableValue> Keyframes<T> {
             stops: Vec::new(),
         }
     }
-    /// `to(value) atSeconds s`（线性到达）。
+    /// `to(value) at_seconds s`（线性到达）。
     pub fn to(self, value: T, at_secs: f32) -> Self {
         self.to_with(value, at_secs, linear)
     }
-    /// `to(value) atSeconds s with Easing`。
+    /// `to(value) at_seconds s with Easing`。
     pub fn to_with(mut self, value: T, at_secs: f32, easing: Easing) -> Self {
         self.stops.push(TypedStop {
             at_secs,
@@ -666,7 +666,7 @@ struct Reg {
 const STALE_FRAMES: u64 = 2;
 
 thread_local! {
-    /// 正在推进的动画集合 — 对齐 Compose `Recomposer` 的 `runningAnimations`。
+    /// 正在推进的动画集合 — 对齐 Compose `Recomposer` 的 `running_animations`。
     /// 只登记「未静止」的动画：每帧只调度这些作用域；补间到位由 [`unregister`] 自删，
     /// 不再被采样或作用域销毁（含无限动画）由 [`tick_animations`] 剪枝。
     ///
@@ -881,7 +881,7 @@ struct AnimData {
 }
 
 impl AnimData {
-    /// 静止于 `target` 的初始态（Compose `Animatable(targetValue)`：首帧即目标值、不入场补间）。
+    /// 静止于 `target` 的初始态（Compose `Animatable(target_value)`：首帧即目标值、不入场补间）。
     /// 无限规格例外：首次组合即起驱。
     fn settled(scope: ScopeId, target: AnimVector, spec: AnimSpec, now: f64) -> Self {
         let infinite = spec.is_infinite();
@@ -906,7 +906,7 @@ impl AnimData {
         data
     }
 
-    /// 起一段新仿真：从当前值 + 当前速度出发（对齐 `Animatable.animateTo`）。
+    /// 起一段新仿真：从当前值 + 当前速度出发（对齐 `Animatable.animate_to`）。
     fn start(&mut self, target: AnimVector, spec: AnimSpec, now: f64) {
         self.from = self.value;
         self.from_velocity = self.velocity;
@@ -1094,7 +1094,7 @@ fn keyframe_sample(k: &KeyframesVec, from: AnimVector, secs: f32) -> AnimVector 
 
 /// 补间容器句柄 — Compose `Animatable<T, V>`。
 ///
-/// 与 `animateXAsState` 的区别：目标由调用方显式 `animate_to` / `snap_to` 下达
+/// 与 `animate_xas_state` 的区别：目标由调用方显式 `animate_to` / `snap_to` 下达
 /// （Compose 用 `LaunchedEffect` 下达；本库在组合期或帧驱动里下达皆可）。
 pub struct Animatable<T: AnimatableValue> {
     st: MutableState<AnimData>,
@@ -1108,11 +1108,11 @@ impl<T: AnimatableValue> Clone for Animatable<T> {
 }
 impl<T: AnimatableValue> Copy for Animatable<T> {}
 
-/// `remember { Animatable(initialValue) }` — 首次组合即静止于 `initial`（不补间）。
+/// `remember { Animatable(initial_value) }` — 首次组合即静止于 `initial`（不补间）。
 pub fn remember_animatable<T: AnimatableValue>(initial: T) -> Animatable<T> {
     let scope = current_scope_id().expect("animation called outside composition scope");
     let st = remember(|| {
-        mutableStateOf(AnimData::settled(
+        mutable_state_of(AnimData::settled(
             scope,
             initial.to_vector(),
             AnimSpec::Snap,
@@ -1126,7 +1126,7 @@ pub fn remember_animatable<T: AnimatableValue>(initial: T) -> Animatable<T> {
 }
 
 impl<T: AnimatableValue> Animatable<T> {
-    /// 起一段补间（对齐 `Animatable.animateTo(target, spec)`）；同目标同规格重复下达不打断。
+    /// 起一段补间（对齐 `Animatable.animate_to(target, spec)`）；同目标同规格重复下达不打断。
     pub fn animate_to(&self, target: T, spec: impl Into<AnimSpec>) {
         let spec = spec.into();
         let vec = target.to_vector();
@@ -1143,7 +1143,7 @@ impl<T: AnimatableValue> Animatable<T> {
         }
     }
 
-    /// 立即落位（对齐 `Animatable.snapTo`）。
+    /// 立即落位（对齐 `Animatable.snap_to`）。
     pub fn snap_to(&self, target: T) {
         let vec = target.to_vector();
         let changed = self.st.peek_mut(|a| {
@@ -1162,7 +1162,7 @@ impl<T: AnimatableValue> Animatable<T> {
         }
     }
 
-    /// 以初速度做衰减滑行（对齐 Compose `Animatable.animateDecay(initialVelocity, decaySpec)`）。
+    /// 以初速度做衰减滑行（对齐 Compose `Animatable.animate_decay(initial_velocity, decay_spec)`）。
     ///
     /// 只作用于标量首分量（`Float` 语义）：手势/拖拽结束时把指针速度交给它，
     /// 按 [`Decay`] 的指数摩擦自然停住；到位自动退出注册表。
@@ -1196,7 +1196,7 @@ impl<T: AnimatableValue> Animatable<T> {
         value
     }
 
-    /// 是否仍在补间（Compose `AnimationState.isRunning`）。
+    /// 是否仍在补间（Compose `AnimationState.is_running`）。
     pub fn is_running(&self) -> bool {
         self.st.with_value(|a| a.running)
     }
@@ -1207,7 +1207,7 @@ impl<T: AnimatableValue> Animatable<T> {
     }
 }
 
-/// 通用 `animateValueAsState`：目标 / 规格变化即从当前值（含速度）补间到新目标。
+/// 通用 `animate_value_as_state`：目标 / 规格变化即从当前值（含速度）补间到新目标。
 ///
 /// 对齐 Compose：首帧返回值即目标（不入场补间），此后目标一变就重开一段仿真，
 /// 仿真到位自动退出注册表（见模块头性能不变式①）。
@@ -1217,7 +1217,7 @@ pub fn animate_value_as_state<T: AnimatableValue>(target: T, spec: impl Into<Ani
     let (now, scope) = frame_time_and_scope();
     let scope = scope.expect("animation called outside composition scope");
     let st = remember(|| {
-        mutableStateOf(AnimData::settled(
+        mutable_state_of(AnimData::settled(
             scope,
             vec,
             spec.clone(),
@@ -1235,17 +1235,17 @@ pub fn animate_value_as_state<T: AnimatableValue>(target: T, spec: impl Into<Ani
     })
 }
 
-/// `animateFloatAsState(targetValue, animationSpec)`。
+/// `animate_float_as_state(target_value, animation_spec)`。
 pub fn animate_float_as_state(target: f32, spec: impl Into<AnimSpec>) -> f32 {
     animate_value_as_state(target, spec)
 }
 
-/// `animateDpAsState(targetValue, animationSpec)`。
+/// `animate_dp_as_state(target_value, animation_spec)`。
 pub fn animate_dp_as_state(target: Dp, spec: impl Into<AnimSpec>) -> Dp {
     animate_value_as_state(target, spec)
 }
 
-/// `animateColorAsState(targetValue, animationSpec)`。
+/// `animate_color_as_state(target_value, animation_spec)`。
 pub fn animate_color_as_state(target: Color, spec: impl Into<AnimSpec>) -> Color {
     animate_value_as_state(target, spec)
 }
@@ -1268,9 +1268,9 @@ pub fn animate_progress_on(key: u64, spec: impl Into<AnimSpec>) -> f32 {
     anim.value()
 }
 
-/// `updateTransition(targetState)` — 一个目标状态驱动多个动画值。
+/// `update_transition(target_state)` — 一个目标状态驱动多个动画值。
 ///
-/// 对齐 Compose：`transition.animateFloat { it.isExpanded }` 等每个派生值各自补间，
+/// 对齐 Compose：`transition.animate_float { it.is_expanded }` 等每个派生值各自补间，
 /// 但共享同一 `MonotonicFrameClock`，因此同一帧内各分量进度一致。
 /// 目标状态由调用方每次组合传入；内部只做镜像（`peek_mut` 不触发失效，
 /// 避免组合期写自己正在读的状态）。
@@ -1279,46 +1279,46 @@ pub struct Transition<S: Copy + PartialEq + 'static> {
     target: MutableState<S>,
 }
 
-/// `updateTransition(targetState)`（须在组合作用域内调用）。
+/// `update_transition(target_state)`（须在组合作用域内调用）。
 pub fn update_transition<S: Copy + PartialEq + 'static>(target: S) -> Transition<S> {
-    let st = remember(|| mutableStateOf(target));
+    let st = remember(|| mutable_state_of(target));
     st.peek_mut(|v| *v = target);
     Transition { target: st }
 }
 
 impl<S: Copy + PartialEq + 'static> Transition<S> {
-    /// 当前目标状态（Compose `Transition.targetState`）。
+    /// 当前目标状态（Compose `Transition.target_state`）。
     pub fn target(&self) -> S {
         self.target.read_unregistered()
     }
-    /// `transition.animateFloat(transitionSpec = { … }) { it.foo }`。
+    /// `transition.animate_float(transition_spec = { … }) { it.foo }`。
     pub fn animate_float(&self, to: impl Fn(S) -> f32, spec: impl Into<AnimSpec>) -> f32 {
         animate_float_as_state(to(self.target()), spec)
     }
-    /// `transition.animateDp { it.foo }`。
+    /// `transition.animate_dp { it.foo }`。
     pub fn animate_dp(&self, to: impl Fn(S) -> Dp, spec: impl Into<AnimSpec>) -> Dp {
         animate_dp_as_state(to(self.target()), spec)
     }
-    /// `transition.animateColor { it.foo }`。
+    /// `transition.animate_color { it.foo }`。
     pub fn animate_color(&self, to: impl Fn(S) -> Color, spec: impl Into<AnimSpec>) -> Color {
         animate_color_as_state(to(self.target()), spec)
     }
 }
 
-/// `rememberInfiniteTransition` 精简版：0..1..0 循环相位（呼吸/脉冲动效）。///
+/// `remember_infinite_transition` 精简版：0..1..0 循环相位（呼吸/脉冲动效）。///
 /// 无限动画按定义永不停驱，但只调度自身作用域，且宿主作用域销毁时自动退集。
 pub fn remember_infinite_transition(period_secs: f32) -> f32 {
     animate_value_as_state(0.0f32, infinite_with(period_secs, LoopMode::Reverse))
 }
 
-/// 无限循环的线性相位 0→1（Compose `infiniteRepeatable(tween(period), RepeatMode.Restart)`）。
+/// 无限循环的线性相位 0→1（Compose `infinite_repeatable(tween(period), RepeatMode.Restart)`）。
 pub fn remember_infinite_progress(period_secs: f32) -> f32 {
     animate_value_as_state(0.0f32, infinite(period_secs))
 }
 
 // ══════════════════════════ 帧时钟辅助 ══════════════════════════
 
-/// 当前单调帧时钟（纳秒）— Compose `withFrameNanos` 提供的时间戳。
+/// 当前单调帧时钟（纳秒）— Compose `with_frame_nanos` 提供的时间戳。
 pub fn clock_nanos() -> f64 {
     frame_time_nanos()
 }
@@ -1327,7 +1327,7 @@ pub fn clock_nanos() -> f64 {
 ///
 /// 纯函数（不登记注册表）——供「绘制阶段自取时间」的动效直接算相位，
 /// 由调用方的帧驱动/动画负责续帧（对齐 Compose `InfiniteTransition` 在
-/// draw phase 读 `animateFloatBy` 的用法）。
+/// draw phase 读 `animate_float_by` 的用法）。
 pub fn loop_phase(now_nanos: f64, start_nanos: f64, period_secs: f32, mode: LoopMode) -> f32 {
     let period = (period_secs.max(0.01) as f64) * 1e9;
     let phase = ((now_nanos - start_nanos).max(0.0) % period) as f32 / period as f32;
@@ -1362,7 +1362,7 @@ pub fn progress_since_nanos(start_nanos: f64, secs: f32) -> f32 {
     (((frame_time_nanos() - start_nanos) / dur).clamp(0.0, 1.0)) as f32
 }
 
-/// 本帧的帧间隔（秒）— Compose 帧回调给出的 `timeDelta`。
+/// 本帧的帧间隔（秒）— Compose 帧回调给出的 `time_delta`。
 pub fn frame_delta_secs() -> f32 {
     crate::runtime::frame_delta()
 }

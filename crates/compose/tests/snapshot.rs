@@ -6,16 +6,16 @@ use std::cell::Cell;
 use compose::foundation::Constraints;
 use compose::layout::{Alignment, DrawCmd, Modifier, create_root_node, draw_tree, perform_layout};
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, apply_snapshot, mutableStateOf};
+use compose::runtime::{Composition, Recomposer, apply_snapshot, mutable_state_of};
 use compose::snapshot::{
     discard, in_snapshot, register_read_observer, register_write_observer, snapshot, take_snapshot,
-    unregister_read_observer, unregister_write_observer, withMutableSnapshot,
+    unregister_read_observer, unregister_write_observer, with_mutable_snapshot,
 };
 
 #[test]
 fn mutable_snapshot_writes_are_isolated_until_apply() {
-    let s = mutableStateOf(1i32);
-    let (snap, _) = withMutableSnapshot(|| {
+    let s = mutable_state_of(1i32);
+    let (snap, _) = with_mutable_snapshot(|| {
         s.set(42);
         assert_eq!(s.get(), 42, "快照内读应看到自己的写");
     });
@@ -26,7 +26,7 @@ fn mutable_snapshot_writes_are_isolated_until_apply() {
 
 #[test]
 fn snapshot_read_is_frozen_against_later_global_writes() {
-    let s = mutableStateOf(1i32);
+    let s = mutable_state_of(1i32);
     let (snap, first) = snapshot(|| s.get());
     assert_eq!(first, 1);
     s.set(9); // 全局写
@@ -38,7 +38,7 @@ fn snapshot_read_is_frozen_against_later_global_writes() {
 
 #[test]
 fn snapshot_freezes_creation_time_before_first_read() {
-    let s = mutableStateOf(1i32);
+    let s = mutable_state_of(1i32);
     let snap = take_snapshot();
     s.set(9);
     assert_eq!(
@@ -54,7 +54,7 @@ fn snapshot_history_supports_non_clone_values_and_multiple_versions() {
     #[derive(PartialEq, Debug)]
     struct Text(String);
 
-    let s = mutableStateOf(Text("one".into()));
+    let s = mutable_state_of(Text("one".into()));
     let first = take_snapshot();
     s.set(Text("two".into()));
     let second = take_snapshot();
@@ -70,8 +70,8 @@ fn snapshot_history_supports_non_clone_values_and_multiple_versions() {
 
 #[test]
 fn history_gc_keeps_record_spanning_oldest_snapshot_version() {
-    let other = mutableStateOf(0i32);
-    let s = mutableStateOf(0i32);
+    let other = mutable_state_of(0i32);
+    let s = mutable_state_of(0i32);
     let first = take_snapshot();
     s.set(1);
     other.set(1);
@@ -92,11 +92,11 @@ fn history_gc_keeps_record_spanning_oldest_snapshot_version() {
 
 #[test]
 fn nested_snapshots_restore_and_isolate() {
-    let s = mutableStateOf(0i32);
-    let (outer, _) = withMutableSnapshot(|| {
+    let s = mutable_state_of(0i32);
+    let (outer, _) = with_mutable_snapshot(|| {
         s.set(10);
         assert!(in_snapshot());
-        let (inner, _) = withMutableSnapshot(|| {
+        let (inner, _) = with_mutable_snapshot(|| {
             s.set(20);
             assert_eq!(s.get(), 20);
         });
@@ -117,8 +117,8 @@ fn observers_fire_on_snapshot_writes() {
     }
     let r = register_read_observer(|_| READS.with(|c| c.set(c.get() + 1)));
     let w = register_write_observer(|_| WRITES.with(|c| c.set(c.get() + 1)));
-    let s = mutableStateOf(0i32);
-    let (snap, _) = withMutableSnapshot(|| {
+    let s = mutable_state_of(0i32);
+    let (snap, _) = with_mutable_snapshot(|| {
         let _ = s.get();
         s.set(1);
     });
@@ -131,7 +131,7 @@ fn observers_fire_on_snapshot_writes() {
 
 #[test]
 fn apply_snapshot_triggers_recomposition() {
-    let s = mutableStateOf(0i32);
+    let s = mutable_state_of(0i32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
@@ -147,7 +147,7 @@ fn apply_snapshot_triggers_recomposition() {
             .any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "count=0"))
     );
 
-    let (snap, _) = withMutableSnapshot(|| s.set(5));
+    let (snap, _) = with_mutable_snapshot(|| s.set(5));
     Recomposer::recompose_pending();
     assert!(
         !draw_tree(root.clone())
@@ -183,7 +183,7 @@ fn read_observer_can_unregister_itself() {
     });
     SELF_ID.with(|id| id.set(Some(first)));
     let second = register_read_observer(|_| SECOND.with(|count| count.set(count.get() + 1)));
-    let s = mutableStateOf(0i32);
+    let s = mutable_state_of(0i32);
 
     assert_eq!(s.get(), 0);
     assert_eq!(s.get(), 0);
@@ -209,7 +209,7 @@ fn write_observer_can_unregister_itself() {
     });
     SELF_ID.with(|id| id.set(Some(first)));
     let second = register_write_observer(|_| SECOND.with(|count| count.set(count.get() + 1)));
-    let s = mutableStateOf(0i32);
+    let s = mutable_state_of(0i32);
 
     s.set(1);
     s.set(2);
@@ -220,7 +220,7 @@ fn write_observer_can_unregister_itself() {
 
 #[test]
 fn read_only_snapshot_rejects_writes_and_restores_context_after_panic() {
-    let s = mutableStateOf(1i32);
+    let s = mutable_state_of(1i32);
     let set_result = std::panic::catch_unwind(|| snapshot(|| s.set(2)));
     assert!(set_result.is_err());
     assert!(!in_snapshot(), "panic 退出快照时必须恢复上下文");

@@ -20,7 +20,7 @@ use compose::layout::{
     draw_tree, perform_layout,
 };
 use compose::modifier_node;
-use compose::runtime::{self, SideEffect, producedState, rememberUpdatedState, snapshotFlow};
+use compose::runtime::{self, SideEffect, produced_state, remember_updated_state, snapshot_flow};
 use compose::semantics::{self, Role, build_tree};
 use compose::slot_table::{GroupKey, SlotTable};
 use compose::snapshot::{self, SnapshotId};
@@ -28,6 +28,7 @@ use compose_material::{Button, Card, Chip, TextButton};
 
 // ══════════════════════ 1. SlotTable gap-buffer ══════════════════════
 
+#[composable]
 pub(crate) fn page_slot_table() {
     section("SlotTable gap-buffer（对齐 Compose SlotTable）");
     Text(
@@ -44,7 +45,7 @@ pub(crate) fn page_slot_table() {
         t.end_group(0, 0);
         Rc::new(std::cell::RefCell::new(t))
     });
-    let rev = remember(|| mutableStateOf(0u32));
+    let rev = remember(|| mutable_state_of(0u32));
     let t = table.clone();
     let r = rev;
     Card(
@@ -115,6 +116,7 @@ pub(crate) fn page_slot_table() {
 
 // ══════════════════════ 2. Applier ══════════════════════
 
+#[composable]
 pub(crate) fn page_applier() {
     section("Applier（对齐 Compose Applier）");
     Text(
@@ -125,7 +127,7 @@ pub(crate) fn page_applier() {
     Spacer(Modifier::new().height(8.0));
 
     let hits = remember(|| Rc::new(Cell::new(0usize)));
-    let rev = remember(|| mutableStateOf(0u32));
+    let rev = remember(|| mutable_state_of(0u32));
     let h = hits.clone();
     let r = rev;
 
@@ -186,6 +188,7 @@ pub(crate) fn page_applier() {
 
 // ══════════════════════ 3. Snapshot ══════════════════════
 
+#[composable]
 pub(crate) fn page_snapshot() {
     section("Snapshot（对齐 Compose Snapshot）");
     Text(
@@ -195,8 +198,8 @@ pub(crate) fn page_snapshot() {
     );
     Spacer(Modifier::new().height(8.0));
 
-    let global = remember(|| mutableStateOf(0i32));
-    let view = remember(|| mutableStateOf(String::from("尚未创建快照")));
+    let global = remember(|| mutable_state_of(0i32));
+    let view = remember(|| mutable_state_of(String::from("尚未创建快照")));
     let g = global;
     let v = view;
 
@@ -238,7 +241,7 @@ pub(crate) fn page_snapshot() {
                         "快照内 +1（discard）",
                         Modifier::new(),
                         move || {
-                            let (id, _): (SnapshotId, _) = snapshot::withMutableSnapshot(|| {
+                            let (id, _): (SnapshotId, _) = snapshot::with_mutable_snapshot(|| {
                                 g2.set(g2.get() + 1);
                             });
                             v2.set(format!("快照内写 +1，未 apply；全局仍 {}", g2.get()));
@@ -253,27 +256,28 @@ pub(crate) fn page_snapshot() {
 
 // ══════════════════════ 4. Effects ══════════════════════
 
+#[composable]
 pub(crate) fn page_effects() {
-    section("Effects（对齐 Compose SideEffect / producedState / snapshotFlow）");
+    section("Effects（对齐 Compose SideEffect / produced_state / snapshot_flow）");
     Text(
-        "SideEffect 在每次成功重组后执行；producedState 由协程发布值；snapshotFlow 仅在值变化时发射。",
+        "SideEffect 在每次成功重组后执行；produced_state 由协程发布值；snapshot_flow 仅在值变化时发射。",
         TextStyle::new().size(11.0).color(theme_colors().on_surface_variant),
         Modifier::new(),
     );
     Spacer(Modifier::new().height(8.0));
 
-    let trigger = remember(|| mutableStateOf(0i32));
+    let trigger = remember(|| mutable_state_of(0i32));
     // SideEffect 计数用 Cell，避免写 state 触发自身重组的无限循环。
     let side_count = remember(|| Rc::new(Cell::new(0i32)));
     let sc = side_count.clone();
-    let up = remember(|| mutableStateOf(String::from("initial")));
+    let up = remember(|| mutable_state_of(String::from("initial")));
     let u = up;
-    let produced = producedState(0i32, 0, |out| async move {
+    let produced = produced_state(0i32, 0, |out| async move {
         out.set(2024);
     });
     let flow_src = trigger;
-    let flow = snapshotFlow(move || flow_src.get() / 2);
-    let latest = rememberUpdatedState(trigger.get());
+    let flow = snapshot_flow(move || flow_src.get() / 2);
+    let latest = remember_updated_state(trigger.get());
 
     Card(
         Modifier::new().padding(12.0).border(1.0, theme_colors().outline_variant, 12.0),
@@ -292,7 +296,7 @@ pub(crate) fn page_effects() {
                     let u = u;
                     let trigger = trigger;
                     Text(
-                        format!("trigger={}  SideEffect 次数={}  producedState={}  snapshotFlow={}  updatedState={}",
+                        format!("trigger={}  SideEffect 次数={}  produced_state={}  snapshot_flow={}  updated_state={}",
                             trigger.get(), sc.get(), produced.get(), flow.get(), latest.get()),
                         TextStyle::new().size(12.0).weight(600),
                         Modifier::new(),
@@ -315,16 +319,17 @@ pub(crate) fn page_effects() {
 
 // ══════════════════════ 5. Modifier.Node + GraphicsLayer ══════════════════════
 
+#[composable]
 pub(crate) fn page_modifier_node_graphics_layer() {
     section("Modifier.Node + GraphicsLayer（对齐 Compose）");
     Text(
-        "上：自定义 Modifier.Node 参与测量（收紧约束）；下：graphicsLayer 施加整体 alpha / 旋转 / 缩放。",
+        "上：自定义 Modifier.Node 参与测量（收紧约束）；下：graphics_layer 施加整体 alpha / 旋转 / 缩放。",
         TextStyle::new().size(11.0).color(theme_colors().on_surface_variant),
         Modifier::new(),
     );
     Spacer(Modifier::new().height(8.0));
 
-    let angle = remember(|| mutableStateOf(0.0f32));
+    let angle = remember(|| mutable_state_of(0.0f32));
     let a = angle;
     // 自定义测量节点：每层扣 8px 水平 padding，视觉上 progressively 收窄。
     let m1 = modifier_node::delta_modifier(Modifier::new(), 8.0, 0.0, 8.0, 0.0);
@@ -357,7 +362,7 @@ pub(crate) fn page_modifier_node_graphics_layer() {
 
 // ══════════════════════ 6. SubcomposeLayout + Semantics ══════════════════════
 
-/// 演示用 measurePolicy：按 slot 组合 3 个文本，竖向堆叠测量。
+/// 演示用 measure_policy：按 slot 组合 3 个文本，竖向堆叠测量。
 struct DemoSubcomposePolicy(core::cell::Cell<bool>);
 
 impl MeasurePolicy for DemoSubcomposePolicy {
@@ -380,6 +385,7 @@ impl MeasurePolicy for DemoSubcomposePolicy {
     }
 }
 
+#[composable]
 pub(crate) fn page_subcompose_semantics() {
     section("SubcomposeLayout + Semantics（对齐 Compose）");
     Text(
@@ -390,9 +396,9 @@ pub(crate) fn page_subcompose_semantics() {
     Spacer(Modifier::new().height(8.0));
 
     // 语义树探针：构造一个带标签的按钮，build_tree 后查询。
-    let label_state = remember(|| mutableStateOf(String::from("尚未构建语义树")));
+    let label_state = remember(|| mutable_state_of(String::from("尚未构建语义树")));
     let ls = label_state;
-    let probe = remember(|| mutableStateOf(0));
+    let probe = remember(|| mutable_state_of(0));
     let p = probe;
     if p.get() == 0 {
         let root = create_root_node(Alignment::TopStart);
@@ -446,10 +452,11 @@ pub(crate) fn page_subcompose_semantics() {
     );
 }
 
-// ══════════════════════ 7. pointerInput 手势 ══════════════════════
+// ══════════════════════ 7. pointer_input 手势 ══════════════════════
 
+#[composable]
 pub(crate) fn page_pointer_input() {
-    section("pointerInput 手势（对齐 Compose detectTapGestures / detectDragGestures）");
+    section("pointer_input 手势（对齐 Compose detect_tap_gestures / detect_drag_gestures）");
     Text(
         "点击/长按/拖动由统一 PointerEvent 驱动，检测器带 tap slop 与 drag slop。",
         TextStyle::new().size(11.0).color(theme_colors().on_surface_variant),
@@ -457,9 +464,9 @@ pub(crate) fn page_pointer_input() {
     );
     Spacer(Modifier::new().height(8.0));
 
-    let taps = remember(|| mutableStateOf(0i32));
-    let drags = remember(|| mutableStateOf(0i32));
-    let longs = remember(|| mutableStateOf(0i32));
+    let taps = remember(|| mutable_state_of(0i32));
+    let drags = remember(|| mutable_state_of(0i32));
+    let longs = remember(|| mutable_state_of(0i32));
     let t = taps;
     let d = drags;
     let l = longs;
@@ -516,7 +523,7 @@ pub(crate) fn page_pointer_input() {
             .height(80.0)
             .background(theme_colors().secondary_container, 12.0),
         || {
-            Text("拖动区：超过 8px 触发 onDrag", TextStyle::new(), Modifier::new());
+            Text("拖动区：超过 8px 触发 on_drag", TextStyle::new(), Modifier::new());
         },
         detect_drag_gestures(drag_config(
             || {},
@@ -536,7 +543,7 @@ pub(crate) fn page_pointer_input() {
         move || long_hits.update(|v| *v += 1),
         || {
             Text(
-                "combinedClickable：短按点击，按住 500ms 长按",
+                "combined_clickable：短按点击，按住 500ms 长按",
                 TextStyle::new().color(theme_colors().on_tertiary_container),
                 Modifier::new(),
             );
@@ -548,6 +555,7 @@ pub(crate) fn page_pointer_input() {
 
 // ══════════════════════ 8. AnimatedVisibility / AnimatedContent ══════════════════════
 
+#[composable]
 pub(crate) fn page_animated_transition() {
     section("AnimatedVisibility / AnimatedContent（对齐 Compose）");
     Text(
@@ -557,8 +565,8 @@ pub(crate) fn page_animated_transition() {
     );
     Spacer(Modifier::new().height(8.0));
 
-    let visible = remember(|| mutableStateOf(true));
-    let page = remember(|| mutableStateOf(0u64));
+    let visible = remember(|| mutable_state_of(true));
+    let page = remember(|| mutable_state_of(0u64));
     let v = visible;
     let p = page;
 

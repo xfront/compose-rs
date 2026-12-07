@@ -1,7 +1,7 @@
 //! AnimatedVisibility / AnimatedContent — 对齐 Jetpack Compose 的可见性与内容切换转场。
 //!
 //! Compose 的 `AnimatedVisibility` 在 visible=false 时先播 ExitTransition，完成后才把
-//! 内容从组合中移除；`AnimatedContent` 在 targetState 变化时让内容交叉过渡。
+//! 内容从组合中移除；`AnimatedContent` 在 target_state 变化时让内容交叉过渡。
 //! 本实现用工程已有的 `animate_float_as_state` 驱动进度，用 `remember` 状态机跟踪生命周期，
 //! alpha/scale/slide 走 `Modifier.graphics_layer`（真实图层，非遮罩近似）。
 //!
@@ -10,7 +10,7 @@
 
 use compose::animation::Tween;
 use compose::layout::{Alignment, Box as LayoutBox, Modifier};
-use compose::runtime::{mutableStateOf, remember};
+use compose::runtime::{mutable_state_of, remember};
 
 /// 可见性转场规格（对齐 Compose `EnterTransition` / `ExitTransition` 的简化集）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +39,7 @@ impl VisibilityTransition {
 ///
 /// `present` 表示内容是否留在组合中：visible=false 时先播 exit，
 /// 进度归零后下一轮重组才移除内容（dispose）；visible=true 时立即重新组合并播 enter。
+#[compose::composable]
 pub fn AnimatedVisibilityEx(
     visible: bool,
     enter: VisibilityTransition,
@@ -46,11 +47,11 @@ pub fn AnimatedVisibilityEx(
     modifier: Modifier,
     content: impl Fn() + 'static,
 ) {
-    let present = remember(|| mutableStateOf(visible));
+    let present = remember(|| mutable_state_of(visible));
     if visible {
         present.set(true);
     }
-    let target = remember(|| mutableStateOf(if visible { 1.0f32 } else { 0.0 }));
+    let target = remember(|| mutable_state_of(if visible { 1.0f32 } else { 0.0 }));
     target.set(if visible { 1.0 } else { 0.0 });
 
     let p = compose::animation::animate_float_as_state(target.get(), Tween::new(0.25));
@@ -85,6 +86,7 @@ pub enum ContentTransform {
 /// key 变化时 `animate_progress_on` 重播 0→1，新内容从 progress=0 播入场动画。
 /// 与 Compose 的差异：旧内容不保留做并行 exit（引擎不能在 measure 期组合，
 /// 双内容并行需要更深重构），但入场转场语义一致。
+#[compose::composable]
 pub fn AnimatedContent(
     target_state: u64,
     transform: ContentTransform,

@@ -64,14 +64,14 @@ mod probe {
         perform_layout,
     };
     use compose::runtime::{
-        Composition, Recomposer, advance_frame, frame_driver_count, with_rt_pub,
+        Composition, Recomposer, advance_frame, frame_driver_count, with_runtime,
     };
     fn boot() -> compose::layout::NodeRef {
         let root = create_root_node(Alignment::TopStart);
-        let comp = Composition::new(root);
+        let comp = Composition::new(root.clone());
         comp.set_content(|| {
-            let dark = remember(|| mutableStateOf(false));
-            let palette = remember(|| mutableStateOf(0usize));
+            let dark = remember(|| mutable_state_of(false));
+            let palette = remember(|| mutable_state_of(0usize));
             // 与 StoryApp 相同层次：主题在宿主外层（浮层内容也要读主题 local）。
             MaterialTheme(ColorScheme::light(), move || {
                 OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -83,13 +83,13 @@ mod probe {
                 });
             });
         });
-        perform_layout(root, Constraints::new(0.0, 1080.0, 0.0, 800.0));
+        perform_layout(root.clone(), Constraints::new(0.0, 1080.0, 0.0, 800.0));
         root
     }
 
-    fn recomp(root: compose::layout::NodeRef) {
+    fn recomp(root: &compose::layout::NodeRef) {
         Recomposer::recompose_pending();
-        perform_layout(root, Constraints::new(0.0, 1080.0, 0.0, 800.0));
+        perform_layout(root.clone(), Constraints::new(0.0, 1080.0, 0.0, 800.0));
     }
 
     /// Compose 对齐演示页必须能逐个渲染而不 panic（覆盖所有新增页面）。
@@ -104,7 +104,7 @@ mod probe {
             "Effects",
             "Modifier.Node & GraphicsLayer",
             "Subcompose & Semantics",
-            "pointerInput 手势",
+            "pointer_input 手势",
             "AnimatedTransition",
             "Navigation 3",
             "Video",
@@ -114,8 +114,8 @@ mod probe {
                 .position(|p| p.name == name)
                 .unwrap_or_else(|| panic!("页面 {name} 应注册"));
             ps.set(idx);
-            recomp(root);
-            let _ = compose::layout::draw_tree(root);
+            recomp(&root);
+            let _ = compose::layout::draw_tree(root.clone());
         }
     }
 
@@ -130,11 +130,11 @@ mod probe {
             .position(|p| p.name == "Video")
             .expect("Video 页应注册");
         ps.set(idx);
-        recomp(root);
+        recomp(&root);
         let before = frame_driver_count();
         for _ in 0..12 {
             advance_frame(0.016);
-            recomp(root);
+            recomp(&root);
         }
         assert_eq!(
             frame_driver_count(),
@@ -153,7 +153,7 @@ mod probe {
             .position(|p| p.name == "SlotTable")
             .expect("SlotTable 页应注册");
         ps.set(idx);
-        recomp(root);
+        recomp(&root);
 
         let stat = |cmds: &[DrawCmd]| -> String {
             cmds.iter()
@@ -163,8 +163,8 @@ mod probe {
                 })
                 .expect("统计文本应绘制")
         };
-        let before = stat(&compose::layout::draw_tree(root));
-        let (x, y) = compose::layout::draw_tree(root)
+        let before = stat(&compose::layout::draw_tree(root.clone()));
+        let (x, y) = compose::layout::draw_tree(root.clone())
             .iter()
             .find_map(|c| match c {
                 DrawCmd::Text { text, x, y, .. } if text.contains("追加 slot") => Some((*x + 12.0, *y + 8.0)),
@@ -172,15 +172,15 @@ mod probe {
             })
             .expect("按钮文字应绘制");
 
-        assert!(click(root, x, y), "应命中追加按钮");
-        recomp(root); // 没有 pointer_move / 没有离开按钮
-        let after = stat(&compose::layout::draw_tree(root));
+        assert!(click(&root, x, y), "应命中追加按钮");
+        recomp(&root); // 没有 pointer_move / 没有离开按钮
+        let after = stat(&compose::layout::draw_tree(root.clone()));
         assert_ne!(before, after, "点击后统计文本应立即刷新（无需移开鼠标）");
     }
 
     /// 点击窗口坐标 (x,y)（等价 kernel.pointer_down 的命中+分发）。
-    fn click(root: compose::layout::NodeRef, x: f32, y: f32) -> bool {
-        let Some((target, lx, ly)) = hit_test(root, x, y) else {
+    fn click(root: &compose::layout::NodeRef, x: f32, y: f32) -> bool {
+        let Some((target, lx, ly)) = hit_test(root.clone(), x, y) else {
             println!("[probe] click({x},{y}) 未命中任何节点");
             return false;
         };
@@ -194,11 +194,11 @@ mod probe {
 
     /// 宿主（OverlayHost 节点）当前的孩子数（>1 即有浮层发射到树上）。
     /// 结构：root → MaterialTheme 透传节点 → OverlayHost → 内容 Box。
-    fn host_kids(root: compose::layout::NodeRef) -> usize {
-        with_rt_pub(|rt| {
-            let themed = root.clone().children[0];
-            let host = themed.clone().children[0];
-            host.clone().children.len()
+    fn host_kids(root: &compose::layout::NodeRef) -> usize {
+        with_runtime(|rt| {
+            let themed = rt.node(root.clone()).borrow().children[0].clone();
+            let host = rt.node(themed).borrow().children[0].clone();
+            rt.node(host).borrow().children.len()
         })
     }
 
@@ -212,7 +212,7 @@ mod probe {
     /// IDE 工作区：侧栏必须注册为 DockPanel，且与文档/工具箱/输出/错误列表/属性
     /// 同处一棵可拖拽停靠树；外壳只暴露一个共享 DockState。
     #[test]
-    fn sidebar_is_a_dock_panel() {
+    fn sidebar_is_adock_panel() {
         let _root = boot();
         let state = super::common::shell_dock().expect("外壳应共享 DockState");
         let ids = super::common::shell_dock_ids().expect("外壳应共享面板 id");
@@ -252,8 +252,8 @@ mod probe {
         // 回归：曾把 Sidebar 误放进 else 分支，导致 rail 模式整个图标条不渲染。
         let rail = super::common::shell_rail().expect("外壳应共享侧栏 rail 状态");
         rail.set(true);
-        recomp(_root);
-        let rail_cmds = compose::layout::draw_tree(_root);
+        recomp(&_root);
+        let rail_cmds = compose::layout::draw_tree(_root.clone());
         let rail_paths = rail_cmds
             .iter()
             .filter(|c| {
@@ -265,8 +265,8 @@ mod probe {
             })
             .count();
         rail.set(false);
-        recomp(_root);
-        let full_cmds = compose::layout::draw_tree(_root);
+        recomp(&_root);
+        let full_cmds = compose::layout::draw_tree(_root.clone());
         let full_paths = full_cmds
             .iter()
             .filter(|c| {
@@ -290,9 +290,9 @@ mod probe {
         state.close(ids.errors);
         state.toggle_auto_hide(ids.properties);
         assert_ne!(state.model(), m, "前置：布局确实被改动");
-        let dark = mutableStateOf(false);
-        let palette = mutableStateOf(0usize);
-        let pg = mutableStateOf(0usize);
+        let dark = mutable_state_of(false);
+        let palette = mutable_state_of(0usize);
+        let pg = mutable_state_of(0usize);
         crate::shell::run_menu_action(1, super::pages::PAGES.len(), dark, pg, palette);
         assert_eq!(state.model(), m, "重置窗口布局应还原默认工作区");
     }
@@ -307,31 +307,31 @@ mod probe {
         let (vx, vy) = menu_xy(1); // "View"
 
         // 1) 点击 View → 菜单打开（浮层发射到宿主），页面不动
-        assert!(click(root, vx, vy), "首次点击 View 应被消费");
-        recomp(root);
-        assert_eq!(host_kids(root), 2, "菜单打开后宿主应有 内容+浮层 两个孩子");
+        assert!(click(&root, vx, vy), "首次点击 View 应被消费");
+        recomp(&root);
+        assert_eq!(host_kids(&root), 2, "菜单打开后宿主应有 内容+浮层 两个孩子");
         assert_eq!(om(), 1, "View 菜单应处于打开态");
         assert_eq!(page(), 0, "打开菜单不应改变页面");
 
         // 2) 菜单打开时点击菜单栏位置 → 命中浮层背景 → 点外部关闭
-        let Some((t2, _, _)) = hit_test(root, vx, vy) else {
+        let Some((t2, _, _)) = hit_test(root.clone(), vx, vy) else {
             panic!("菜单打开后命中失败")
         };
         assert!(dispatch_click_at(t2, 0.0, 0.0));
-        recomp(root);
+        recomp(&root);
         assert_eq!(om(), -1, "点击外部应关闭菜单");
-        assert_eq!(host_kids(root), 1, "关闭后浮层应从宿主移除（无幽灵节点）");
+        assert_eq!(host_kids(&root), 1, "关闭后浮层应从宿主移除（无幽灵节点）");
         assert_eq!(page(), 0, "关闭菜单不应改变页面");
 
         // 3) 关闭后菜单可再次打开（幽灵背景曾让第二次点击失效）
-        assert!(click(root, vx, vy));
-        recomp(root);
+        assert!(click(&root, vx, vy));
+        recomp(&root);
         assert_eq!(om(), 1, "关闭后再次点击应重新打开");
 
         // 入场动画（menu_panel 的 max_height 生长）需逐帧推进到 t≈1，面板才有实际高度可命中。
         for _ in 0..30 {
             advance_frame(1.0 / 60.0);
-            recomp(root);
+            recomp(&root);
         }
 
         // 4) 点击 View 菜单第 4 项（page 3）→ 执行动作并关闭，页面正确跳转
@@ -339,11 +339,11 @@ mod probe {
         // 上内边距 SPACE_MD 12，项高 MENU_ITEM_HEIGHT 48 → 第 4 项中心 y = 顶 + 12 + 3*48 + 24。
         let ix = 1.0 * MENU_W + 30.0; // 面板内左侧（项 fill_max_width）
         let iy = TITLE_H + MENU_H + 4.0 + 12.0 + 3.0 * 48.0 + 24.0; // 第 4 项中心
-        assert!(click(root, ix, iy), "菜单项点击应被消费");
-        recomp(root);
+        assert!(click(&root, ix, iy), "菜单项点击应被消费");
+        recomp(&root);
         assert_eq!(om(), -1, "选择菜单项后应关闭");
         assert_eq!(page(), 3, "应跳到所选页面");
-        assert_eq!(host_kids(root), 1, "浮层应完全移除");
+        assert_eq!(host_kids(&root), 1, "浮层应完全移除");
     }
 
     /// 菜单已打开时，悬停其它菜单标签直接切换浮层；关闭态悬停不打开。
@@ -351,32 +351,32 @@ mod probe {
     fn menu_hover_switches_while_open() {
         let root = boot();
         let (vx, vy) = menu_xy(1); // View
-        assert!(click(root, vx, vy), "点击 View 应打开菜单");
-        recomp(root);
+        assert!(click(&root, vx, vy), "点击 View 应打开菜单");
+        recomp(&root);
         assert_eq!(om(), 1);
 
         // 浮层 scrim 顶部穿透后，hover 应命中 Theme 标签而非 scrim。
         let (tx, ty) = menu_xy(2); // Theme
-        let Some((t, _, _)) = hit_test(root, tx, ty) else {
+        let Some((t, _, _)) = hit_test(root.clone(), tx, ty) else {
             panic!("菜单打开后标签应可命中");
         };
         dispatch_hover_at(t);
-        recomp(root);
+        recomp(&root);
         assert_eq!(om(), 2, "悬停 Theme 应切换到 Theme 菜单");
 
         let (hx, hy) = menu_xy(3); // Help
-        let (ht, _, _) = hit_test(root, hx, hy).expect("Help 标签应可命中");
+        let (ht, _, _) = hit_test(root.clone(), hx, hy).expect("Help 标签应可命中");
         dispatch_hover_at(ht);
-        recomp(root);
+        recomp(&root);
         assert_eq!(om(), 3, "继续悬停 Help 应切换到 Help 菜单");
 
         // 再点当前标签关闭；关闭态 hover 不应打开菜单。
-        assert!(click(root, hx, hy), "点击已打开标签应关闭");
-        recomp(root);
+        assert!(click(&root, hx, hy), "点击已打开标签应关闭");
+        recomp(&root);
         assert_eq!(om(), -1);
-        let (vt, _, _) = hit_test(root, vx, vy).expect("View 标签应可命中");
+        let (vt, _, _) = hit_test(root.clone(), vx, vy).expect("View 标签应可命中");
         dispatch_hover_at(vt);
-        recomp(root);
+        recomp(&root);
         assert_eq!(om(), -1, "关闭态悬停不应打开菜单");
     }
 
@@ -391,18 +391,18 @@ mod probe {
                 .filter(|c| matches!(c, DrawCmd::GlassPanel { .. }))
                 .count()
         };
-        assert_eq!(glass_count(&draw_tree(root)), 0, "关闭态不应产出 GlassPanel");
+        assert_eq!(glass_count(&draw_tree(root.clone())), 0, "关闭态不应产出 GlassPanel");
         SetLiquidGlass(true);
-        recomp(root);
-        let on = glass_count(&draw_tree(root));
+        recomp(&root);
+        let on = glass_count(&draw_tree(root.clone()));
         assert!(
             on >= 4,
             "IDE 各方向 DockPanel 应玻璃化，实际 {on} 个 GlassPanel"
         );
         SetLiquidGlass(false);
-        recomp(root);
+        recomp(&root);
         assert_eq!(
-            glass_count(&draw_tree(root)),
+            glass_count(&draw_tree(root.clone())),
             0,
             "关闭后应恢复不透明底色"
         );
@@ -417,8 +417,8 @@ mod probe {
         let ids = super::common::shell_dock_ids().unwrap();
         state.hide_to_edge(ids.properties, DockEdge::Right);
         state.expand_from_edge(ids.properties);
-        recomp(root);
-        let cmds = compose::layout::draw_tree(root);
+        recomp(&root);
+        let cmds = compose::layout::draw_tree(root.clone());
         let peek = cmds.iter().find_map(|c| match c {
             compose::layout::DrawCmd::FillRRect { x, w, h, .. }
             | compose::layout::DrawCmd::GlassPanel { x, w, h, .. }
@@ -459,7 +459,7 @@ mod probe {
         // 模拟页面上的「自动隐藏侧栏」按钮：指针在文档区中间，不在侧栏上。
         compose::layout::set_last_pointer_global(500.0, 400.0);
         state.toggle_auto_hide(ids.sidebar);
-        recomp(root);
+        recomp(&root);
         let model = state.model();
         let h = model
             .hidden
@@ -481,7 +481,7 @@ mod probe {
         let root = boot();
         let page_state = super::probe_state::PAGE_ST.with(|c| c.get()).expect("外壳应暴露页状态句柄");
         let texts = || -> Vec<String> {
-            compose::layout::draw_tree(root)
+            compose::layout::draw_tree(root.clone())
                 .iter()
                 .filter_map(|c| match c {
                     compose::layout::DrawCmd::Text { text, .. } => Some(text.clone()),
@@ -494,17 +494,17 @@ mod probe {
         // 按页名查下标，避免增删演示页后硬编码下标失效。
         let tabs_page = super::pages::PAGES.iter().position(|p| p.name == "Tabs").expect("Tabs 页");
         page_state.set(tabs_page);
-        recomp(root);
+        recomp(&root);
         let t = texts();
         assert!(t.iter().any(|x| x == "Home page"), "Tabs 页应显示 Home page: {t:?}");
 
         // 切到别的页再切回：键控作用域重建后仍应正常渲染，不继承残留状态。
         for other in [0usize, 33, 72] {
             page_state.set(other);
-            recomp(root);
+            recomp(&root);
         }
         page_state.set(tabs_page);
-        recomp(root);
+        recomp(&root);
         let t = texts();
         assert!(t.iter().any(|x| x == "Home page"), "切回 Tabs 页应正常显示: {t:?}");
     }
@@ -520,10 +520,10 @@ mod probe {
             .position(|p| p.name == "RichTextEditor")
             .expect("RichTextEditor 页");
         page_state.set(rte_page);
-        recomp(root);
+        recomp(&root);
 
         let y_of = |needle: &str| -> f32 {
-            compose::layout::draw_tree(root)
+            compose::layout::draw_tree(root.clone())
                 .iter()
                 .find_map(|c| match c {
                     compose::layout::DrawCmd::Text { text, y, .. } if text.contains(needle) => {
@@ -554,8 +554,8 @@ mod probe {
         let ids = super::common::shell_dock_ids().expect("外壳应共享面板 id");
         state.hide_to_edge(ids.output, DockEdge::Bottom);
         state.expand_from_edge(ids.output);
-        recomp(root);
-        let texts: Vec<String> = compose::layout::draw_tree(root)
+        recomp(&root);
+        let texts: Vec<String> = compose::layout::draw_tree(root.clone())
             .iter()
             .filter_map(|c| match c {
                 compose::layout::DrawCmd::Text { text, .. } => Some(text.clone()),
@@ -588,7 +588,7 @@ mod probe {
             "恢复后不应残留 peek，实际 {:?}",
             state.model().expanded
         );
-        recomp(root);
+        recomp(&root);
         assert!(!state.is_hidden(ids.errors), "错误列表应已恢复停靠");
     }
 
@@ -646,7 +646,7 @@ mod probe {
         let state = super::common::shell_dock().unwrap();
         let ids = super::common::shell_dock_ids().unwrap();
         state.toggle_auto_hide(ids.output);
-        recomp(root);
+        recomp(&root);
         let model = state.model();
         let h = model
             .hidden
@@ -655,7 +655,7 @@ mod probe {
             .expect("输出面板应进入自动隐藏组");
         assert_eq!(h.edge, DockEdge::Bottom, "应隐藏到底部边缘");
         state.restore_from_edge(ids.output);
-        recomp(root);
+        recomp(&root);
         let after = state.model().root.clone().expect("恢复后布局不应为空");
         assert!(
             is_below(&after, ids.output),

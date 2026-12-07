@@ -1,9 +1,9 @@
 //! Semantics — 对齐 Jetpack Compose `androidx.compose.ui.semantics`：语义树与无障碍。
 //!
 //! Compose 用 `SemanticsNode` 树向无障碍服务（TalkBack / VoiceOver / ARIA）描述 UI：
-//! 每个节点有角色(role)、标签(label/contentDescription)、状态(selected/checked/disabled…)、
-//! 边界(bounds)、动作(click/scroll/focus…)，并支持 `mergeDescendants` 合并叶子文本、
-//! `clearAndSetSemantics` 覆盖子语义。
+//! 每个节点有角色(role)、标签(label/content_description)、状态(selected/checked/disabled…)、
+//! 边界(bounds)、动作(click/scroll/focus…)，并支持 `merge_descendants` 合并叶子文本、
+//! `clear_and_set_semantics` 覆盖子语义。
 //!
 //! 本实现适配工程对象图模型（视觉节点为 `NodeRef`，语义树自身为轻量句柄）：
 //! - [`SemanticsPropertyKey<T>`]：类型化属性键（对齐 Compose `SemanticsPropertyKey`）；
@@ -19,6 +19,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::layout::NodeRef;
+use crate::runtime::{
+    SemanticActionArg, SemanticsActionHandle, invoke_semantic_action, register_scroll_semantic_action,
+    register_semantic_action, register_text_semantic_action,
+};
 
 /// 类型化语义属性键（对齐 Compose `SemanticsPropertyKey<T>`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,9 +42,9 @@ impl<T: 'static> SemanticsPropertyKey<T> {
 
 // ── 标准语义属性（对齐 Compose SemanticsProperties 常用集） ────────────────
 pub const CONTENT_DESCRIPTION: SemanticsPropertyKey<String> =
-    SemanticsPropertyKey::new("contentDescription");
+    SemanticsPropertyKey::new("content_description");
 pub const TEXT: SemanticsPropertyKey<String> = SemanticsPropertyKey::new("text");
-pub const TEST_TAG: SemanticsPropertyKey<String> = SemanticsPropertyKey::new("testTag");
+pub const TEST_TAG: SemanticsPropertyKey<String> = SemanticsPropertyKey::new("test_tag");
 pub const ROLE: SemanticsPropertyKey<Role> = SemanticsPropertyKey::new("role");
 pub const SELECTED: SemanticsPropertyKey<bool> = SemanticsPropertyKey::new("selected");
 pub const CHECKED: SemanticsPropertyKey<bool> = SemanticsPropertyKey::new("checked");
@@ -49,6 +53,65 @@ pub const PASSWORD: SemanticsPropertyKey<bool> = SemanticsPropertyKey::new("pass
 pub const EDITABLE: SemanticsPropertyKey<bool> = SemanticsPropertyKey::new("editable");
 pub const PROGRESS: SemanticsPropertyKey<f32> = SemanticsPropertyKey::new("progress");
 pub const VALUE: SemanticsPropertyKey<String> = SemanticsPropertyKey::new("value");
+/// Compose `SemanticsProperties.StateDescription`。
+pub const STATE_DESCRIPTION: SemanticsPropertyKey<String> =
+    SemanticsPropertyKey::new("state_description");
+/// Compose `SemanticsProperties.ErrorMessage`。
+pub const ERROR_MESSAGE: SemanticsPropertyKey<String> =
+    SemanticsPropertyKey::new("error_message");
+/// Compose `SemanticsProperties.PaneTitle`。
+pub const PANE_TITLE: SemanticsPropertyKey<String> = SemanticsPropertyKey::new("pane_title");
+/// Compose `SemanticsProperties.Heading`。
+pub const IS_HEADING: SemanticsPropertyKey<bool> = SemanticsPropertyKey::new("heading");
+/// Compose `SemanticsProperties.Invalid`。
+pub const INVALID: SemanticsPropertyKey<bool> = SemanticsPropertyKey::new("invalid");
+/// Compose `SemanticsProperties.ToggleableState`。
+pub const TOGGLEABLE_STATE: SemanticsPropertyKey<ToggleState> =
+    SemanticsPropertyKey::new("toggleable_state");
+/// Compose `SemanticsProperties.ProgressBarRangeInfo`。
+pub const PROGRESS_BAR_RANGE_INFO: SemanticsPropertyKey<ProgressBarRangeInfo> =
+    SemanticsPropertyKey::new("progress_bar_range_info");
+/// Compose `SemanticsProperties.TraversalIndex`。
+pub const TRAVERSAL_INDEX: SemanticsPropertyKey<f32> =
+    SemanticsPropertyKey::new("traversal_index");
+
+// lambda 语义动作（对齐 Compose `SemanticsActions.on_click` 等函数值属性）。
+pub const ON_CLICK: SemanticsPropertyKey<SemanticsActionHandle> =
+    SemanticsPropertyKey::new("on_click");
+pub const ON_LONG_CLICK: SemanticsPropertyKey<SemanticsActionHandle> =
+    SemanticsPropertyKey::new("on_long_click");
+pub const ON_FOCUS: SemanticsPropertyKey<SemanticsActionHandle> =
+    SemanticsPropertyKey::new("on_focus");
+pub const ON_SCROLL_BY: SemanticsPropertyKey<SemanticsActionHandle> =
+    SemanticsPropertyKey::new("on_scroll_by");
+pub const ON_SET_TEXT: SemanticsPropertyKey<SemanticsActionHandle> =
+    SemanticsPropertyKey::new("on_set_text");
+
+/// Compose `ToggleableState`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ToggleState {
+    On,
+    Off,
+    Indeterminate,
+}
+
+/// Compose `ProgressBarRangeInfo`（带范围与步长的进度语义）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgressBarRangeInfo {
+    pub current: f32,
+    pub range: std::ops::Range<f32>,
+    pub steps: usize,
+}
+
+impl ProgressBarRangeInfo {
+    pub fn new(current: f32, start: f32, end: f32, steps: usize) -> Self {
+        Self {
+            current,
+            range: start..end,
+            steps,
+        }
+    }
+}
 
 /// 语义角色（对齐 Compose Role.*，映射到平台无障碍 role）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,11 +172,11 @@ pub enum SemanticsAction {
 pub struct SemanticsConfig {
     props: HashMap<&'static str, Box<dyn Any>>,
     actions: Vec<SemanticsAction>,
-    /// 合并后代语义（Compose `mergeDescendants = true`）。
+    /// 合并后代语义（Compose `merge_descendants = true`）。
     pub merge_descendants: bool,
-    /// 清除并覆盖后代语义（Compose `clearAndSetSemantics`）。
+    /// 清除并覆盖后代语义（Compose `clear_and_set_semantics`）。
     pub clear_descendants: bool,
-    /// 该节点不参与语义树（Compose `hideFromAccessibility` / `invisibleToUser`）。
+    /// 该节点不参与语义树（Compose `hide_from_accessibility` / `invisible_to_user`）。
     pub hidden: bool,
 }
 
@@ -173,6 +236,37 @@ impl SemanticsConfig {
         &self.actions
     }
 
+    /// `Modifier.semantics { on_click { .. } }`。
+    pub fn on_click(&mut self, f: impl FnMut() -> bool + 'static) -> &mut Self {
+        let handle = register_semantic_action(f);
+        self.set(ON_CLICK, handle);
+        self.add_action(SemanticsAction::Click)
+    }
+
+    pub fn on_long_click(&mut self, f: impl FnMut() -> bool + 'static) -> &mut Self {
+        let handle = register_semantic_action(f);
+        self.set(ON_LONG_CLICK, handle);
+        self.add_action(SemanticsAction::LongClick)
+    }
+
+    pub fn on_focus(&mut self, f: impl FnMut() -> bool + 'static) -> &mut Self {
+        let handle = register_semantic_action(f);
+        self.set(ON_FOCUS, handle);
+        self.add_action(SemanticsAction::Focus)
+    }
+
+    pub fn on_scroll_by(&mut self, f: impl FnMut(f32) -> bool + 'static) -> &mut Self {
+        let handle = register_scroll_semantic_action(f);
+        self.set(ON_SCROLL_BY, handle);
+        self.add_action(SemanticsAction::Scroll)
+    }
+
+    pub fn on_set_text(&mut self, f: impl FnMut(String) -> bool + 'static) -> &mut Self {
+        let handle = register_text_semantic_action(f);
+        self.set(ON_SET_TEXT, handle);
+        self.add_action(SemanticsAction::SetText)
+    }
+
     /// 合并另一个配置的属性（子 → 父，父已有属性优先，对齐 Compose merge）。
     #[allow(dead_code)]
     pub(crate) fn merge_from(&mut self, other: &SemanticsConfig) {
@@ -190,7 +284,7 @@ impl SemanticsConfig {
 
     pub(crate) fn prop_debug(&self, name: &str) -> Option<String> {
         match name {
-            "contentDescription" | "text" | "testTag" | "value" => self
+            "content_description" | "text" | "test_tag" | "value" => self
                 .get(CONTENT_DESCRIPTION)
                 .or_else(|| self.get(TEXT))
                 .or_else(|| self.get(TEST_TAG))
@@ -219,6 +313,12 @@ fn clone_any(v: &Box<dyn Any>) -> Box<dyn Any> {
         Box::new(*x)
     } else if let Some(x) = v.downcast_ref::<usize>() {
         Box::new(*x)
+    } else if let Some(x) = v.downcast_ref::<SemanticsActionHandle>() {
+        Box::new(*x)
+    } else if let Some(x) = v.downcast_ref::<ToggleState>() {
+        Box::new(*x)
+    } else if let Some(x) = v.downcast_ref::<ProgressBarRangeInfo>() {
+        Box::new(x.clone())
     } else {
         // 未知类型：不合并（保持父属性优先语义）。
         Box::new(0u8)
@@ -258,7 +358,7 @@ pub struct SemanticsNode {
 }
 
 impl SemanticsNode {
-    /// 该节点的可读标签（contentDescription 优先，其次 text / testTag）。
+    /// 该节点的可读标签（content_description 优先，其次 text / test_tag）。
     pub fn label(&self) -> Option<String> {
         self.config
             .get(CONTENT_DESCRIPTION)
@@ -318,7 +418,7 @@ impl SemanticsTree {
         self.len() == 0
     }
 
-    /// 按 testTag 查找（对齐 Compose `onNodeWithTestTag`）。
+    /// 按 test_tag 查找（对齐 Compose `on_node_with_test_tag`）。
     pub fn find_by_test_tag(&self, tag: &str) -> Option<SemanticsNodeId> {
         self.nodes.iter().find_map(|n| {
             if n.source.is_some() && n.config.get(TEST_TAG).as_deref() == Some(tag) {
@@ -329,7 +429,7 @@ impl SemanticsTree {
         })
     }
 
-    /// 按 contentDescription / text 查找。
+    /// 按 content_description / text 查找。
     pub fn find_by_label(&self, label: &str) -> Option<SemanticsNodeId> {
         self.nodes.iter().find_map(|n| {
             if n.source.is_some() && n.label().as_deref() == Some(label) {
@@ -340,7 +440,7 @@ impl SemanticsTree {
         })
     }
 
-    /// 坐标 → 最深命中语义节点（对齐 Compose `SemanticsNode.hitTest`）。
+    /// 坐标 → 最深命中语义节点（对齐 Compose `SemanticsNode.hit_test`）。
     pub fn hit_test(&self, px: f32, py: f32) -> Option<SemanticsNodeId> {
         fn dfs(
             tree: &SemanticsTree,
@@ -352,7 +452,7 @@ impl SemanticsTree {
             let n = tree.get(id)?;
             let blocked = blocked
                 || n.source.clone().is_some_and(|source| {
-                    crate::runtime::with_rt_pub(|rt| rt.node(source).borrow().modifier.is_no_hit())
+                    crate::runtime::with_rt(|rt| rt.node(source).borrow().modifier.is_no_hit())
                 });
             if blocked || !n.bounds.contains(px, py) {
                 return None;
@@ -431,7 +531,7 @@ impl SemanticsTree {
         out
     }
 
-    /// 执行语义动作（对齐 Compose `performClick`）：调用源的视觉节点 handler。
+    /// 执行语义动作（对齐 Compose `perform_click`）：调用源的视觉节点 handler。
     pub fn perform(
         &self,
         id: SemanticsNodeId,
@@ -440,6 +540,19 @@ impl SemanticsTree {
         let node = self.get(id).ok_or(SemanticsError::NotFound)?;
         if !node.config.actions().contains(&action) {
             return Err(SemanticsError::ActionNotAvailable);
+        }
+        let configured = match action {
+            SemanticsAction::Click => node.config.get(ON_CLICK),
+            SemanticsAction::LongClick => node.config.get(ON_LONG_CLICK),
+            SemanticsAction::Focus => node.config.get(ON_FOCUS),
+            _ => None,
+        };
+        if let Some(handle) = configured {
+            return if invoke_semantic_action(handle, SemanticActionArg::Unit) {
+                Ok(())
+            } else {
+                Err(SemanticsError::ActionFailed)
+            };
         }
         let source = node
             .action_sources
@@ -455,7 +568,7 @@ impl SemanticsTree {
                 }
             }
             SemanticsAction::Focus => {
-                let owner = crate::runtime::with_rt_pub(|rt| rt.node(source.clone()).borrow().owner_scope);
+                let owner = crate::runtime::with_rt(|rt| rt.node(source.clone()).borrow().owner_scope);
                 self.focused.set(Some(id));
                 with_tree_mut(|tree| tree.focused.set(Some(id)));
                 if let Some(scope) = owner {
@@ -466,7 +579,7 @@ impl SemanticsTree {
                 Ok(())
             }
             SemanticsAction::Scroll => {
-                let viewport = crate::runtime::with_rt_pub(|rt| {
+                let viewport = crate::runtime::with_rt(|rt| {
                     let __node_handle = rt.node(source.clone());
                     let node = __node_handle.borrow();
                     let scroll = node.scroll.as_ref()?;
@@ -498,6 +611,13 @@ impl SemanticsTree {
         if !node.config.actions().contains(&SemanticsAction::Scroll) {
             return Err(SemanticsError::ActionNotAvailable);
         }
+        if let Some(handle) = node.config.get(ON_SCROLL_BY) {
+            return if invoke_semantic_action(handle, SemanticActionArg::Scroll(delta)) {
+                Ok(())
+            } else {
+                Err(SemanticsError::ActionFailed)
+            };
+        }
         let source = node
             .action_sources
             .get(&SemanticsAction::Scroll)
@@ -516,12 +636,19 @@ impl SemanticsTree {
         if !node.config.actions().contains(&SemanticsAction::SetText) {
             return Err(SemanticsError::ActionNotAvailable);
         }
+        if let Some(handle) = node.config.get(ON_SET_TEXT) {
+            return if invoke_semantic_action(handle, SemanticActionArg::Text(text.to_string())) {
+                Ok(())
+            } else {
+                Err(SemanticsError::ActionFailed)
+            };
+        }
         let source = node
             .action_sources
             .get(&SemanticsAction::SetText)
             .or(node.source.as_ref())
             .ok_or(SemanticsError::NoSource)?;
-        let state = crate::runtime::with_rt_pub(|rt| rt.node(source.clone()).borrow().text_value)
+        let state = crate::runtime::with_rt(|rt| rt.node(source.clone()).borrow().text_value)
             .ok_or(SemanticsError::ActionFailed)?;
         state.set(text.to_string());
         Ok(())
@@ -555,9 +682,9 @@ impl SemanticsTree {
         out.push_str("],\"props\":{");
         let mut first = true;
         for name in [
-            "contentDescription",
+            "content_description",
             "text",
-            "testTag",
+            "test_tag",
             "role",
             "selected",
             "checked",
@@ -600,10 +727,10 @@ impl SemanticsTree {
 fn action_name(a: SemanticsAction) -> &'static str {
     match a {
         SemanticsAction::Click => "click",
-        SemanticsAction::LongClick => "longClick",
+        SemanticsAction::LongClick => "long_click",
         SemanticsAction::Focus => "focus",
         SemanticsAction::Scroll => "scroll",
-        SemanticsAction::SetText => "setText",
+        SemanticsAction::SetText => "set_text",
     }
 }
 
@@ -637,7 +764,7 @@ pub enum SemanticsError {
 /// 从视觉节点树构建语义树（对齐 Compose `SemanticsNode` 树的生成）。
 ///
 /// 属性来源优先级：显式 `Modifier.semantics` > 派生（clickable/scrollable/editable）> 绘制文本。
-/// 合并规则：`mergeDescendants` 把后代文本并入父 TEXT；`clearAndSetSemantics` 切断子树；
+/// 合并规则：`merge_descendants` 把后代文本并入父 TEXT；`clear_and_set_semantics` 切断子树；
 /// `hidden` 节点及其子树不进入语义树。
 pub fn build_tree(root: NodeRef) -> SemanticsTree {
     // 先收集绘制文本（按 owner 节点归属），作为语义文本兜底来源。
@@ -705,7 +832,7 @@ fn build_node(
 
     // 读视觉节点字段（组合期已完成布局）。
     let (mod_elems, has_click, has_long_click, has_scroll, has_text_value, has_focus, children_ids) =
-        crate::runtime::with_rt_pub(|rt| {
+        crate::runtime::with_rt(|rt| {
             let __node_handle = rt.node(&id);
             let n = __node_handle.borrow();
             (
@@ -770,8 +897,8 @@ fn build_node(
         config.set(EDITABLE, true);
         config.add_action(SemanticsAction::SetText);
     }
-    // 绘制文本兜底（显式 contentDescription/text 优先）。
-    if !config.has("contentDescription") && !config.has("text") {
+    // 绘制文本兜底（显式 content_description/text 优先）。
+    if !config.has("content_description") && !config.has("text") {
         if let Some(t) = texts.get(&id) {
             if !t.is_empty() {
                 config.set(TEXT, t.clone());
@@ -779,7 +906,7 @@ fn build_node(
         }
     }
 
-    // 子节点递归（clearAndSetSemantics 切断子树语义）。
+    // 子节点递归（clear_and_set_semantics 切断子树语义）。
     let mut children = Vec::new();
     if !clear {
         for c in &children_ids {
@@ -789,7 +916,7 @@ fn build_node(
         }
     }
 
-    // mergeDescendants：合并属性、文本和动作；动作仍路由到最初声明的视觉节点。
+    // merge_descendants：合并属性、文本和动作；动作仍路由到最初声明的视觉节点。
     let mut action_sources = HashMap::new();
     if merge {
         let mut merged = config.get(TEXT).unwrap_or_default();
@@ -844,17 +971,17 @@ fn build_node(
 /// 注意：闭包在**快照**上执行。语义 action（点击/滚动/设值）会回调分发层，若直接把
 /// `RuntimeData` 的可变借用贯穿闭包就会 RefCell 重入；因此这里先克隆出树，执行完再写回。
 pub fn with_tree<R>(f: impl FnOnce(&SemanticsTree) -> R) -> R {
-    let tree = crate::runtime::with_rt_pub(|rt| clone_tree(&rt.semantics_tree));
+    let tree = crate::runtime::with_rt(|rt| clone_tree(&rt.semantics_tree));
     f(&tree)
 }
 
 pub fn with_tree_mut<R>(f: impl FnOnce(&mut SemanticsTree) -> R) -> R {
-    let mut tree = crate::runtime::with_rt_pub(|rt| clone_tree(&rt.semantics_tree));
+    let mut tree = crate::runtime::with_rt(|rt| clone_tree(&rt.semantics_tree));
     let result = f(&mut tree);
     replace_tree(tree);
     result
 }
 
 pub(crate) fn replace_tree(tree: SemanticsTree) {
-    crate::runtime::with_rt_pub(|rt| rt.semantics_tree = tree);
+    crate::runtime::with_rt(|rt| rt.semantics_tree = tree);
 }

@@ -9,13 +9,13 @@ use compose::layout::{
     create_root_node, dispatch_click_at, hit_test, perform_layout, Alignment, Modifier, NodeRef,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{mutableStateOf, Composition, advance_frame, with_rt_pub};
+use compose::runtime::{mutable_state_of, Composition, advance_frame, with_runtime};
 use compose_material::widgets::navigation::TabRow;
 use compose_material::widgets::overlay::OverlayHost;
 
 /// 计算节点在树中的绝对坐标（子节点的 x/y 是相对父的）。
 fn abs_pos(id: NodeRef) -> (f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut acc = (0.0f32, 0.0f32);
         let mut cur = Some(id);
         while let Some(c) = cur {
@@ -31,7 +31,7 @@ fn abs_pos(id: NodeRef) -> (f32, f32) {
 
 fn center(id: NodeRef) -> (f32, f32) {
     let (ax, ay) = abs_pos(id.clone());
-    let (w, h) = with_rt_pub(|rt| {
+    let (w, h) = with_runtime(|rt| {
         let __node_h_1264_h = id.clone();
         let n = __node_h_1264_h.borrow();
         (n.width, n.height)
@@ -41,7 +41,7 @@ fn center(id: NodeRef) -> (f32, f32) {
 
 fn boot() -> (NodeRef, compose::runtime::MutableState<usize>, &'static [String]) {
     let root = create_root_node(Alignment::TopStart);
-    let sel = mutableStateOf(0usize);
+    let sel = mutable_state_of(0usize);
     let many: &'static Vec<String> =
         Box::leak(Box::new((0..12).map(|i| format!("Tab {}", i + 1)).collect()));
     let comp = Composition::new(root.clone());
@@ -70,7 +70,7 @@ fn tabrow_overflow_dropdown_select_updates() {
     pump(root.clone(), 15);
 
     // 1) ⋮ 按钮（宽 40 的 MoreVert）应出现
-    let more = with_rt_pub(|rt| {
+    let more = with_runtime(|rt| {
         rt.all_nodes()
             .find(|n| {
                 let n = n.borrow();
@@ -87,7 +87,7 @@ fn tabrow_overflow_dropdown_select_updates() {
     pump(root.clone(), 15);
 
     // 3) 下拉应出现菜单项（窄于视口、高度 ~48、y 在弹出区），且用绝对坐标命中
-    let item = with_rt_pub(|rt| {
+    let item = with_runtime(|rt| {
         let mut best: Option<(compose::layout::NodeRef, f32)> = None;
         for handle in rt.all_nodes() {
             let n = handle.borrow();
@@ -118,7 +118,7 @@ fn tabrow_overflow_dropdown_select_updates() {
     assert!(sel.get() >= 9, "选中项应落在溢出段（>=9），实际 {}", sel.get());
 
     // 4) 选中后菜单应关闭
-    let still_open = with_rt_pub(|rt| {
+    let still_open = with_runtime(|rt| {
         rt.all_nodes().any(|n| {
             let n = n.borrow();
             n.on_click.is_some() && n.width > 50.0 && n.width < 300.0 && n.y > 10.0

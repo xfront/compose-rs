@@ -35,7 +35,7 @@ use compose::layout::{
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::render::image_cache;
 use compose::runtime::{
-    add_frame_driver, disposable_effect, mutableStateOf, remember, remove_frame_driver, MutableState,
+    add_frame_driver, disposable_effect, mutable_state_of, remember, remove_frame_driver, MutableState,
 };
 
 use super::basic::TextButton;
@@ -1004,7 +1004,7 @@ impl VideoPlayerController {
             cmds,
             info,
             error,
-            value: mutableStateOf(VideoPlayerValue::default()),
+            value: mutable_state_of(VideoPlayerValue::default()),
             frame: Rc::new(Cell::new(FrameSlot::default())),
             latest: Rc::new(RefCell::new(None)),
             mailbox,
@@ -1326,6 +1326,7 @@ fn run_decoder_loop(
 // ── Composable 控件 ─────────────────────────────────────────────────────────
 
 /// 视频画面。逐帧从控制器的帧槽读取 `image_id`，不触发整页重组。
+#[compose::composable]
 pub fn Video(controller: VideoPlayerController, modifier: Modifier) {
     let slot = remember(|| Rc::new(RefCell::new(controller.clone())));
     *slot.borrow_mut() = controller.clone();
@@ -1355,7 +1356,7 @@ pub fn Video(controller: VideoPlayerController, modifier: Modifier) {
 fn VideoProgress(controller: VideoPlayerController, modifier: Modifier) {
     let id = add_node(Policy::Leaf, modifier);
     // 绘制闭包也会在 measure 期的 leaf intrinsic 预探测里被调用，此时 runtime 已被
-    // 可变借用；不能走 MutableState::peek_mut（内部 with_rt 会二次 borrow_mut）。
+    // 可变借用；不能走 MutableState::peek_mut（内部 with_runtime 会二次 borrow_mut）。
     // 直接读控制器的原子位置/媒体信息，既无重入也不注册组合依赖。
     let draw_cmds = controller.cmds.clone();
     let draw_info = controller.info.clone();
@@ -1395,6 +1396,7 @@ fn VideoProgress(controller: VideoPlayerController, modifier: Modifier) {
 }
 
 /// 传输控制条：播放/暂停、首尾、±5 秒、进度条、状态文本。
+#[compose::composable]
 pub fn VideoControls(controller: VideoPlayerController, modifier: Modifier) {
     let v = controller.value();
     let c_toggle = controller.clone();
@@ -1464,6 +1466,7 @@ pub fn VideoControls(controller: VideoPlayerController, modifier: Modifier) {
 }
 
 /// 画面 + 控制条的组合播放器（控制条摆在画面**下方**，常显）。
+#[compose::composable]
 pub fn VideoPlayer(controller: VideoPlayerController, modifier: Modifier) {
     Column(
         modifier,
@@ -1490,6 +1493,7 @@ pub type VideoControlsBuilder = Rc<dyn Fn(bool)>;
 /// 内置控制条的**叠放**样式：半透明深底 + 暗色主题字形，压在任意画面上都读得清
 /// （对齐 cui `VideoControls(overlay=true)`）。分工同 cui：本控件只管「长什么样 +
 /// 点了做什么」，「贴底部 / 自动隐藏」是 [`VideoPlayerWidget`] 的摆放策略。
+#[compose::composable]
 pub fn VideoControlsOverlay(controller: VideoPlayerController, modifier: Modifier) {
     let bar = modifier
         .background(Color::rgba(0.0, 0.0, 0.0, 0.55), 0.0)
@@ -1515,6 +1519,7 @@ pub fn VideoControlsOverlay(controller: VideoPlayerController, modifier: Modifie
 ///   （隐藏 = `alpha(0)` + `no_hit()`，对齐 `IgnorePointer`，点击穿透到画面）；
 /// - `auto_hide = false` ⇒ 控制条常显；未就绪（还没打开文件）时也常显，免得只剩黑屏；
 /// - `controls` 传 `Some(builder)` 整体替换控制条，builder 收到「当前是否显示」。
+#[compose::composable]
 pub fn VideoPlayerWidget(
     controller: VideoPlayerController,
     modifier: Modifier,
@@ -1526,7 +1531,7 @@ pub fn VideoPlayerWidget(
 
     // 折叠态是响应式的（决定 no_hit 与淡入淡出目标），故用 MutableState；
     // 「换源」判定与显形序号只是组合期记账，用 Cell 不触发额外重组。
-    let collapsed = remember(|| mutableStateOf(false));
+    let collapsed = remember(|| mutable_state_of(false));
     let session = remember(|| Rc::new(Cell::new(controller.session_id())));
     if session.get() != controller.session_id() {
         session.set(controller.session_id());

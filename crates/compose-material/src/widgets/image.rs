@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use compose::layout::{add_node, DrawBuilder, Modifier, Policy};
 use compose::render::image_cache;
-use compose::runtime::{mutableStateOf, remember, with_rt_pub};
+use compose::runtime::{mutable_state_of, remember, with_runtime};
 
 /// 图片字节来源。`Image` 控件据此在后台线程异步解码为位图。
 #[derive(Clone, PartialEq)]
@@ -27,17 +27,18 @@ pub enum ImageSource {
 /// `Image(modifier, source)` — 异步解码并绘制位图；解码完成前显示占位，完成后整图绘制。
 ///
 /// 内部用稳定 `image_id` 关联 GPU 纹理（按 id 跨帧复用，不重复上传）。
+#[compose::composable]
 pub fn Image(modifier: Modifier, source: ImageSource) {
     // 稳定 id：每次挂载分配一次。
     let id = remember(|| image_cache::next_image_id());
     // 已提交解码的 source 快照：用于检测 source 变化后重新解码。
-    let submitted = remember(|| mutableStateOf(None::<ImageSource>));
+    let submitted = remember(|| mutable_state_of(None::<ImageSource>));
     // 解码线程只启动一次（每个 source 版本一次）。
     let started = remember(|| Rc::new(Cell::new(false)));
     // 修订号：source 变化或解码完成都会自增 → DrawCmd 内容指纹变化 → 保留模式缓存失效。
-    let rev = remember(|| mutableStateOf(0u64));
+    let rev = remember(|| mutable_state_of(0u64));
     // 记录「已为哪个修订号完成解码」，避免每帧重复自增修订号导致无限重绘。
-    let decoded_for = remember(|| mutableStateOf(None::<u64>));
+    let decoded_for = remember(|| mutable_state_of(None::<u64>));
 
     // source 发生变化（或首次）：清掉旧纹理，重置解码状态，准备重新解码。
     if submitted.read_clone() != Some(source.clone()) {
@@ -79,7 +80,7 @@ pub fn Image(modifier: Modifier, source: ImageSource) {
     let t = rev.get();
     let iid = id;
     let node = add_node(Policy::Leaf, modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         node.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             // 始终 emit `DrawCmd::Image`：token(修订号) 进 hash，渲染层按 id 查纹理（未上传则占位）。
             b.image(iid, t, x, y, w, h, 1.0);

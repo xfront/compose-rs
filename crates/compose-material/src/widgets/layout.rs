@@ -7,7 +7,7 @@ use compose::layout::{
     last_pointer_global, layout, with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
-use compose::runtime::{MutableState, mutableStateOf, remember, with_rt_pub};
+use compose::runtime::{MutableState, mutable_state_of, remember, with_runtime};
 
 use crate::tokens;
 
@@ -21,11 +21,12 @@ use crate::widgets::{GlassOrBg, InkWell, Text};
 /// 应用栏动作：`new` = 普通点击，`with_menu` = 点击弹出下拉菜单。
 pub use crate::widgets::app_bar::AppBarAction;
 
-/// `Scaffold(topBar, bottomBar, overlay) { content }` — Compose `Scaffold`。
+/// `Scaffold(top_bar, bottom_bar, overlay) { content }` — Compose `Scaffold`。
 ///
 /// `overlay` 是 Scaffold 管理的**覆盖层**（BottomSheet / AutoHideToolbar / Snackbar
 /// 等悬浮件）：在 content 之后组合 ⇒ 叠在内容**上一层**，由 Scaffold 统一托管层级，
 /// 页面不必自己搭 Box 叠加结构。
+#[compose::composable]
 pub fn Scaffold(
     modifier: Modifier,
     top_bar: Option<Box<dyn Fn()>>,
@@ -63,10 +64,11 @@ pub fn Scaffold(
     );
 }
 
-/// `TopAppBar(title, navigationIcon, actions)` — Compose `TopAppBar`。
+/// `TopAppBar(title, navigation_icon, actions)` — Compose `TopAppBar`。
 ///
-/// M3 规格：栏高 64dp、标题 `titleLarge`（22/28）、前后图标 24dp 装在 40dp 触控目标里、
+/// M3 规格：栏高 64dp、标题 `title_large`（22/28）、前后图标 24dp 装在 40dp 触控目标里、
 /// 容器 `surface` + elevation 1dp 投影。
+#[compose::composable]
 pub fn TopAppBar(
     title: impl Into<String>,
     navigation_icon: Option<IconName>,
@@ -76,11 +78,11 @@ pub fn TopAppBar(
     let colors = theme_colors();
     let g = glass_spec();
     let title = title.into();
-    let mut m = GlassOrBg(modifier.fill_max_width(), g, colors.Surface, 0.0)
+    let mut m = GlassOrBg(modifier.fill_max_width(), g, colors.surface, 0.0)
         .padding_ltrb(tokens::SPACE_XS, 0.0, tokens::SPACE_XS, 0.0)
         .height(tokens::APPBAR_HEIGHT);
     if !g.enabled {
-        m = m.background(colors.Surface, 0.0).shadow(
+        m = m.background(colors.surface, 0.0).shadow(
             tokens::ELEVATION_1,
             0.0,
             tokens::shadow_color(colors.is_dark()),
@@ -99,7 +101,7 @@ pub fn TopAppBar(
                 Policy::Box(Alignment::Center),
                 Modifier::new().size(tokens::LIST_ICON_BOX, tokens::LIST_ICON_BOX),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 nid.clone().borrow_mut().on_click = Some(Box::new(|| {}));
             });
             with_content_scope(nid, move || {
@@ -124,6 +126,7 @@ pub fn TopAppBar(
 }
 
 /// `BottomAppBar(actions)` — M3 底部应用栏：`surface_container` 64dp 高，图标 24dp / 40dp 目标。
+#[compose::composable]
 pub fn BottomAppBar(actions: Vec<AppBarAction>, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -186,6 +189,7 @@ impl MeasurePolicy for FlowPolicy {
 }
 
 /// `FlowRow(spacing) { content }` — 自动换行行布局。
+#[compose::composable]
 pub fn FlowRow(modifier: Modifier, spacing: f32, content: impl Fn() + 'static) {
     layout(modifier, Box::new(FlowPolicy { spacing }), content);
 }
@@ -237,6 +241,7 @@ impl MeasurePolicy for GridPolicy {
 }
 
 /// `Grid(columns, spacing) { content }` — 等宽网格。
+#[compose::composable]
 pub fn Grid(columns: usize, spacing: f32, modifier: Modifier, content: impl Fn() + 'static) {
     layout(modifier, Box::new(GridPolicy { columns, spacing }), content);
 }
@@ -274,6 +279,7 @@ impl MeasurePolicy for AspectPolicy {
 }
 
 /// `AspectRatio(ratio) { content }`。
+#[compose::composable]
 pub fn AspectRatio(ratio: f32, modifier: Modifier, content: impl Fn() + 'static) {
     layout(modifier, Box::new(AspectPolicy { ratio }), content);
 }
@@ -281,6 +287,7 @@ pub fn AspectRatio(ratio: f32, modifier: Modifier, content: impl Fn() + 'static)
 // ══════════════════════════════ 尺寸 / 分割 / 展开 ══════════════════════════════
 
 /// `SizedBox(width, height) { content }` — 固定尺寸容器。
+#[compose::composable]
 pub fn SizedBox(width: f32, height: f32, modifier: Modifier, content: impl Fn() + 'static) {
     Box(modifier.size(width, height), Alignment::TopStart, content);
 }
@@ -289,13 +296,14 @@ pub fn SizedBox(width: f32, height: f32, modifier: Modifier, content: impl Fn() 
 ///
 /// `ratio` 为初始比例；拖拽中间分隔条可在运行期实时调整（拖拽状态内部 `remember`，
 /// 会话内持久）。拖拽不依赖节点 id，靠容器几何快照 + 比例 `MutableState` 实现。
+#[compose::composable]
 pub fn SplitRow(
     modifier: Modifier,
     ratio: f32,
     left: impl Fn() + 'static,
     right: impl Fn() + 'static,
 ) {
-    let rstate = remember(|| mutableStateOf(ratio.clamp(0.05, 0.95)));
+    let rstate = remember(|| mutable_state_of(ratio.clamp(0.05, 0.95)));
     let r = rstate.get();
     let k1 = RememberOverlayKey();
     let k2 = RememberOverlayKey();
@@ -321,7 +329,7 @@ pub fn SplitRow(
             );
             let rid_cap1 = rid.clone();
             let rid_cap2 = rid.clone();
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 rid.clone().clone().borrow_mut().on_press =
                     Some(Box::new(move || split_grab(rid_cap1.clone(), rstate, true)));
                 rid.clone().borrow_mut().on_click =
@@ -342,7 +350,7 @@ pub fn SplitRow(
 /// 上，拖拽期间指针根本进不了 `drag_move_global`。
 fn split_grab(rid: NodeRef, rstate: MutableState<f32>, horizontal: bool) {
     let (gx, gy) = last_pointer_global();
-    let geo = with_rt_pub(|rt| {
+    let geo = with_runtime(|rt| {
         rt.node(rid).parent_ref().map(|p| {
             let __n_handle = rt.node(p.id());
             let n = __n_handle.borrow();
@@ -368,13 +376,14 @@ fn split_grab(rid: NodeRef, rstate: MutableState<f32>, horizontal: bool) {
 }
 
 /// `SplitColumn(ratio) { top | bottom }` — 可拖拽分隔的纵向分割（0..1 为上占比）。
+#[compose::composable]
 pub fn SplitColumn(
     modifier: Modifier,
     ratio: f32,
     top: impl Fn() + 'static,
     bottom: impl Fn() + 'static,
 ) {
-    let rstate = remember(|| mutableStateOf(ratio.clamp(0.05, 0.95)));
+    let rstate = remember(|| mutable_state_of(ratio.clamp(0.05, 0.95)));
     let r = rstate.get();
     let k1 = RememberOverlayKey();
     let k2 = RememberOverlayKey();
@@ -398,7 +407,7 @@ pub fn SplitColumn(
                     .fill_max_width()
                     .background(colors.outline_variant, 0.0),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 let rid_cap1 = rid.clone();
                 let rid_cap2 = rid.clone();
                 rid.clone().clone().borrow_mut().on_press =
@@ -415,7 +424,8 @@ pub fn SplitColumn(
     );
 }
 
-/// `Expandable(expanded, bodyHeight, header) { body }` — 带高度动画的可展开块。
+/// `Expandable(expanded, body_height, header) { body }` — 带高度动画的可展开块。
+#[compose::composable]
 pub fn Expandable(
     modifier: Modifier,
     expanded: MutableState<bool>,

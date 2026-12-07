@@ -9,8 +9,8 @@ use compose::layout::{
     dispatch_press_up, hit_test, node_abs_rect, perform_layout, set_viewport, set_viewport_for,
 };
 use compose::runtime::{
-    Composition, CompositionLocal, Recomposer, ScopeId, focused_scope, mutableStateOf, set_focus,
-    with_rt_pub,
+    Composition, CompositionLocal, Recomposer, ScopeId, focused_scope, mutable_state_of, set_focus,
+    with_runtime,
 };
 use compose::ui::window::{
     CenterPopupPosition, Dialog, DialogProperties, LayoutDirection, Overlay, OverlayHost,
@@ -34,12 +34,12 @@ fn layout(root: NodeRef) {
 }
 
 fn host(root: NodeRef) -> NodeRef {
-    with_rt_pub(|rt| rt.node(root).borrow().children[0].id())
+    with_runtime(|rt| rt.node(root).borrow().children[0].id())
 }
 
 fn host_children(root: NodeRef) -> Vec<NodeRef> {
     let host = host(root);
-    with_rt_pub(|rt| rt.node(host).borrow().children.iter().map(|c| c.id()).collect())
+    with_runtime(|rt| rt.node(host).borrow().children.iter().map(|c| c.id()).collect())
 }
 
 thread_local! {
@@ -94,10 +94,10 @@ fn clearing_pending_anonymous_overlays_removes_callbacks() {
 }
 
 #[test]
-fn overlay_identity_and_z_order_survive_host_recomposition() {
+fn overlay_identity_and_zorder_survive_host_recomposition() {
     let root = create_root_node(Alignment::TopStart);
-    let rev = mutableStateOf(0u32);
-    let overlay_rev = mutableStateOf(0u32);
+    let rev = mutable_state_of(0u32);
+    let overlay_rev = mutable_state_of(0u32);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         let _ = rev.get();
@@ -155,7 +155,7 @@ fn overlay_identity_and_z_order_survive_host_recomposition() {
 #[test]
 fn conditional_overlay_is_disposed_without_host_teardown() {
     let root = create_root_node(Alignment::TopStart);
-    let open = mutableStateOf(true);
+    let open = mutable_state_of(true);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -187,7 +187,7 @@ fn conditional_overlay_is_disposed_without_host_teardown() {
 fn nested_overlay_inherits_parent_composition_local() {
     LOCAL_LOG.with(|l| l.borrow_mut().clear());
     let root = create_root_node(Alignment::TopStart);
-    let rev = mutableStateOf(0u32);
+    let rev = mutable_state_of(0u32);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         let _ = rev.get();
@@ -354,7 +354,7 @@ fn dialog_uses_platform_default_width_when_requested() {
 #[test]
 fn focusable_popup_traps_and_restores_focus() {
     BASE_FOCUS.with(|id| id.set(None));
-    let open = mutableStateOf(true);
+    let open = mutable_state_of(true);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
@@ -405,7 +405,7 @@ fn focusable_popup_traps_and_restores_focus() {
 #[test]
 fn outside_press_restores_focus_after_click_clears_it() {
     BASE_FOCUS.with(|id| id.set(None));
-    let open = mutableStateOf(true);
+    let open = mutable_state_of(true);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
@@ -455,8 +455,8 @@ fn outside_press_restores_focus_after_click_clears_it() {
 #[test]
 fn closing_popup_clears_focus_when_previous_scope_was_disposed() {
     BASE_FOCUS.with(|id| id.set(None));
-    let base_open = mutableStateOf(true);
-    let popup_open = mutableStateOf(true);
+    let base_open = mutable_state_of(true);
+    let popup_open = mutable_state_of(true);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
@@ -500,10 +500,10 @@ fn closing_popup_clears_focus_when_previous_scope_was_disposed() {
 }
 
 #[test]
-fn back_dismisses_top_popup_by_host_z_order_not_key_order() {
+fn back_dismisses_top_popup_by_host_zorder_not_key_order() {
     BASE_FOCUS.with(|id| id.set(None));
-    let a_open = mutableStateOf(false);
-    let b_open = mutableStateOf(true);
+    let a_open = mutable_state_of(false);
+    let b_open = mutable_state_of(true);
     let dismissed = Rc::new(Cell::new(0u8));
     let dismissed_outer = dismissed.clone();
     let root = create_root_node(Alignment::TopStart);
@@ -589,8 +589,8 @@ fn back_dismisses_top_popup_by_host_z_order_not_key_order() {
 fn back_dismisses_only_top_popup_and_restores_focus() {
     DISMISSES.with(|n| n.set(0));
     BASE_FOCUS.with(|id| id.set(None));
-    let lower_open = mutableStateOf(true);
-    let upper_open = mutableStateOf(false);
+    let lower_open = mutable_state_of(true);
+    let upper_open = mutable_state_of(false);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {

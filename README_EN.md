@@ -12,13 +12,13 @@
 
 </div>
 
-> Status: the core and widget libraries are published on crates.io (`rustmp` / `rustmp-material` v0.1.0, with library names still `compose` / `compose_material`). Desktop is verified on Linux; Android compile + APK installation are verified; Web/WASM compiles. Windows / macOS / iOS / OHOS have platform code but are not device-verified in this environment. There is currently no GitHub Release, npm package, or CI workflow; `stars` is the live GitHub count.
+> Status: the core and widget libraries are published on crates.io (`rustmp` / `rustmp-material` v0.1.0, with library names still `compose` / `compose_material`). Desktop is verified on Linux; Android compile + APK installation are verified; Web/WASM compiles. Windows / mac_os / i_os / OHOS have platform code but are not device-verified in this environment. There is currently no GitHub Release, npm package, or CI workflow; `stars` is the live GitHub count.
 
 Cross-platform Rust GUI library with an architecture strictly aligned with Jetpack Compose (SlotTable gap-buffer, Applier, Snapshot, CompositionLocal, Recomposer, Modifier.Node, GraphicsLayer, Semantics, SubcomposeLayout, gestures, and Effects are all implemented). Rendering pipeline: **winit 0.30 + valo + wgpu 30** (valo is a GPU 2D engine similar to Flutter's Impeller).
 
 ```rust
 // Just like Jetpack Compose (composables take no leading `&mut Composer`; the content closure is a trailing lambda)
-let count = remember(|| mutableStateOf(0i32));
+let count = remember(|| mutable_state_of(0i32));
 Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment::Center, || {
     Text(format!("Count: {}", count.get()), TextStyle::new().size(32.0), Modifier::new().padding(16.0));
     Button(Modifier::new(), move || count.set(count.get() + 1), || {
@@ -52,7 +52,7 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 | `crates/compose` | Core: runtime / foundation / layout / material / animation, plus the rendering layer `compose::render` (valo DisplayList + wgpu GpuRenderer + frame `Kernel` + fonts + per-platform `surface` entry points) and cross-platform host glue `compose::platform` (conditionally compiled `platform/{desktop,web,android,ios,ohos,services}` per target); the former `compose-render` and `compose-platform` crates have been merged into this crate's corresponding namespaces |
 | `crates/compose-material` | Composable widget set (Text/Button/Card/Checkbox/Switch/Slider/TextField/Scroll…); entry points first call `install_router()` to register input routing with the core |
 | `examples/` | Standalone example crate; `story` is a Storybook-style gallery with 115 pages (including the "Compose Alignment", "Multimedia", and "Platform" demo groups) |
-| `cpp/` | C++20 coroutine version of the Compose core (headers in `cpp/compose/include/compose/`, implementation in `cpp/compose/src/`): SlotTable / State / Snapshot / Applier / Recomposer / Modifier / Constraints–MeasurePolicy–Placeable two-phase layout / Widget / LaunchedEffect (`Task` + `EffectScope` structured cancellation); the platform layer (X11/Win32/Cocoa/Android/iOS/OHOS/Web) and Skia adapter are compiled into a single `compose` static library, with the UI demo `compose_demo` and the Storybook gallery `compose_story_runner` aligned with Rust's `examples/story` (113 pages / 9 groups, `PageInfo`/`PAGES`/`GROUPS` as the single source of truth + a headless per-page probe in `story_tests`); the widget layer includes 9 basic widgets and 18 compositional `DrawOp` widgets (Chip/Radio/RatingBar/charts/progress, etc.); see `cpp/README.md` |
+| `cpp/` | C++20 coroutine version of the Compose core (headers in `cpp/compose/include/compose/`, implementation in `cpp/compose/src/`): SlotTable / State / Snapshot / Applier / Recomposer / Modifier / Constraints–MeasurePolicy–Placeable two-phase layout / Widget / LaunchedEffect (`Task` + `EffectScope` structured cancellation); the platform layer (X11/Win32/Cocoa/Android/i_os/OHOS/Web) and Skia adapter are compiled into a single `compose` static library, with the UI demo `compose_demo` and the Storybook gallery `compose_story_runner` aligned with Rust's `examples/story` (113 pages / 9 groups, `PageInfo`/`PAGES`/`GROUPS` as the single source of truth + a headless per-page probe in `story_tests`); the widget layer includes 9 basic widgets and 18 compositional `DrawOp` widgets (Chip/Radio/RatingBar/charts/progress, etc.); see `cpp/README.md` |
 
 ## Architecture (Compose concept → implementation in this library)
 
@@ -61,23 +61,25 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 | `@Composable fun` | plain `fn(..)` (no leading `&mut Composer`) + trailing closure | Content closure = trailing lambda; scope/node implicitly taken from the thread-local runtime |
 | `SlotTable` gap-buffer | `compose::slot_table::SlotTable` | Linear slot array + movable gap + group headers + Anchors; deletions recycle into the gap and insertions reuse capacity; `ScopeData.slots` is wired in |
 | `Applier` / `AbstractApplier` | `compose::applier::NodeApplier` / `TreeApplier` | Node insert/remove/move/clear all go through a replaceable applier; hosts can inject one via `with_applier` |
-| `MutableState` / `Snapshot` | `mutableStateOf` / `compose::snapshot::{snapshot, withMutableSnapshot, apply_snapshot}` | Reads register dependencies, writes invalidate readers; snapshot-isolated reads + batched writes + apply commit + read/write observers |
+| `MutableState` / `Snapshot` | `mutable_state_of` / `compose::snapshot::{snapshot, with_mutable_snapshot, apply_snapshot}` | Reads register dependencies, writes invalidate readers; snapshot-isolated reads + batched writes + apply commit + read/write observers |
 | Targeted recomposition | `RecomposeScope` precise invalidation | State changes only rerun the scopes that read them |
-| `remember` / `keyed_remember` / `rememberUpdatedState` | same names | Position is identity; `rememberUpdatedState` updates in place without restarting effects |
-| `derivedStateOf` / `snapshotFlow` | same names | Observer recomputation + downstream invalidation; `snapshotFlow` emits only on value changes |
-| `CompositionLocal` | `CompositionLocal<T>::provides / current` | Lookup along the scope ancestor chain (Compose semantics: reading does not register a dependency) |
-| `Modifier` value chain + `Modifier.then/thenIf` | `Modifier::new().padding(..).then(..)` | Immutable value, cheap to clone; order-sensitive (tightening after measure) |
+| `remember` / `keyed_remember` / `remember_updated_state` | same names + `remember_with_keys(&[k1, k2], ..)` | Position is identity; any key change re-initializes multi-key remember; `remember_updated_state` updates in place without restarting effects |
+| `derived_state_of` / `derived_state_from` / `snapshot_flow` | same names | Observer recomputation + downstream invalidation; `derived_state_from` derives from one read-only state; `snapshot_flow` emits only on value changes |
+| `CompositionLocal` / `composition_local_of` / `CompositionLocalProvider` | `CompositionLocal<T>::provides / current` + `CompositionLocalEntries` | Lookup along the scope ancestor chain; `CompositionLocalProvider` injects several locals into one scope |
+| Application object | `Application<T>` / `LocalApplication<T>::provides / current` | Shared global values across recompositions; the handle can be captured by callbacks; put `MutableState` in fields for targeted recomposition; optional `set_global` / `global` |
+| `@Composable` parameter injection (L2) | `#[composable]` / `compose_call!` / `Compose!{}` | Proc macro generates a hidden implementation with `__compose_composer` / `__compose_changed` while preserving the original signature; `Composer` is genuinely pushed/restored through an RAII stack (carrying call site, scope and changed bits), `Changed` is computed per literal argument at the call site (variables/closures are conservatively marked changed due to stable Rust type-erasure limits), and function bodies can read it via `current_composer()` / `current_changed()`; all compose-material controls and story composables are annotated and wrapped with `Compose!{}`; restart groups are keyed per call site with group-granular state invalidation, and `changed==0` with no invalidation skips the body while replaying nodes / remember slots / state reads (only unit-returning composables participate) |
+| `Modifier` value chain + `Modifier.then/then_if` | `Modifier::new().padding(..).then(..)` | Immutable value, cheap to clone; order-sensitive (tightening after measure) |
 | `Modifier.Node` / `ModifierNodeElement` | `compose::modifier_node::{ModifierNodeImpl, delta_modifier}` | Node elements with identity/lifecycle; `measure`/`draw` phases run in chain order |
-| `graphicsLayer` / `alpha` / `rotate` / `scale` | `Modifier::graphics_layer/alpha/rotate/scale` | `SaveLayer`/`Transform`/`Restore` commands for whole-subtree layer compositing |
+| `graphics_layer` / `alpha` / `rotate` / `scale` | `Modifier::graphics_layer/alpha/rotate/scale` | `SaveLayer`/`Transform`/`Restore` commands for whole-subtree layer compositing |
 | `MeasurePolicy` / `Constraints` / `Placeable` | same names | Single-pass measurement; weighted children measured last |
 | `SubcomposeLayout` | `SubcomposeLayout` / `MeasureCtx::subcompose` | Request sub-compositions by slot during measure; two-pass layout feeds child sizes back |
 | `LazyColumn` / `LazyRow` | same names | True virtual lists: compose only the visible range + placeholders, recycle keyed scopes outside the viewport |
 | `Column` / `Row` / `Box` / `Layout` | same names | `Arrangement` / `Alignment` / weight / stretch |
 | `Button` / `Surface` / `Card` / `Checkbox` / `Switch` / `Slider` / `TextField` | same names | Condensed Material 3 palette (light/dark) |
-| `pointerInput` / `detectTapGestures` / `detectDragGestures` | `compose::gesture::{PointerInput, detect_*}` | Unified `PointerEvent` + tap/drag detectors (slop / long press / double tap) |
-| `Semantics` / `SemanticsNode` / `Modifier.semantics` | `compose::semantics::{build_tree, SemanticsTree}` | Semantics tree (label/role/state/actions/merge/clear) + hit test/focus/JSON export |
-| `LaunchedEffect` / `DisposableEffect` / `SideEffect` / `producedState` | same names | Coroutines are arena-allocated; `SideEffect` runs after recomposition; coroutines cancel when their scope is disposed |
-| `animateFloatAsState` / `AnimatedVisibility` / `AnimatedContent` | same names + `AnimatedVisibilityEx` | Frame-driven + Enter/Exit lifecycle + key-switch enter transitions |
+| `pointer_input` / `detect_tap_gestures` / `detect_drag_gestures` / `VelocityTracker` | `compose::gesture::{PointerInput, detect_*, VelocityTracker}` | Unified `PointerEvent` + tap/drag detectors; `VelocityTracker` fits a 100ms sliding window, and `detect_drag_gestures_with_velocity` hands end velocity to decay animations |
+| `Semantics` / `SemanticsNode` / `Modifier.semantics` | `compose::semantics::{build_tree, SemanticsTree}` | Semantics tree + standard properties + lambda actions (`on_click`/`on_long_click`/`on_focus`/`on_scroll_by`/`on_set_text`) stored as arena handles + hit test/focus/JSON export |
+| `LaunchedEffect` / `DisposableEffect` / `SideEffect` / `produced_state` | same names (PascalCase entries alongside snake_case aliases) | Coroutines are arena-allocated; `DisposableEffect` cleanup runs on key change/scope disposal; `SideEffect` runs after recomposition; coroutines cancel when their scope is disposed |
+| `animate_float_as_state` / `AnimatedVisibility` / `AnimatedContent` | same names + `AnimatedVisibilityEx` | Frame-driven + Enter/Exit lifecycle + key-switch enter transitions |
 | `Canvas` / `DrawScope` | `Canvas(m, |b, x, y, w, h| ..)` | Emits platform-independent `DrawCmd`s |
 | Media3 / `VideoPlayer` | `compose_material::widgets::video::{Video, VideoControls, VideoPlayer}` | Decode thread + single-slot frame mailbox + main-thread texture upload; backend table / state machine / controller aligned with `rui_packages::video` |
 
@@ -86,7 +88,7 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 **Interaction / layout conventions**:
 
 - Gestures that start on press (drag, color picking) attach `Node.on_press`, but **must be paired with an `on_click`** (which may be empty) — `dispatch_press_down` determines the hit chain via `nearest_click_idx` (only `on_click` is recognized along the ancestor chain); without `on_click` the hit fails and `on_press` silently never runs (Slider / Splitter / ColorPicker all set both).
-- The new `pointerInput` system is independent of this: handlers registered by `PointerInput(modifier, content, handler)` are dispatched along the ancestor chain by `dispatch_pointer_event` and **do not need** `on_click`; tap/drag detectors consume a unified `PointerEvent`.
+- The new `pointer_input` system is independent of this: handlers registered by `PointerInput(modifier, content, handler)` are dispatched along the ancestor chain by `dispatch_pointer_event` and **do not need** `on_click`; tap/drag detectors consume a unified `PointerEvent`.
 - Scroll containers automatically reserve `SCROLLBAR_GUTTER` (12 px) of cross-axis space during `measure`/`place` so content is not covered by the scrollbar; mobile targets (android/ios) reserve nothing.
 - Dock drag entry points exist only on the tab / tab strip row; panel content deliberately has no `on_press`, so dragging content does not trigger drag & drop hints.
 
@@ -94,16 +96,52 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 
 | Module | Responsibility | Main API |
 |---|---|---|
+| `compose::application` | Application-level globals and scoped injection | `Application::{new, with, with_mut, get, set, set_global, global, clear_global}`, `LocalApplication::{provides, current, try_current}` |
+| `compose_macros` | L2 macros: parameter injection and block-level call rewriting | `#[composable]`, `compose_call!`, `Compose!`, `runtime::{Changed, current_composer, with_composer}` |
 | `compose::slot_table` | SlotTable gap-buffer (linear slots + gap + groups + Anchors) | `SlotTable::{insert_data, set_data, get_data, remove_data, start_group, end_group, truncate_data, anchor, resolve}` |
 | `compose::applier` | Node-tree mutation abstraction | `NodeApplier`, `TreeApplier`, `with_applier`, `move_node`, `children_of` |
-| `compose::snapshot` | Transactional state and observation | `snapshot`, `withMutableSnapshot`, `apply_snapshot` (runtime), `register_read/write_observer` |
+| `compose::snapshot` | Transactional state and observation | `snapshot`, `with_mutable_snapshot`, `apply_snapshot` (runtime), `register_read/write_observer` |
 | `compose::modifier_node` | Modifier.Node lifecycle | `ModifierNodeImpl`, `update`, `detach`, `delta_modifier` |
-| `compose::gesture` | pointerInput gestures | `PointerEvent`, `PointerInput`, `detect_tap_gestures`, `detect_drag_gestures`, `dispatch_pointer_move` |
+| `compose::gesture` | pointer_input gestures | `PointerEvent`, `PointerInput`, `detect_tap_gestures`, `detect_drag_gestures`, `dispatch_pointer_move` |
 | `compose::semantics` | Semantics tree / accessibility | `build_tree`, `SemanticsTree::{find_by_test_tag, hit_test, focus_next, perform, to_json}`, `Modifier::{semantics, content_description, test_tag, role, merge_descendants, clear_and_set_semantics, hide_from_accessibility}` |
 | `compose::subcompose` | Two-pass sub-composition request queue | `subcompose`, `pending`, `drain_requests` (used with `MeasureCtx::subcompose`) |
 | `compose-material::widgets::transition` | Visibility / content transitions | `AnimatedVisibilityEx`, `AnimatedContent`, `VisibilityTransition`, `ContentTransform` |
-| `compose-material::nav3` | State-driven navigation (AndroidX Navigation 3) | `NavKey`, `NavBackStack` / `remember_nav_back_stack`, `NavEntry`, `entry_provider`, `NavEntryDecorator` (`onPop` + wrapping), `Scene` / `SceneState` / `SceneStrategy`, `SinglePaneSceneStrategy`, `DialogSceneStrategy`, `NavDisplay` + `NavDisplayBuilder` (transitions / overlays / back registration), `dispatch_back` |
+| `compose-material::nav3` | State-driven navigation (AndroidX Navigation 3) | `NavKey`, `NavBackStack` / `remember_nav_back_stack`, `NavEntry`, `entry_provider`, `NavEntryDecorator` (`on_pop` + wrapping), `Scene` / `SceneState` / `SceneStrategy`, `SinglePaneSceneStrategy`, `DialogSceneStrategy`, `NavDisplay` + `NavDisplayBuilder` (transitions / overlays / back registration), `dispatch_back` |
 | `compose-material::widgets::video` | Video playback (modeled after `rui_packages::video`) | `VideoSource`, `VideoDecoderBackend`, `VideoBackendCatalog`, `VideoPlayback`, `VideoPlayerController`, `Video`, `VideoControls`, `VideoPlayer`, `MockVideoBackend`; `build.rs` probes vcpkg/pkg-config for FFmpeg and enables real decoding via `cfg(compose_ffmpeg)` |
+
+```rust
+struct Globals { route: MutableState<String>, launches: u32 }
+
+let globals = Application::new(Globals {
+    route: mutable_state_of("home".to_string()),
+    launches: 0,
+});
+Application::set_global(globals.clone()); // optional: accessible outside composition
+
+struct MyApp { globals: Application<Globals> }
+impl App for MyApp {
+    fn content(&self) {
+        let globals = self.globals.clone();
+        LocalApplication::<Globals>::provides(globals, || { /* content */ });
+    }
+}
+```
+
+```rust
+#[composable]
+fn Counter(label: &'static str, count: MutableState<i32>) {
+    Text(format!("{label}: {}", count.get()));
+}
+
+// PascalCase calls inside the block are threaded automatically.
+Compose! {
+    Counter("count", count_state);
+    Text("plain", TextStyle::new(), Modifier::new());
+}
+
+// Explicit allow-list for non-PascalCase or excluded calls.
+Compose!([Counter], { Counter("count", count_state); });
+```
 
 > Alignment boundaries (honest notes): no `@Composable` compiler plugin (composables are hand-written closures in Rust); `AnimatedContent` does not run the old content's exit in parallel (the engine cannot compose during measure); GraphicsLayer GPU-level transforms are limited by the valo backend (alpha works, transform commands are emitted but currently degraded in rendering); platform accessibility bridging is not wired up yet (`to_json()` is the bridge data contract).
 
@@ -170,7 +208,7 @@ FabEx(IconName::Add, FabSize::Large, Modifier::new(), || {});
 ExtendedFab(IconName::Add, "Extended", Modifier::new(), || {});
 
 // Expandable FAB: Up (upward) / Side (leftward) / Fan (radial)
-let open = remember(|| mutableStateOf(false));
+let open = remember(|| mutable_state_of(false));
 ExpandableFab(
     IconName::Add,
     &[(IconName::Edit, "编辑".into()), (IconName::Share, "分享".into())],
@@ -260,7 +298,7 @@ The rendering backend and frame kernel live in `compose::render`; `compose::plat
 ./examples/scripts/build_cross.sh wasm         # Web/WASM only
 ./examples/scripts/build_cross.sh android      # Android only
 
-# Web (wasm32 + wgpu WebGPU/WebGL, winit web spawn_app / rAF event pump)
+# Web (wasm32 + wgpu WebGPU/WebGL, winit web spawn_app / r_af event pump)
 ./examples/scripts/build_web.sh                # → story.wasm + (optional) web_dist/ glue
 ./examples/scripts/build_web.sh serve          # local static server for web_dist
 #   equivalent to: cargo build --release --target wasm32-unknown-unknown -p examples --example story
@@ -273,7 +311,7 @@ The rendering backend and frame kernel live in `compose::render`; `compose::plat
 #   examples/story/android_lib.rs only implements the compose_create_app_root app-root injection;
 #   the final .so is linked by examples' story_android cdylib from both parts.
 
-# iOS / OHOS (host-driven C ABI; iOS via Swift/UIKit, OHOS via ArkTS/NAPI)
+# i_os / OHOS (host-driven C ABI; i_os via Swift/UIKit, OHOS via ArkTS/NAPI)
 #   exported symbols are listed at the top of platform/ios.rs / platform/ohos.rs;
 #   host projects use the native/ bridge templates (ComposeHost.swift / ComposeBridge.ets)
 ```
@@ -285,10 +323,10 @@ Platform capabilities across backends are unified into a **single Rust API**, so
 | Capability | Module | Desktop | Web / mobile |
 |---|---|---|---|
 | Platform channel (Rust ↔ host) | `services::channel` | in-process registry | host C ABI bridge |
-| Clipboard | `services::clipboard` | real `arboard` implementation | via channel (`clipboardSet`/`clipboardGet`) |
-| Permissions | `services::permission` | treated as granted | via channel (`requestPermission`) |
+| Clipboard | `services::clipboard` | real `arboard` implementation | via channel (`clipboard_set`/`clipboard_get`) |
+| Permissions | `services::permission` | treated as granted | via channel (`request_permission`) |
 | Native dialogs | `platform::dialog::NativeDialog` / `services::file_dialog` | real `rfd` implementation: open/multi/save/folder/message box, typed results + main-thread callbacks | `ErrorKind::Unavailable` (host `channel` bridge pending) |
-| Network requests | `services::network` | `TcpStream` HTTP/1.1 (`http://` GET/POST, zero new dependencies) | via `channel` (`httpGet`/`httpPost`) to host fetch/OkHttp, supports HTTPS |
+| Network requests | `services::network` | `TcpStream` HTTP/1.1 (`http://` GET/POST, zero new dependencies) | via `channel` (`http_get`/`http_post`) to host fetch/OkHttp, supports HTTPS |
 | App lifecycle | `services::lifecycle` | Android event loop wired up (InitWindow→Resumed / TerminateWindow→Paused) |
 | Camera / Bluetooth | `platform/camera.rs` / `platform/bluetooth.rs` | placeholder implementations (`available()=false`), wired per platform via cfg |
 
@@ -316,11 +354,11 @@ if let Ok(resp) = network::get("http://example.com/ping") {
 | `build_ios.sh` | `aarch64-apple-ios` static library `libcompose.a` |
 | `build_ohos.sh` | `aarch64-unknown-linux-ohos` (Tier 3, `-Z build-std`) |
 
-> Note: iOS requires macOS + the Xcode toolchain, OHOS requires DevEco + the OHOS SDK, and the `aarch64-unknown-linux-ohos` target needs an extra `rustup target add` and is Tier 3. This environment has verified compilation on `desktop` (with real arboard/rfd backends), `aarch64-linux-android`, and `wasm32-unknown-unknown` (the `story` example). On Web, the wasm-bindgen version must match the `wasm-bindgen` crate in `Cargo.lock`.
+> Note: i_os requires mac_os + the Xcode toolchain, OHOS requires DevEco + the OHOS SDK, and the `aarch64-unknown-linux-ohos` target needs an extra `rustup target add` and is Tier 3. This environment has verified compilation on `desktop` (with real arboard/rfd backends), `aarch64-linux-android`, and `wasm32-unknown-unknown` (the `story` example). On Web, the wasm-bindgen version must match the `wasm-bindgen` crate in `Cargo.lock`.
 
 `story` is a Storybook-style gallery with 115 pages in 10 groups (Demos / Basics / Data Display / Layout / Navigation / Feedback / Advanced / Compose Alignment / Multimedia / Platform); each page is rendered with real `compose_material` widgets; the shell is a "grouped sidebar + title/menu bar + status bar + page container swapped on demand". Themes (Light/Dark) and seed palettes (`THEME_PRESETS` + `ColorScheme::from_seed`) are switched at runtime from the Theme menu (light, palette 0 by default).
 
-**"Compose Alignment" demo group (9 pages)**: `SlotTable` (gap-buffer insert/remove probe), `Applier` (custom applier interception counters), `Snapshot` (isolated reads + deferred writes), `Effects` (SideEffect / producedState / snapshotFlow / rememberUpdatedState), `Modifier.Node & GraphicsLayer` (custom measuring node + layer transforms), `Subcompose & Semantics` (on-demand sub-composition + semantics-tree JSON), `pointerInput gestures` (live tap/drag counters), `AnimatedTransition` (Enter/Exit and content enter), `Navigation 3` (state-driven back stack: push/pop, decorators, dialog scenes, back dispatch). Every page has interactive widgets + internal state probes for direct comparison with Jetpack Compose.
+**"Compose Alignment" demo group (9 pages)**: `SlotTable` (gap-buffer insert/remove probe), `Applier` (custom applier interception counters), `Snapshot` (isolated reads + deferred writes), `Effects` (SideEffect / produced_state / snapshot_flow / remember_updated_state), `Modifier.Node & GraphicsLayer` (custom measuring node + layer transforms), `Subcompose & Semantics` (on-demand sub-composition + semantics-tree JSON), `pointer_input gestures` (live tap/drag counters), `AnimatedTransition` (Enter/Exit and content enter), `Navigation 3` (state-driven back stack: push/pop, decorators, dialog scenes, back dispatch). Every page has interactive widgets + internal state probes for direct comparison with Jetpack Compose.
 
 **"Multimedia" demo group (1 page)**: `Video` plays the built-in `MockVideoBackend` frame source by default (no assets needed to see motion) and can open local mp4/mkv/gif files via a native dialog. Decoding runs on a separate thread producing RGBA aligned to PTS and the wall clock, hands frames back via a single-slot mailbox, and the main thread allocates a new `image_id` per frame for GPU upload; `VideoControls` provides play/pause, jump to start/end, ±5s, and click-to-seek on the progress bar, with status text showing the backend, resolution, clock, file-open failure reason, and decode errors. `build.rs` enables real decoding when vcpkg/pkg-config FFmpeg is detected (enabled on this machine), otherwise it falls back to the Mock backend. `examples/build.rs` sets `DT_RPATH` (dependency library directories) for the example binary, so `target/release/examples/story` runs directly without setting `LD_LIBRARY_PATH`. Audio streams are detected but there is no output backend — playback is silent.
 
@@ -348,7 +386,7 @@ composition → LayoutNode object graph → measure/place → draw_tree() → Ve
      → valo::Context::render() → surface.acquire()/present()
 ```
 
-Fonts: system directories are scanned and registered in UI priority order (one each for Latin/CJK/monospace, avoiding multiple resident TTC files) plus `sans-serif`/`monospace` aliases; desktop scans `/usr/share/fonts` etc., **Android scans `/system/fonts`** (Roboto + DroidSansFallback, so Chinese renders on real devices), iOS/OHOS scan their own system directories; only Web (wasm32) without a filesystem falls back to heuristic metrics. Text measurement is injected into the layout phase through a global `TextMeasurer`.
+Fonts: system directories are scanned and registered in UI priority order (one each for Latin/CJK/monospace, avoiding multiple resident TTC files) plus `sans-serif`/`monospace` aliases; desktop scans `/usr/share/fonts` etc., **Android scans `/system/fonts`** (Roboto + DroidSansFallback, so Chinese renders on real devices), i_os/OHOS scan their own system directories; only Web (wasm32) without a filesystem falls back to heuristic metrics. Text measurement is injected into the layout phase through a global `TextMeasurer`.
 
 Frame scheduling gate: interaction events render immediately; continuous frames while `animations_active()`; `Wait` when idle.
 
@@ -358,17 +396,17 @@ Four layers, one-to-one with Compose's concepts:
 
 | Compose | This library (`compose::animation`) | Notes |
 |---|---|---|
-| `MonotonicFrameClock` / `withFrameNanos` | `clock_nanos()` (`advance_frame` accumulates frame deltas) | **Duration follows the wall clock**: the same spec takes the same time at 30/60/120/144 Hz |
+| `MonotonicFrameClock` / `with_frame_nanos` | `clock_nanos()` (`advance_frame` accumulates frame deltas) | **Duration follows the wall clock**: the same spec takes the same time at 30/60/120/144 Hz |
 | `AnimationSpec` (Tween/Spring/Snap/Keyframes/Infinite) | `AnimSpec` + `Tween` / `Spring` / `Snap` / `Keyframes` / `Infinite` | `Spring` uses the closed-form damped-oscillator solution (under/critical/overdamped); `Infinite` has `LoopMode::{Restart, Reverse}` |
 | `VectorConverter` / `AnimationVector` | `AnimatableValue` (`T ⇄ [f32;4]`) + `AnimVector` | One simulation serves `f32`/`Dp`/`Offset`/`Color` |
 | `Animatable<T, V>` | `Animatable<T>` (`remember_animatable` / `animate_to` / `snap_to` / `velocity`) | Interrupt-and-continue **preserves velocity** (fling gestures hand off to a spring) |
 | `Recomposer` animation set | `RUNNING` registry (`tick_animations` drives it each frame) | **Leaves the set when idle**: removed on completion, when no longer sampled, or when the scope is destroyed |
-| `animateFloatAsState` | `animate_float_as_state` / `animate_dp_as_state` / `animate_color_as_state` | Chases the new target; first frame snaps into place (no entry interpolation) |
+| `animate_float_as_state` | `animate_float_as_state` / `animate_dp_as_state` / `animate_color_as_state` | Chases the new target; first frame snaps into place (no entry interpolation) |
 | `AnimatedVisibility` enter | `animate_progress_on(key, spec)` | Key change replays from 0 and leaves the set when done |
 
 Tweens **stay in the registry only while they have not reached the target**; the frame clock schedules only those scopes for targeted recomposition, and they unregister automatically on completion → a static picture has zero recomposition, zero drawing, zero uploads. Measured: `story` idle CPU time delta is 0 (was about 45% resident before the change). Two structural flaws of the old implementation are gone:
 
-- Every `animateXAsState` attached a **permanent** `add_frame_driver` that was never removed — per-frame cost was O(number of animations ever created); now it is O(number of animations currently running).
+- Every `animate_xas_state` attached a **permanent** `add_frame_driver` that was never removed — per-frame cost was O(number of animations ever created); now it is O(number of animations currently running).
 - Timing was "frame count ÷ assumed 60fps" — a 0.3s animation took only 0.15s on high-refresh screens and stretched on dropped frames; spring physics constants (units/s²) had no definition.
 
 Animation widgets (`compose-material::widgets::animation`) are rewired accordingly: `SharedAxis` / `FadeScale` use `animate_progress_on`; `Crossfade` / `FadeThrough` / `OpenContainer` fades are **draw-phase** (recompose only on the frame the version changes; all other progress advances on the draw cache); `PullToRefresh` uses the core `Spring` closed-form solution to retract and schedules only the indicator's child scope; `Pulse` registers directly. All widget-level frame drivers unregister in `disposable_effect(..).on_dispose`.
@@ -406,7 +444,7 @@ A multiple-window setup = **one shared thread-local runtime (node object graph +
 
 | API | Description |
 |---|---|
-| `WindowConfig` | title + logical size (`None` = platform default, same semantics as `Dp.Unspecified`) |
+| `WindowConfig` | title + logical size (`None` = platform default) + `insets` | Insets are injected into `LocalWindowInsets` before first composition; `Modifier::window_insets_padding` / `ime_padding` consume system bars / IME |
 | `open_window(config, app) -> WindowHandle` | open a new window; `app` owns that window's content and theme (`App::content` / `App::theme`). Can be called from a composition closure or an event callback (actual window creation happens on the next event-loop iteration to avoid re-entering the runtime) |
 | `close_window(handle)` | request close; the app exits when the last window closes |
 | `current_window() -> Option<WindowHandle>` | the current window during composition / that window's event dispatch (used by a "close self" button in a child window) |
@@ -422,22 +460,22 @@ Engine-side isolation (invariants that must hold for multiple windows):
 - **Input state**: per-window pointer coordinates; global keyboard focus is released when a window loses focus (`Focused(false) → clear_focus`), pointer leave clears hover (`CursorLeft → pointer_leave`); cursor shapes apply only to the most recently active window.
 - **Window-close cleanup**: `Composition::dispose()` reclaims that root's scopes/nodes/viewports/layout constraints (the root node has no parent, so reachability GC would keep it alive as an independent root — `release_node` must be called explicitly), then drops `Arc<Window>` for the platform to destroy the window.
 
-Platform coverage: desktop / Web (winit multiple windows) fully supported; Android / iOS / OHOS hosts drive a single Surface, so multiple windows require the platform backend to provide multiple window handles (the story Multiple Windows page shows an explanatory placeholder on those platforms).
+Platform coverage: desktop / Web (winit multiple windows) fully supported; Android / i_os / OHOS hosts drive a single Surface, so multiple windows require the platform backend to provide multiple window handles (the story Multiple Windows page shows an explanatory placeholder on those platforms).
 
 Regression: `crates/compose/tests/multi_window.rs` (viewport / layout / dirty-region isolation per root + closing a window only reclaims its own root).
 
 ## Known limitations (first phase)
 
 - **Multiple windows are supported** (see above): one `Kernel` per window sharing the same runtime (node object graph + state/scope arena). Still unsupported: multiple compositions coexisting in the **same window** — Docking "floating windows" are absolutely positioned overlays inside the tree (with title-bar drag/resize/redock), not OS-level independent windows.
-- The docking panel registry is a thread_local global table (single-composition premise): the registry and geometry tables are refreshed per composition; coexistence across compositions / multiple instances needs additional isolation; tab drag-and-drop release relies on the core's `begin_drag_2d_with_end` up-callback.
+- The docking panel registry is a thread_local global table (single-composition premise): the registry and geometry tables are refreshed per composition; coexistence across compositions / multiple instances needs additional isolation; tab drag-and-drop release relies on the core's `begin_drag_2dwith_end` up-callback.
 - Recomposition reuse is encoded by position (aligned with SlotTable semantics), so **if/else branch structure within the same scope must be stable** (same rule as Compose; use `keyed_remember` when keys are needed).
 - `TextField` is a simplified version (click to focus + char/backspace routing + mouse drag selection); no IME / complex selection; `RichTextEditor` has full cross-block drag selection + undo/redo + find.
 - The coordinate system uses physical window pixels; `Density` (dp logical pixels) integration is pending.
 - Platform coverage:
   - **desktop**: ✅ compiles and has passed real GUI verification (local Intel UHD 730 + wgpu renders normally, measured 0% idle CPU).
-  - **Android**: ✅ `aarch64-linux-android` compiles + APK packaging/install verified (`platform/android.rs` drives an `android-activity` `poll_events` loop directly, takes `ANativeWindow` from `native_window()` and feeds it to `create_surface_from_native_window`; touch→mouse single-finger mapping). The Manifest must set `android:hasCode="false"` (pure NativeActivity has no dex) and the .so must be STORED and 16 KB-aligned, otherwise `INSTALL_FAILED_INVALID_APK: code is missing`. Fonts load Roboto/DroidSansFallback from `/system/fonts`, so text renders correctly on real devices.
+  - **Android**: ✅ `aarch64-linux-android` compiles + APK packaging/install verified (`platform/android.rs` drives an `android-activity` `poll_events` loop directly, takes `ANativeWindow` from `native_window()` and feeds it to `create_surface_from_native_window`; touch→mouse single-finger mapping). The Manifest must set `android:has_code="false"` (pure NativeActivity has no dex) and the .so must be STORED and 16 KB-aligned, otherwise `INSTALL_FAILED_INVALID_APK: code is missing`. Fonts load Roboto/DroidSansFallback from `/system/fonts`, so text renders correctly on real devices.
   - **Web (wasm32)**: ✅ compiles (`compose` library + `story` example, `cargo check/build --target wasm32-unknown-unknown -p examples --example story` verified); winit uses `web_time::Instant` on wasm32, made compatible via a cfg alias. In this environment overlayfs rejects `utimes`, so cargo unpacking fails unless an `LD_PRELOAD` shim making `utimes/utimensat` no-ops is used; ordinary machines need no such step.
-  - **iOS / OHOS**: code uses the host-driven C ABI model (`platform/ios.rs` / `platform/ohos.rs` export `compose_ios_*` / `compose_ohos_*` symbols) but requires macOS+Xcode / DevEco+OHOS SDK for real-device integration and has not been compiled in this environment.
+  - **i_os / OHOS**: code uses the host-driven C ABI model (`platform/ios.rs` / `platform/ohos.rs` export `compose_ios_*` / `compose_ohos_*` symbols) but requires mac_os+Xcode / DevEco+OHOS SDK for real-device integration and has not been compiled in this environment.
 - Weighted layout `Modifier.weight(w, fill)` is implemented; `IntrinsicMeasurements` is not.
 
 ## Validation strategy

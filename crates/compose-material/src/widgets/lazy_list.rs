@@ -5,7 +5,7 @@
 //! 前后各放一个 `Spacer` 占位（`first * item_extent` / `(count - last) * item_extent`），
 //! 使滚动容器总尺寸恒为 `count * item_extent`，滚动条比例与_offset 钳制照常工作。
 //!
-//! 约束：item 高度/宽度**固定**为 `item_extent`（对齐 Flutter `itemExtent` 构造器）。
+//! 约束：item 高度/宽度**固定**为 `item_extent`（对齐 Flutter `item_extent` 构造器）。
 //! 引擎不能在 measure 期组合（RUNTIME RefCell 重入），故暂不支持可变高度 item 的
 //! 按需组合；需要可变高度时请用 `ListView`（全量组合）。
 //!
@@ -29,8 +29,8 @@ use compose::layout::{
 };
 use compose::material::theme_colors;
 use compose::runtime::{
-    MutableState, add_frame_driver, disposable_effect, emit_keyed_scope, mutableStateOf, remember,
-    remove_frame_driver, with_rt_pub,
+    MutableState, add_frame_driver, disposable_effect, emit_keyed_scope, mutable_state_of, remember,
+    remove_frame_driver, with_runtime,
 };
 
 use super::advanced::{HorizontalScroll, VerticalScroll};
@@ -56,7 +56,7 @@ compose::node_data! {
 
 /// 当前可见虚拟列表的句柄；没有可见列表（或标签页被隐藏）时返回 `None`。
 pub fn active_lazy() -> Option<LazyListHandle> {
-    let h = with_rt_pub(|rt| {
+    let h = with_runtime(|rt| {
         rt.all_nodes().fold(None, |acc: Option<LazyListHandle>, n| {
             n.data(&ACTIVE_LAZY)
                 .map(|g| g.clone())
@@ -152,6 +152,7 @@ impl LazyListHandle {
 /// - `selected`：选中项索引；点击整行即 `set(index)`，选中行以 M3 `secondary_container` 高亮。
 /// - `item_extent`：每项固定高度（含 padding）；占位与滚动条据此计算。
 /// - `item`：按索引组合单个 item 内容，经 keyed scope 隔离状态。
+#[compose::composable]
 pub fn LazyColumn(
     modifier: Modifier,
     count: usize,
@@ -163,6 +164,7 @@ pub fn LazyColumn(
 }
 
 /// 横向虚拟列表。只组合可见项，item 宽度固定 `item_extent`，选中语义同 [`LazyColumn`]。
+#[compose::composable]
 pub fn LazyRow(
     modifier: Modifier,
     count: usize,
@@ -189,10 +191,10 @@ fn lazy_list(
     // 用新 extent、起始行用旧 extent 计算，顶部出现空白带。用共享 cell 每轮刷新供驱动读取。
     let extent_cell = remember(|| Rc::new(Cell::new(extent)));
     extent_cell.set(extent);
-    let first_state = remember(|| mutableStateOf(0usize));
+    let first_state = remember(|| mutable_state_of(0usize));
     // 视口内 item 行数：可观察状态。首帧组合期读到节点高度为 0，只能兜底组合少量行；
     // 帧驱动测出真实高度后回填本状态，触发重组补足行数。
-    let vp_state = remember(|| mutableStateOf(0usize));
+    let vp_state = remember(|| mutable_state_of(0usize));
     let id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     // content 会被重组反复调用（Fn），item 是一次性移入的闭包；用 Rc 共享以克隆。
     let item: Rc<dyn Fn(usize)> = Rc::new(item);
@@ -208,7 +210,7 @@ fn lazy_list(
             if from_state > 0 {
                 from_state
             } else if let Some(id) = id_cell_for_content.borrow().clone() {
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     let __n_h = id.clone();
                     let n = __n_h.borrow();
                     let vp = if vertical { n.height } else { n.width };
@@ -254,7 +256,7 @@ fn lazy_list(
                     }),
                     base.background(row_bg, 0.0),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     row.clone().borrow_mut().on_click = Some(Box::new(move || sel_c.set(i)));
                 });
                 with_content_scope(row, move || inner(i));
@@ -283,7 +285,7 @@ fn lazy_list(
             let Some(id) = id_c.borrow().clone() else { return };
             // 每帧读最新 extent：视图切换改变 item_extent 后，first / 视口行数随之更新。
             let extent = extent_c.get();
-            let (offset, vp) = with_rt_pub(|rt| {
+            let (offset, vp) = with_runtime(|rt| {
                 let __n_h = id.clone();
                 let n = __n_h.borrow();
                 let off = n.scroll.as_ref().map(|s| s.offset).unwrap_or(0.0);
@@ -337,6 +339,7 @@ fn spacer_after(n: usize, extent: f32, vertical: bool) {
 /// - `selected`：选中项索引；点击整格即 `set(index)`。
 /// - `cell_size`：`(单元格宽, 单元格高)`，高同时作为虚拟行的 extent。
 /// - `item`：按索引组合单个单元格内容。
+#[compose::composable]
 pub fn LazyGrid(
     modifier: Modifier,
     count: usize,
@@ -376,7 +379,7 @@ pub fn LazyGrid(
                 }
                 let inner = item.clone();
                 let s = sel;
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     cell.clone().borrow_mut().on_click = Some(Box::new(move || s.set(i)));
                 });
                 with_content_scope(cell, move || inner(i));

@@ -3,10 +3,10 @@
 use std::cell::Cell;
 
 use compose::layout::{
-    begin_drag_2d_with_end, begin_drag_session, drag_2d_end_global, drag_2d_move_global,
+    begin_drag_2dwith_end, begin_drag_session, drag_2dend_global, drag_2dmove_global,
     drag_end_global, drag_move_global, set_last_pointer_global,
 };
-use compose::runtime::mutableStateOf;
+use compose::runtime::mutable_state_of;
 
 thread_local! {
     static END_XY: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
@@ -15,7 +15,7 @@ thread_local! {
 
 #[test]
 fn horizontal_drag_updates_ratio() {
-    let ratio = mutableStateOf(0.5f32);
+    let ratio = mutable_state_of(0.5f32);
     begin_drag_session(0.0, 0.0, 100.0, 1.0, ratio, true, 0.05, 0.95);
     // 指针移到容器中线 → 比例 ~0.5
     assert!(drag_move_global(50.0, 0.0));
@@ -27,7 +27,7 @@ fn horizontal_drag_updates_ratio() {
 
 #[test]
 fn drag_clamps_bounds() {
-    let ratio = mutableStateOf(0.5f32);
+    let ratio = mutable_state_of(0.5f32);
     begin_drag_session(0.0, 0.0, 100.0, 1.0, ratio, true, 0.05, 0.95);
     drag_move_global(-50.0, 0.0);
     assert!(ratio.get() >= 0.05 - 1e-6, "下限钳制到 0.05: {}", ratio.get());
@@ -37,7 +37,7 @@ fn drag_clamps_bounds() {
 
 #[test]
 fn vertical_drag_uses_height() {
-    let ratio = mutableStateOf(0.5f32);
+    let ratio = mutable_state_of(0.5f32);
     begin_drag_session(0.0, 0.0, 1.0, 200.0, ratio, false, 0.05, 0.95);
     drag_move_global(0.0, 60.0);
     assert!((ratio.get() - 0.3).abs() < 1e-3, "y=60/200 应为 0.3: {}", ratio.get());
@@ -45,7 +45,7 @@ fn vertical_drag_uses_height() {
 
 #[test]
 fn end_drag_clears_session() {
-    let ratio = mutableStateOf(0.5f32);
+    let ratio = mutable_state_of(0.5f32);
     begin_drag_session(0.0, 0.0, 100.0, 1.0, ratio, true, 0.05, 0.95);
     assert!(drag_end_global());
     // 结束后 move 不再触发拖拽
@@ -53,24 +53,24 @@ fn end_drag_clears_session() {
 }
 
 #[test]
-fn drag_2d_end_hook_receives_final_pointer() {
+fn drag_2dend_hook_receives_final_pointer() {
     // Docking 靠这个回调在「抬起那一刻」结算放置目标，必须收到最终全局坐标。
     END_XY.with(|c| c.set(None));
     MOVE_COUNT.with(|c| c.set(0));
-    begin_drag_2d_with_end(
+    begin_drag_2dwith_end(
         |_x, _y| MOVE_COUNT.with(|c| c.set(c.get() + 1)),
         |x, y| END_XY.with(|c| c.set(Some((x, y)))),
     );
-    assert!(drag_2d_move_global(10.0, 20.0));
-    assert!(drag_2d_move_global(30.0, 40.0));
+    assert!(drag_2dmove_global(10.0, 20.0));
+    assert!(drag_2dmove_global(30.0, 40.0));
     assert_eq!(MOVE_COUNT.with(|c| c.get()), 2, "移动回调应逐次触发");
     set_last_pointer_global(77.0, 88.0);
-    assert!(drag_2d_end_global(), "抬起应报告存在活动会话");
+    assert!(drag_2dend_global(), "抬起应报告存在活动会话");
     assert_eq!(
         END_XY.with(|c| c.get()),
         Some((77.0, 88.0)),
         "释放回调应收到最终指针"
     );
-    assert!(!drag_2d_move_global(0.0, 0.0), "结束后会话应清空");
-    assert!(!drag_2d_end_global(), "重复抬起不应再触发回调");
+    assert!(!drag_2dmove_global(0.0, 0.0), "结束后会话应清空");
+    assert!(!drag_2dend_global(), "重复抬起不应再触发回调");
 }

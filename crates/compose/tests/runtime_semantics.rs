@@ -50,7 +50,7 @@ fn targeted_recomposition_and_remember_stability() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
 
-    let count = mutableStateOf(0i32);
+    let count = mutable_state_of(0i32);
     let count2 = count;
     comp.set_content(move || {
         let n = count.get();
@@ -97,7 +97,7 @@ fn pending_parent_and_child_recompose_each_once() {
     reset();
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
-    let trigger = mutableStateOf(0u32);
+    let trigger = mutable_state_of(0u32);
     let parent_trigger = trigger;
     let child_trigger = trigger;
 
@@ -127,7 +127,7 @@ fn remember_slot_identity_across_recompositions() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
 
-    let trigger = mutableStateOf(0u32);
+    let trigger = mutable_state_of(0u32);
     let trigger2 = trigger;
 
     // 借用受限：用 thread_local 收集
@@ -137,7 +137,7 @@ fn remember_slot_identity_across_recompositions() {
     SEEN.with(|s| s.borrow_mut().clear());
 
     comp.set_content(move || {
-        let st = remember(|| mutableStateOf(0u32));
+        let st = remember(|| mutable_state_of(0u32));
         SEEN.with(|s| s.borrow_mut().push(state_id(st)));
         trigger2.get();
     });
@@ -159,8 +159,8 @@ fn derived_state_recomputes() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
 
-    let a = mutableStateOf(2i32);
-    let b = mutableStateOf(3i32);
+    let a = mutable_state_of(2i32);
+    let b = mutable_state_of(3i32);
     let a2 = a;
     let b2 = b;
 
@@ -170,7 +170,7 @@ fn derived_state_recomputes() {
     LABEL.with(|l| l.borrow_mut().clear());
 
     comp.set_content(move || {
-        let sum = derivedStateOf(move || a2.get() + b2.get());
+        let sum = derived_state_of(move || a2.get() + b2.get());
         LABEL.with(|l| l.borrow_mut().push(sum.get()));
     });
 
@@ -234,13 +234,13 @@ fn theme_switch_propagates_to_subtree() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
 
-    let dark = mutableStateOf(false);
+    let dark = mutable_state_of(false);
     let dark2 = dark;
     comp.set_content(move || {
         MaterialTheme(if dark2.get() { ColorScheme::dark() } else { ColorScheme::light() },
             move || {
                 let colors = theme_colors();
-                log(&format!("theme:{}", if colors.Surface == ColorScheme::dark().Surface { "dark" } else { "light" }));
+                log(&format!("theme:{}", if colors.surface == ColorScheme::dark().surface { "dark" } else { "light" }));
             },
         );
     });
@@ -260,7 +260,7 @@ fn targeted_recomposition_reads_composition_local() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
 
-    let page = mutableStateOf(0usize);
+    let page = mutable_state_of(0usize);
     let page2 = page;
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
@@ -269,7 +269,7 @@ fn targeted_recomposition_reads_composition_local() {
                 // 独立子作用域：读 page + 读主题
                 compose::layout::Clickable(Modifier::new(), move || pg.set(1), move || {
                     let colors = theme_colors();
-                    log(&format!("item:{}:{}", page2.get(), colors.Surface == ColorScheme::light().Surface));
+                    log(&format!("item:{}:{}", page2.get(), colors.surface == ColorScheme::light().surface));
                     Text("label", TextStyle::new(), Modifier::new());
                 });
             });

@@ -1,4 +1,4 @@
-//! `Modifier::max_width` 回归 —— Compose `widthIn(max = …)` 的宽松上界语义。
+//! `Modifier::max_width` 回归 —— Compose `width_in(max = …)` 的宽松上界语义。
 //!
 //! 聊天气泡改为「容器 + Text 叶子」后依赖它：超过上限折行，不足时保持自然宽度
 //! （不能被撑满，否则短消息气泡会横贯整行）。
@@ -13,7 +13,7 @@ use compose::layout::{
     TextStyle,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{with_rt_pub, Composition};
+use compose::runtime::{with_runtime, Composition};
 
 fn style() -> TextStyle {
     TextStyle::new().size(14.0)
@@ -33,7 +33,7 @@ fn build(text: String, max_w: f32) -> (NodeRef, NodeRef) {
                 Policy::Leaf,
                 Modifier::new().max_width(max_w).background(Color::WHITE, 0.0),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 id.clone().borrow_mut().draw =
                     Some(Box::new(move |b: &mut DrawBuilder, x, y, w: f32, _h: f32| {
                         b.draw_text(x, y, &text, &style(), w);
@@ -46,7 +46,7 @@ fn build(text: String, max_w: f32) -> (NodeRef, NodeRef) {
 }
 
 fn size_of(id: NodeRef) -> (f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let __node_h_193_h = id.clone();
         let n = __node_h_193_h.borrow();
         (n.width, n.height)

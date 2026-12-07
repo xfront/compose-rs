@@ -9,7 +9,7 @@ use compose::layout::{
     SubcomposeStackPolicy, create_root_node, draw_tree, perform_layout,
 };
 use compose::runtime::{
-    Composition, MutableState, current_scope_id, mutableStateOf, remember,
+    Composition, MutableState, current_scope_id, mutable_state_of, remember,
 };
 
 struct StackPolicy {
@@ -77,7 +77,7 @@ impl MeasurePolicy for RememberPolicy {
     ) -> MeasureResult {
         let seen = self.seen.clone();
         let id = ctx.subcompose(7, move || {
-            let state = remember(|| mutableStateOf(0i32));
+            let state = remember(|| mutable_state_of(0i32));
             *seen.borrow_mut() = Some(state);
             compose_material::Text(
                 format!("state={}", state.get()),
@@ -250,7 +250,7 @@ fn explicit_measure_root(
 }
 
 #[test]
-fn explicit_measure_does_not_reuse_a_clean_childs_old_constraints() {
+fn explicit_measure_does_not_reuse_aclean_childs_old_constraints() {
     let (_, _, calls) = explicit_measure_root(false);
     let calls = calls.borrow();
     assert!(calls.contains(&((10.0, 11.0), (30.0, 31.0))), "{calls:?}");

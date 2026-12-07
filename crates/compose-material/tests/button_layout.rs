@@ -3,7 +3,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{Alignment, TextStyle, create_root_node, perform_layout};
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composer, Composition, with_rt_pub};
+use compose::runtime::{Composer, Composition, with_runtime};
 use compose_material::{Button, Text};
 
 /// 组装单个按钮，返回按钮节点 id。
@@ -28,7 +28,7 @@ fn setup() -> compose::layout::NodeRef {
 #[test]
 fn button_content_is_centered() {
     let root = setup();
-    let (bx, by, bw, bh, cx, cy, cw, chh) = with_rt_pub(|rt| {
+    let (bx, by, bw, bh, cx, cy, cw, chh) = with_runtime(|rt| {
         // 沿唯一孩子链下探到叶子（文本节点），其父即按钮节点
         let mut cur = root.clone();
         let mut parent = root;

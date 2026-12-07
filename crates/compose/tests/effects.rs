@@ -1,5 +1,5 @@
 //! Effects 回归：对齐 Compose SideEffect / LaunchedEffect 生命周期 /
-//! rememberUpdatedState / snapshotFlow / producedState。
+//! remember_updated_state / snapshot_flow / produced_state。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,15 +8,15 @@ use compose::foundation::Constraints;
 use compose::layout::{Alignment, Modifier, Policy, add_node, create_root_node, perform_layout, with_content_scope};
 use compose::runtime::{
     Composition, MutableState, Recomposer, SideEffect, advance_frame, disposable_effect,
-    launched_effect, mutableStateOf, producedState, rememberUpdatedState, snapshotFlow,
+    launched_effect, mutable_state_of, produced_state, remember_updated_state, snapshot_flow,
 };
 
 #[test]
 fn disposable_effect_reuses_key_and_cleans_changed_or_forgotten_slots() {
     let events = Rc::new(RefCell::new(Vec::new()));
-    let key = mutableStateOf(1i32);
-    let show = mutableStateOf(true);
-    let tick = mutableStateOf(0i32);
+    let key = mutable_state_of(1i32);
+    let show = mutable_state_of(true);
+    let tick = mutable_state_of(0i32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     let log = events.clone();
@@ -57,7 +57,7 @@ fn disposable_effect_reuses_key_and_cleans_changed_or_forgotten_slots() {
 fn side_effect_runs_after_recomposition_not_during() {
     let events = Rc::new(Cell::new(0));
     let e = events.clone();
-    let s = mutableStateOf(0i32);
+    let s = mutable_state_of(0i32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     comp.set_content(move || {
@@ -93,7 +93,7 @@ fn launched_effect_cancels_when_scope_disposed() {
 
     let dropped = Rc::new(Cell::new(false));
     let d = dropped.clone();
-    let show = mutableStateOf(true);
+    let show = mutable_state_of(true);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     comp.set_content(move || {
@@ -134,8 +134,8 @@ fn launched_effect_factory_runs_only_on_launch_or_key_change() {
 
     let starts = Rc::new(Cell::new(0));
     let drops = Rc::new(Cell::new(false));
-    let key = mutableStateOf(1u64);
-    let tick = mutableStateOf(0u32);
+    let key = mutable_state_of(1u64);
+    let tick = mutable_state_of(0u32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     let starts_c = starts.clone();
@@ -162,7 +162,7 @@ fn launched_effect_factory_runs_only_on_launch_or_key_change() {
 
 #[test]
 fn launched_effect_factory_runs_outside_runtime_borrow() {
-    let probe = mutableStateOf(7i32);
+    let probe = mutable_state_of(7i32);
     let seen = Rc::new(Cell::new(None));
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
@@ -200,8 +200,8 @@ fn launched_effect_future_drop_runs_outside_runtime_borrow() {
         }
     }
 
-    let drops = mutableStateOf(0i32);
-    let key = mutableStateOf(0u64);
+    let drops = mutable_state_of(0i32);
+    let key = mutable_state_of(0u64);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     comp.set_content(move || {
@@ -290,13 +290,13 @@ fn delay_frames_keeps_host_awake_until_elapsed() {
 
 #[test]
 fn remember_updated_state_keeps_latest_without_restart() {
-    let s = mutableStateOf(0i32);
+    let s = mutable_state_of(0i32);
     let out: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
     let out2 = out.clone();
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
-        let latest = rememberUpdatedState(s.get());
+        let latest = remember_updated_state(s.get());
         out2.set(Some(latest));
         let id = add_node(Policy::Leaf, Modifier::new());
         with_content_scope(id, || {});
@@ -306,12 +306,12 @@ fn remember_updated_state_keeps_latest_without_restart() {
     assert_eq!(handle.get(), 0);
     s.set(42);
     Recomposer::recompose_pending();
-    assert_eq!(handle.get(), 42, "rememberUpdatedState 应保留最新值且句柄不变");
+    assert_eq!(handle.get(), 42, "remember_updated_state 应保留最新值且句柄不变");
 }
 
 #[test]
 fn remember_updated_state_notifies_existing_readers() {
-    let source = mutableStateOf(0i32);
+    let source = mutable_state_of(0i32);
     let latest: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
     let observed = Rc::new(Cell::new(-1));
     let producer_root = create_root_node(Alignment::TopStart);
@@ -321,7 +321,7 @@ fn remember_updated_state_notifies_existing_readers() {
 
     let latest_c = latest.clone();
     producer.set_content(move || {
-        latest_c.set(Some(rememberUpdatedState(source.get())));
+        latest_c.set(Some(remember_updated_state(source.get())));
     });
     let observed_c = observed.clone();
     reader.set_content(move || {
@@ -339,19 +339,19 @@ fn remember_updated_state_notifies_existing_readers() {
 
 #[test]
 fn snapshot_flow_emits_only_on_change() {
-    let source = mutableStateOf(1i32);
+    let source = mutable_state_of(1i32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     comp.set_content(move || {
         let s = source;
-        let _ = snapshotFlow(move || s.get());
+        let _ = snapshot_flow(move || s.get());
     });
     Recomposer::recompose_pending();
     source.set(1); // 同值：不应触发重算/失效
     Recomposer::recompose_pending();
     source.set(2);
     Recomposer::recompose_pending();
-    // snapshotFlow 返回派生 state，行为与 derivedStateOf 一致；无 panic 即通过。
+    // snapshot_flow 返回派生 state，行为与 derived_state_of 一致；无 panic 即通过。
     let _ = advance_frame;
     let _ = comp;
 }
@@ -363,7 +363,7 @@ fn produced_state_publishes_from_coroutine() {
     let handle: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
     let h = handle.clone();
     comp.set_content(move || {
-        let state = producedState(0i32, 0, |out| async move {
+        let state = produced_state(0i32, 0, |out| async move {
             out.set(99);
         });
         h.set(Some(state));
@@ -371,21 +371,21 @@ fn produced_state_publishes_from_coroutine() {
     Recomposer::recompose_pending();
     advance_frame(1.0 / 60.0); // drain_tasks
     let state = handle.get().unwrap();
-    assert_eq!(state.get(), 99, "producedState 协程结果应写入状态");
+    assert_eq!(state.get(), 99, "produced_state 协程结果应写入状态");
 }
 
 #[test]
 fn produced_state_factory_runs_only_on_launch_or_key_change() {
     let calls = Rc::new(Cell::new(0));
-    let key = mutableStateOf(1u64);
-    let tick = mutableStateOf(0u32);
+    let key = mutable_state_of(1u64);
+    let tick = mutable_state_of(0u32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     let calls_c = calls.clone();
     comp.set_content(move || {
         let _ = tick.get();
         let calls = calls_c.clone();
-        let _ = producedState(0i32, key.get(), move |_| {
+        let _ = produced_state(0i32, key.get(), move |_| {
             calls.set(calls.get() + 1);
             async {}
         });
@@ -401,9 +401,9 @@ fn produced_state_factory_runs_only_on_launch_or_key_change() {
 
 #[test]
 fn snapshot_flow_remembers_identity_and_uses_latest_calculator() {
-    let source = mutableStateOf(2i32);
-    let multiplier = mutableStateOf(1i32);
-    let tick = mutableStateOf(0i32);
+    let source = mutable_state_of(2i32);
+    let multiplier = mutable_state_of(1i32);
+    let tick = mutable_state_of(0i32);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     let handle: Rc<Cell<Option<MutableState<i32>>>> = Rc::new(Cell::new(None));
@@ -411,7 +411,7 @@ fn snapshot_flow_remembers_identity_and_uses_latest_calculator() {
     comp.set_content(move || {
         let factor = multiplier.get();
         let _ = tick.get();
-        let flow = snapshotFlow(move || source.get() * factor);
+        let flow = snapshot_flow(move || source.get() * factor);
         h.set(Some(flow));
         let _ = flow.get();
     });
@@ -433,8 +433,8 @@ fn snapshot_flow_remembers_identity_and_uses_latest_calculator() {
 
 #[test]
 fn snapshot_flow_observer_is_disposed_with_its_owner_scope() {
-    let source = mutableStateOf(1i32);
-    let show = mutableStateOf(true);
+    let source = mutable_state_of(1i32);
+    let show = mutable_state_of(true);
     let calls = Rc::new(Cell::new(0usize));
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
@@ -444,7 +444,7 @@ fn snapshot_flow_observer_is_disposed_with_its_owner_scope() {
             let c = c.clone();
             compose::runtime::emit_scope(move || {
                 let c = c.clone();
-                let _ = snapshotFlow(move || {
+                let _ = snapshot_flow(move || {
                     c.set(c.get() + 1);
                     source.get()
                 });

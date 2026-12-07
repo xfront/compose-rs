@@ -151,7 +151,7 @@ fn current_host(win: Option<WindowKey>) -> Option<OverlayHostId> {
                     return Some(id);
                 }
             }
-            let parent = crate::runtime::with_rt_pub(|rt| {
+            let parent = crate::runtime::with_rt(|rt| {
                 rt.scopes
                     .get(scope.0 as usize)
                     .and_then(|slot| slot.as_ref())
@@ -254,7 +254,7 @@ fn reattach_overlays(win: Option<WindowKey>, id: OverlayHostId) {
     }) else {
         return;
     };
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         crate::applier::apply(
             |applier, rt| {
                 {
@@ -424,7 +424,7 @@ fn scope_is_within(scope: ScopeId, ancestor: ScopeId) -> bool {
         if id == ancestor {
             return true;
         }
-        current = crate::runtime::with_rt_pub(|rt| {
+        current = crate::runtime::with_rt(|rt| {
             rt.scopes
                 .get(id.0 as usize)
                 .and_then(|slot| slot.as_ref())
@@ -790,7 +790,7 @@ fn set_popup_position(key: u64, anchor: NodeRef, provider: Box<dyn PopupPosition
     let Some(node) = overlay_node(key) else {
         return;
     };
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         node.borrow_mut().popup_position = Some(PopupPosition { anchor: anchor.clone(), provider });
         mark_dirty_path(rt, node);
     });
@@ -873,7 +873,7 @@ pub fn Popup(
 }
 
 /// Popup with an explicit position provider, matching Compose UI's
-/// `PopupPositionProvider.calculatePosition` contract.
+/// `PopupPositionProvider.calculate_position` contract.
 pub fn PopupWithPosition(
     on_dismiss_request: impl Fn() + 'static,
     properties: PopupProperties,

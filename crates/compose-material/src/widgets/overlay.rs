@@ -21,11 +21,13 @@ compose::node_data! {
 }
 
 /// 登记动作回调到当前节点。
+#[compose::composable]
 pub fn PutAction(node: &NodeRef, action: impl Fn() + 'static) {
     node.put_data(&ACTION, Rc::new(action));
 }
 
 /// 触发挂在该节点上的动作。
+#[compose::composable]
 pub fn RunAction(node: &NodeRef) {
     let action = node.data(&ACTION).map(|g| g.clone());
     if let Some(action) = action {
@@ -34,11 +36,13 @@ pub fn RunAction(node: &NodeRef) {
 }
 
 /// 登记带索引的动作回调到当前节点。
+#[compose::composable]
 pub fn PutIndexedAction(node: &NodeRef, action: impl Fn(usize) + 'static) {
     node.put_data(&INDEXED_ACTION, Rc::new(action));
 }
 
 /// 触发挂在该节点上的带索引动作。
+#[compose::composable]
 pub fn RunIndexedAction(node: &NodeRef, index: usize) {
     let action = node.data(&INDEXED_ACTION).map(|g| g.clone());
     if let Some(action) = action {

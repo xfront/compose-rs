@@ -6,7 +6,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{Alignment, TextStyle, create_root_node, perform_layout};
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composer, Composition, with_rt_pub};
+use compose::runtime::{Composer, Composition, with_runtime};
 use compose::layout::Modifier;
 use compose_material::{GroupBox, Text};
 
@@ -26,7 +26,7 @@ fn setup() -> compose::layout::NodeRef {
 
 /// 返回 (标题 y/h/x, 内容盒 y/x, 外层 y)。
 fn probe(root: compose::layout::NodeRef) -> (f32, f32, f32, f32, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         // root 下可能存在 MaterialTheme 等单链包装节点：沿单孩子链下探，
         // 直到找到 GroupBox 外层 Box（内容盒 + 标题 ≥2 个孩子）。
         let mut cur = root;
@@ -88,7 +88,7 @@ fn groupbox_reserves_space_above_for_title() {
     let root = setup();
     // 外层（含 padding_top 半行）应高于内容盒：上沿预留标题上半。
     let (ty, th, _, box_y, box_x, outer_y) = probe(root.clone());
-    let (outer_h, box_h) = with_rt_pub(|rt| {
+    let (outer_h, box_h) = with_runtime(|rt| {
         let mut cur = root;
         while rt.node(cur.clone()).borrow().children.len() == 1 {
             cur = rt.node(cur).borrow().children[0].id();

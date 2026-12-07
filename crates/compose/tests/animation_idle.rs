@@ -2,7 +2,7 @@
 //! Recomposer 的动画集合里，到位后即退出，不再每帧调度其作用域重组。
 //!
 //! 锁死两个行为：
-//! ① 目标不变时，帧驱动对 `animateFloatAsState` 完全 no-op（旧实现无条件每帧 `schedule_scope`，
+//! ① 目标不变时，帧驱动对 `animate_float_as_state` 完全 no-op（旧实现无条件每帧 `schedule_scope`，
 //!    是 CPU 常驻偏高的主因）；
 //! ② 补间完成后重新静默：作用域停止重组，且不再向宿主请求续帧（帧循环可休眠）。
 
@@ -12,7 +12,7 @@ use std::rc::Rc;
 use compose::animation::{Tween, animate_float_as_state, animations_active};
 use compose::layout::{create_root_node, Alignment};
 use compose::runtime::{
-    advance_frame, mutableStateOf, Composition, MutableState, Recomposer,
+    advance_frame, mutable_state_of, Composition, MutableState, Recomposer,
 };
 
 /// 推进一帧：帧驱动 → 排空待重组（与 compose-render 的 host 帧循环同序）。
@@ -53,7 +53,7 @@ fn rig(duration_secs: f32) -> Rig {
     let comp = Composition::new(root);
     let runs = Rc::new(Cell::new(0u32));
     let value = Rc::new(Cell::new(-1.0f32));
-    let target = mutableStateOf(0f32);
+    let target = mutable_state_of(0f32);
     let (runs_c, value_c) = (runs.clone(), value.clone());
     comp.set_content(move || {
         runs_c.set(runs_c.get() + 1);

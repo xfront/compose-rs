@@ -10,7 +10,7 @@ use compose::layout::{
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    Composition, MutableState, NavKey, Recomposer, advance_frame, mutableStateOf, with_rt_pub,
+    Composition, MutableState, NavKey, Recomposer, advance_frame, mutable_state_of, with_runtime,
 };
 use compose_material::{GridView, ListView, OverlayHost, TabRow, TreeNode, TreeView};
 
@@ -25,7 +25,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 
 /// 组合内的键盘容器节点（挂 `key_handler` 的 focusable 节点，测试页只有一个）。
 fn focusable_node() -> NodeRef {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         rt.all_nodes()
             .find(|n| n.borrow().key_handler.is_some())
             .cloned()
@@ -36,7 +36,7 @@ fn focusable_node() -> NodeRef {
 /// `id` 子树内全部带 `on_click` 的后代（按**文档序**：重组会复用 arena 槽位，
 /// 不可按槽位号排序）。
 fn clickables_under(id: NodeRef) -> Vec<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut out = Vec::new();
         let mut stack: Vec<NodeRef> = rt.node(id).borrow().children.iter().map(|c| c.id()).collect();
         // 深度优先、文档序：逐层把子节点按原序压入（逆序弹栈即正序访问）。
@@ -54,7 +54,7 @@ fn clickables_under(id: NodeRef) -> Vec<NodeRef> {
 
 /// 竖向滚动容器（恰有 `n` 个带 `on_click` 的直接孩子）→ (滚动节点, 各行)。
 fn vscroll_rows(n: usize) -> (NodeRef, Vec<NodeRef>) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         for handle in rt.all_nodes() {
             let node = handle.borrow();
             if node.scroll.as_ref().map(|s| s.vertical).unwrap_or(false) {
@@ -75,7 +75,7 @@ fn vscroll_rows(n: usize) -> (NodeRef, Vec<NodeRef>) {
 
 /// 读滚动容器 (偏移, 视口高)。
 fn scroll_geom(sc: NodeRef) -> (f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let __node_h_2372_h = sc.clone();
         let n = __node_h_2372_h.borrow();
         (n.scroll.as_ref().map(|s| s.offset).unwrap_or(0.0), n.height)
@@ -92,7 +92,7 @@ fn listview_arrow_keys() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let sel: MutableState<usize> = mutableStateOf(0usize);
+    let sel: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -131,7 +131,7 @@ fn listview_sticky_scroll_into_view() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let sel: MutableState<usize> = mutableStateOf(0usize);
+    let sel: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -152,7 +152,7 @@ fn listview_sticky_scroll_into_view() {
     assert_eq!(sel.read_unregistered(), 49);
     let (sc, rows) = vscroll_rows(50); // 重组后重取（句柄可能换槽）
     let (off, vp) = scroll_geom(sc);
-    let (ry, rh) = with_rt_pub(|rt| {
+    let (ry, rh) = with_runtime(|rt| {
         let __node_h_2448_h = rows[49].clone();
         let r = __node_h_2448_h.borrow();
         (r.y, r.height)
@@ -165,12 +165,12 @@ fn listview_sticky_scroll_into_view() {
 }
 
 #[test]
-fn gridview_2d_keys() {
+fn gridview_2dkeys() {
     let (w, h) = (600.0, 600.0);
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let sel: MutableState<usize> = mutableStateOf(0usize);
+    let sel: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -208,8 +208,8 @@ fn treeview_visible_paths_and_keys() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let expanded: MutableState<Vec<String>> = mutableStateOf(Vec::new());
-    let sel: MutableState<String> = mutableStateOf(String::from("Root"));
+    let expanded: MutableState<Vec<String>> = mutable_state_of(Vec::new());
+    let sel: MutableState<String> = mutable_state_of(String::from("Root"));
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -271,7 +271,7 @@ fn tabrow_key_switch() {
     set_viewport(w, h);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let tab: MutableState<usize> = mutableStateOf(2usize);
+    let tab: MutableState<usize> = mutable_state_of(2usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {

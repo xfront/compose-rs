@@ -17,7 +17,7 @@ use compose::layout::{
     draw_tree_tagged, invalidate_draw_node, perform_layout, with_content_scope,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, mutable_state_of, with_runtime};
 use compose::render::{TextContext, build_display_list};
 
 const VP_W: f32 = 1080.0;
@@ -43,7 +43,7 @@ fn build() -> Scene {
     let comp = Composition::new(root.clone());
     let tick = Rc::new(Cell::new(0u32));
     let hot = Rc::new(RefCell::new(None::<NodeRef>));
-    let v = mutableStateOf(0i32);
+    let v = mutable_state_of(0i32);
     let (tick_c, hot_c) = (tick.clone(), hot.clone());
     comp.set_content(move || {
         let (tick_c, hot_c) = (tick_c.clone(), hot_c.clone());
@@ -71,7 +71,7 @@ fn build() -> Scene {
                             let is_hot = g == 0 && i == 0;
                             let t = tick_c.clone();
                             let _ = &hot_c;
-                            with_rt_pub(move |rt| {
+                            with_runtime(move |rt| {
                                 id.clone().borrow_mut().draw =
                                     Some(Box::new(move |b: &mut DrawBuilder, px, py, w, h| {
                                         let n = t.get();

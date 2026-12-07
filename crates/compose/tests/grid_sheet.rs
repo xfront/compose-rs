@@ -5,7 +5,7 @@ use compose::layout::{
     create_root_node, draw_tree, perform_layout, DrawCmd, Modifier, TextStyle,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{mutableStateOf, Composition, Composer, MutableState};
+use compose::runtime::{mutable_state_of, Composition, Composer, MutableState};
 use compose_material::{
     CellValue, ConditionalFormatRule, GridSheet, GridSheetColumn, GridSheetConfig,
     GridSheetRow, GridSheetTextAlign,
@@ -15,7 +15,7 @@ fn setup() -> (
     compose::layout::NodeRef,
     MutableState<Option<(usize, usize)>>,
 ) {
-    let selected = mutableStateOf(None::<(usize, usize)>);
+    let selected = mutable_state_of(None::<(usize, usize)>);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
     let sel = selected;

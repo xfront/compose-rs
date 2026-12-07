@@ -14,7 +14,7 @@ use compose::layout::{
     TextStyle,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{with_rt_pub, Composition};
+use compose::runtime::{with_runtime, Composition};
 
 /// 100 个字符，启发式度量下单行宽 = 100 × (14×0.55) = 770px。
 fn long_text() -> String {
@@ -37,7 +37,7 @@ fn build(max_w: f32) -> (NodeRef, NodeRef) {
                 Policy::Leaf,
                 Modifier::new().width(max_w).background(Color::WHITE, 0.0),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 id.clone().borrow_mut().draw = Some(Box::new(
                     move |b: &mut DrawBuilder, x, y, w: f32, _h: f32| {
                         b.draw_text(x, y, &long_text(), &style(), w);
@@ -51,7 +51,7 @@ fn build(max_w: f32) -> (NodeRef, NodeRef) {
 }
 
 fn size_of(id: NodeRef) -> (f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let __node_h_119_h = id.clone();
         let n = __node_h_119_h.borrow();
         (n.width, n.height)

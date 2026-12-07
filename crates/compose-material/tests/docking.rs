@@ -3,7 +3,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{
     Alignment, DrawCmd, Modifier, TextStyle, create_root_node, dispatch_press_down,
-    dispatch_press_up, dispatch_secondary_click_at, drag_2d_end_global, drag_2d_move_global,
+    dispatch_press_up, dispatch_secondary_click_at, drag_2dend_global, drag_2dmove_global,
     draw_tree, hit_test, perform_layout, set_last_pointer_global, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
@@ -266,7 +266,7 @@ fn layout_serialize_parse_roundtrip() {
         ),
     );
     let s = serialize_dock_node(&node);
-    // 新格式带节点 id：S(<nodeId>,<H|V>,<proportion>,<child1>,<child2>)
+    // 新格式带节点 id：S(<node_id>,<H|V>,<proportion>,<child1>,<child2>)
     assert!(s.starts_with("S("), "序列化格式: {s}");
     assert!(s.contains(",H,0.3500,"), "序列化格式: {s}");
     assert!(s.contains("L(") && s.contains("T("), "叶子/标签组标签: {s}");
@@ -582,11 +582,11 @@ fn dragging_tab_to_panel_center_merges_group() {
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
     // 拖到左半区中心（中心区 → 合并成标签组）。
     let (dx, dy) = (90.0, 150.0);
-    assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
+    assert!(drag_2dmove_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global(), "抬起应提交拖放");
+    assert!(drag_2dend_global(), "抬起应提交拖放");
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
@@ -639,7 +639,7 @@ fn dragging_to_container_edge_docks_at_root() {
     let edges = dock_outer_guides((0.0, 0.0, 400.0, 300.0));
     let west = edges.iter().find(|(d, _)| *d == DockDirection::West).unwrap().1;
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
-    assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
+    assert!(drag_2dmove_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
@@ -658,7 +658,7 @@ fn dragging_to_container_edge_docks_at_root() {
     assert!(west_drawn, "拖拽时应绘制容器西边的外层指南格 @ {west:?}");
 
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global(), "抬起应提交拖放");
+    assert!(drag_2dend_global(), "抬起应提交拖放");
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
@@ -720,11 +720,11 @@ fn outer_edge_guide_hugs_container_and_docks_east() {
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
     let (dx, dy) = (east.0 + east.2 / 2.0, east.1 + east.3 / 2.0);
-    assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
+    assert!(drag_2dmove_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global(), "抬起应提交拖放");
+    assert!(drag_2dend_global(), "抬起应提交拖放");
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
@@ -787,7 +787,7 @@ fn outer_edge_guides_use_container_rect_not_viewport() {
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(hit.0, sx, sy), "按下应起手势");
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
-    assert!(drag_2d_move_global(dx, dy), "移动应由二维拖拽会话消费");
+    assert!(drag_2dmove_global(dx, dy), "移动应由二维拖拽会话消费");
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
 
@@ -813,7 +813,7 @@ fn outer_edge_guides_use_container_rect_not_viewport() {
     assert!(!drawn_at_viewport, "外层西格不应画在视口中线 @ {viewport_west:?}");
 
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global(), "抬起应提交拖放");
+    assert!(drag_2dend_global(), "抬起应提交拖放");
     dispatch_press_up(hit_test(root, dx, dy), dx, dy);
     std::mem::forget(comp);
 }
@@ -920,7 +920,7 @@ fn can_dock_allows_cross_window_when_not_limited() {
 }
 
 #[test]
-fn mdl2_roundtrip_preserves_floating_split_tree() {
+fn mdl_2roundtrip_preserves_floating_split_tree() {
     let (ids, st) = setup(4);
     let _ = float_single(&st, &ids, ids[0]);
     st.dock_to(ids[1], DockTarget::OnDockable(ids[0]), DockRegion::South, Some(0.5));
@@ -940,11 +940,11 @@ fn mdl2_roundtrip_preserves_floating_split_tree() {
 }
 
 #[test]
-fn mdl1_float_line_still_parses() {
+fn mdl_1float_line_still_parses() {
     let (ids, _st) = setup(4);
-    // 旧 mdl1 浮动行：x|y|w|h|savedSib|savedDir|savedRatio|items|active（扁平标签组）
+    // 旧 mdl1 浮动行：x|y|w|h|saved_sib|saved_dir|saved_ratio|items|active（扁平标签组）
     let text = format!(
-        "mdl1\ntree=\nmax=-\nsavedMax=\nfloat=100.0|50.0|400.0|300.0|-|-|0.3|{},{}|{}",
+        "mdl1\ntree=\nmax=-\nsaved_max=\nfloat=100.0|50.0|400.0|300.0|-|-|0.3|{},{}|{}",
         ids[2], ids[3], ids[3]
     );
     let st2 = dock_state(DockModel::empty());
@@ -1475,7 +1475,7 @@ fn esc_cancels_splitter_drag_and_restores_ratio() {
         "水平分割拖拽应为左右双箭头光标"
     );
     // 拖到 x=300 → 比例 ~0.75。
-    assert!(drag_2d_move_global(300.0, 150.0));
+    assert!(drag_2dmove_global(300.0, 150.0));
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     let dragged = match state.model().root.unwrap() {
@@ -1775,11 +1775,11 @@ fn bottom_tab_drag_to_left_edge_docks_full_height_panel() {
 
     // 释放点贴左缘、但 y 仍在底部面板范围内：旧逻辑会先命中底部组内罗盘 West。
     let (dx, dy) = (4.0, ty);
-    assert!(drag_2d_move_global(dx, dy), "移动应被拖拽会话消费");
+    assert!(drag_2dmove_global(dx, dy), "移动应被拖拽会话消费");
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global(), "抬起应提交");
+    assert!(drag_2dend_global(), "抬起应提交");
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
@@ -1871,11 +1871,11 @@ fn bottom_tabs_split_side_by_side_with_tabs_on_top() {
     let (target, lx, ly) = hit_test(root.clone(), tx, ty).expect("标签应可命中");
     set_last_pointer_global(tx, ty);
     assert!(dispatch_press_down(target, lx, ly));
-    assert!(drag_2d_move_global(dx, dy));
+    assert!(drag_2dmove_global(dx, dy));
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global());
+    assert!(drag_2dend_global());
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
@@ -1961,11 +1961,11 @@ fn dragging_tab_bar_blank_area_moves_whole_group() {
         .unwrap()
         .1;
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
-    assert!(drag_2d_move_global(dx, dy));
+    assert!(drag_2dmove_global(dx, dy));
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global());
+    assert!(drag_2dend_global());
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
@@ -2044,7 +2044,7 @@ fn dragging_panel_body_does_not_start_drag() {
         .unwrap()
         .1;
     let (dx, dy) = (west.0 + west.2 / 2.0, west.1 + west.3 / 2.0);
-    drag_2d_move_global(dx, dy);
+    drag_2dmove_global(dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root, Constraints::tight(400.0, 300.0));
     assert!(state.drag().source.is_none(), "内容区拖动不应起拖拽源");
@@ -2101,7 +2101,7 @@ fn same_group_tab_drag_to_bar_end_splits_side_by_side() {
 
     // 同组标签条右端（远离箭头/按钮区，落在 bar 右侧 20% 内）。
     let (dx, dy) = (350.0, sy);
-    assert!(drag_2d_move_global(dx, dy));
+    assert!(drag_2dmove_global(dx, dy));
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
     let guide = state.drag().guide;
@@ -2110,7 +2110,7 @@ fn same_group_tab_drag_to_bar_end_splits_side_by_side() {
         "拖到本标签条右端应出现 Inner East drop target: {guide:?}"
     );
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global());
+    assert!(drag_2dend_global());
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(400.0, 300.0));
@@ -2192,7 +2192,7 @@ fn nested_bottom_group_tab_splits_in_place() {
     set_last_pointer_global(sx, sy);
     assert!(dispatch_press_down(target, lx, ly));
     let (dx, dy) = (900.0, sy);
-    assert!(drag_2d_move_global(dx, dy));
+    assert!(drag_2dmove_global(dx, dy));
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));
     let guide = state.drag().guide;
@@ -2202,7 +2202,7 @@ fn nested_bottom_group_tab_splits_in_place() {
     );
 
     set_last_pointer_global(dx, dy);
-    assert!(drag_2d_end_global());
+    assert!(drag_2dend_global());
     dispatch_press_up(hit_test(root.clone(), dx, dy), dx, dy);
     Recomposer::recompose_pending();
     perform_layout(root.clone(), Constraints::tight(1000.0, 600.0));

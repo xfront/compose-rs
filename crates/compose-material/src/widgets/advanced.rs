@@ -10,7 +10,7 @@ use compose::layout::{
 };
 use compose::material::theme_colors;
 use compose::runtime::{
-    MutableState, add_frame_driver, disposable_effect, remember, remove_frame_driver, with_rt_pub,
+    MutableState, add_frame_driver, disposable_effect, remember, remove_frame_driver, with_runtime,
 };
 
 use crate::tokens;
@@ -19,6 +19,7 @@ use crate::widgets::Text;
 // ══════════════════════════════ 滚动容器 ══════════════════════════════
 
 /// `VerticalScroll { content }` — 可纵向滚动的 Column。返回容器节点 id。
+#[compose::composable]
 pub fn VerticalScroll(
     modifier: Modifier,
     arrangement: Arrangement,
@@ -34,6 +35,7 @@ pub fn VerticalScroll(
 }
 
 /// `HorizontalScroll { content }` — 可横向滚动的 Row。返回容器节点 id。
+#[compose::composable]
 pub fn HorizontalScroll(
     modifier: Modifier,
     arrangement: Arrangement,
@@ -59,7 +61,7 @@ fn scroll_container(
     let off = remember(|| Rc::new(Cell::new(0.0f32)));
     let id_cell = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
     let id = add_node(policy, modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().scroll = Some(ScrollInfo {
             vertical,
             offset: off.get(),
@@ -73,7 +75,7 @@ fn scroll_container(
     let drv = remember(|| {
         add_frame_driver(move || {
             if let Some(id) = id_c.borrow().clone() {
-                let v = with_rt_pub(|rt| {
+                let v = with_runtime(|rt| {
                     id.clone().borrow()
                         .scroll
                         .as_ref()
@@ -95,6 +97,7 @@ fn scroll_container(
 const WEEK: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
 
 /// 月天数。
+#[compose::composable]
 pub fn DaysInMonth(year: i32, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -111,6 +114,7 @@ pub fn DaysInMonth(year: i32, month: u32) -> u32 {
 }
 
 /// Zeller 公式：返回 0=周日 .. 6=周六。
+#[compose::composable]
 pub fn WeekdayOf(year: i32, month: u32, day: u32) -> u32 {
     let (y, m) = if month < 3 {
         (year - 1, month + 12)
@@ -123,7 +127,8 @@ pub fn WeekdayOf(year: i32, month: u32, day: u32) -> u32 {
     ((h + 6) % 7) as u32
 }
 
-/// `Calendar(year, month, selectedDay)` — 月历（点击选日）。
+/// `Calendar(year, month, selected_day)` — 月历（点击选日）。
+#[compose::composable]
 pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Modifier) {
     let colors = theme_colors();
     let cur = selected.get();
@@ -147,7 +152,7 @@ pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Mo
                             Policy::Leaf,
                             Modifier::new().size(tokens::CALENDAR_CELL, 20.0),
                         );
-                        with_rt_pub(|rt| {
+                        with_runtime(|rt| {
                             let st = tokens::label_small(colors.on_surface_variant);
                             id.clone().borrow_mut().draw =
                                 Some(Box::new(move |b: &mut DrawBuilder, x, y, cw, ch| {
@@ -189,12 +194,12 @@ pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Mo
                                         if on {
                                             colors.primary
                                         } else {
-                                            colors.Surface.with_alpha(0.0)
+                                            colors.surface.with_alpha(0.0)
                                         },
                                         tokens::full_radius(tokens::CALENDAR_CELL),
                                     ),
                             );
-                            with_rt_pub(|rt| {
+                            with_runtime(|rt| {
                                 id.clone().borrow_mut().on_click =
                                     Some(Box::new(move || selected.set(d)));
                                 let s = d.to_string();
@@ -219,6 +224,7 @@ pub fn Calendar(year: i32, month: u32, selected: MutableState<u32>, modifier: Mo
 // ══════════════════════════════ 代码 / 富文本 ══════════════════════════════
 
 /// 代码块（带行号，等宽近似）。
+#[compose::composable]
 pub fn CodeBlock(code: &str, modifier: Modifier) {
     let colors = theme_colors();
     let lines: Vec<String> = code.lines().map(|l| l.to_string()).collect();
@@ -237,7 +243,7 @@ pub fn CodeBlock(code: &str, modifier: Modifier) {
                 tokens::SPACE_SM,
             ),
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let num = tokens::label_small(colors.outline);
         let body = tokens::body_small(colors.on_surface_variant);
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
@@ -251,15 +257,16 @@ pub fn CodeBlock(code: &str, modifier: Modifier) {
 }
 
 /// 富文本：按 span 顺序排版（`(\u{6587}\u{672c}, \u{6837}\u{5f0f})` 列表）。
+#[compose::composable]
 pub fn RichText(spans: &[(String, TextStyle)], modifier: Modifier) {
     let ss: Vec<(String, TextStyle)> = spans.to_vec();
     let id = add_node(Policy::Leaf, modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
             let mut cx = x;
             for (s, st) in &ss {
                 b.draw_text(cx, y, s, st, f32::INFINITY);
-                cx += s.chars().count() as f32 * st.size * 0.55;
+                cx += s.chars().count() as f32 * st.size.value() * 0.55;
             }
         }));
     });
@@ -268,6 +275,7 @@ pub fn RichText(spans: &[(String, TextStyle)], modifier: Modifier) {
 // ══════════════════════════════ 设置项 ══════════════════════════════
 
 /// 设置分区标题 + 内容。
+#[compose::composable]
 pub fn SettingsSection(title: &str, modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let t = title.to_string();
@@ -292,6 +300,7 @@ pub fn SettingsSection(title: &str, modifier: Modifier, content: impl Fn() + 'st
 }
 
 /// 设置条目：标题 + 副标题 + 右侧控件（开关 / 复选框 / 滑块…）。
+#[compose::composable]
 pub fn SettingsItem(
     title: &str,
     subtitle: Option<&str>,
@@ -342,20 +351,21 @@ pub fn SettingsItem(
 }
 
 /// 媒体占位（相机预览 / 视频表面：无平台解码器时的可视替身）。
+#[compose::composable]
 pub fn MediaSurface(label: &str, modifier: Modifier) {
     crate::widgets::basic::ImagePlaceholder(label, modifier);
 }
 
 // ════════════════════ 补齐（advanced） ════════════════════
 
-/// 收缩态可见细条厚度（对齐 cui `peekSize = 2`）。
+/// 收缩态可见细条厚度（对齐 cui `peek_size = 2`）。
 const AUTOHIDE_PEEK_H: f32 = 2.0;
-/// 收缩态隐形悬停容差（对齐 cui `kCollapsedTriggerMargin = 16`）：
+/// 收缩态隐形悬停容差（对齐 cui `k_collapsed_trigger_margin = 16`）：
 /// 条带外仍保留的可悬停热区，几像素的 peek 线很难精确命中。
 const AUTOHIDE_HOT_H: f32 = 16.0;
 /// peek 细条上沿的 accent 线高度（VS 文档井同款强调线）。
 const AUTOHIDE_ACCENT_H: f32 = 2.0;
-/// 指针离开工具栏后自动收回的延时（2 秒，对齐 cui `hideDelayMs = 2000`）。
+/// 指针离开工具栏后自动收回的延时（2 秒，对齐 cui `hide_delay_ms = 2000`）。
 const AUTOHIDE_LEAVE_DELAY_NS: f64 = 2_000_000_000.0;
 
 /// `AutoHideToolbar(hidden, height) { content }` — 悬停显示、离开 2 秒后自动收回边缘。
@@ -370,10 +380,11 @@ const AUTOHIDE_LEAVE_DELAY_NS: f64 = 2_000_000_000.0;
 /// - **悬停即展开**，离开（含移出窗口）→ 2 秒延时收回；重新悬停取消未到期延时；
 /// - 点击细条同样展开（无 hover 输入设备兜底）；
 /// - 内容恒按 `height` 展开尺寸布局、由条带裁剪 ⇒ 条带逐帧变高不引起按钮重排
-///   （cui `ConstrainedBox(expandedConstraints) + Align(factor) + ClipRect` 同款）。
+///   （cui `ConstrainedBox(expanded_constraints) + Align(factor) + ClipRect` 同款）。
 ///
 /// `hidden` 仍可被调用方驱动（如滚动方向检测：下滚隐藏 / 上滚显示），悬停状态与
 /// 外部驱动并存。
+#[compose::composable]
 pub fn AutoHideToolbar(
     hidden: MutableState<bool>,
     height: f32,

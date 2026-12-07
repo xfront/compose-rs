@@ -9,7 +9,7 @@ use compose::layout::{
     DrawCmd, Modifier,
 };
 use compose::material::{MaterialTheme, ColorScheme, IconName};
-use compose::runtime::{mutableStateOf, remember, Composer, Composition, Recomposer};
+use compose::runtime::{mutable_state_of, remember, Composer, Composition, Recomposer};
 use compose_material::{Sidebar, SidebarSection};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -51,9 +51,9 @@ fn section_containing_selection_stays_expanded() {
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             // A 组折叠、B 组展开；选中项在 A 组内
-            let sel = remember(|| mutableStateOf(0usize));
-            let col = remember(|| mutableStateOf(vec![true, false]));
-            let rail = remember(|| mutableStateOf(false));
+            let sel = remember(|| mutable_state_of(0usize));
+            let col = remember(|| mutable_state_of(vec![true, false]));
+            let rail = remember(|| mutable_state_of(false));
             Sidebar(&sections(),
                 sel,
                 col,
@@ -84,9 +84,9 @@ fn unrelated_section_remains_collapsed() {
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             // 选中 B1（A 组折叠生效）
-            let sel = remember(|| mutableStateOf(2usize));
-            let col = remember(|| mutableStateOf(vec![true, false]));
-            let rail = remember(|| mutableStateOf(false));
+            let sel = remember(|| mutable_state_of(2usize));
+            let col = remember(|| mutable_state_of(vec![true, false]));
+            let rail = remember(|| mutable_state_of(false));
             Sidebar(&sections(),
                 sel,
                 col,
@@ -114,9 +114,9 @@ fn selected_item_is_scrolled_into_view() {
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
-            let sel = remember(|| mutableStateOf(19usize)); // 末尾条目
-            let col = remember(|| mutableStateOf(Vec::<bool>::new()));
-            let rail = remember(|| mutableStateOf(false));
+            let sel = remember(|| mutable_state_of(19usize)); // 末尾条目
+            let col = remember(|| mutable_state_of(Vec::<bool>::new()));
+            let rail = remember(|| mutable_state_of(false));
             Box(Modifier::new().size(220.0, 120.0), Alignment::TopStart, move || {
                 Sidebar(&many_items(20),
                     sel,
@@ -152,9 +152,9 @@ fn collapsing_selection_section_moves_selection_out() {
     comp.set_content(move || {
         let so2 = so.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let sel = remember(|| mutableStateOf(0usize)); // 选中 A1（A 组内）
-            let col = remember(|| mutableStateOf(vec![false, false]));
-            let rail = remember(|| mutableStateOf(false));
+            let sel = remember(|| mutable_state_of(0usize)); // 选中 A1（A 组内）
+            let col = remember(|| mutable_state_of(vec![false, false]));
+            let rail = remember(|| mutable_state_of(false));
             so2.set(Some(sel.get()));
             Sidebar(&sections(),
                 sel,
@@ -194,9 +194,9 @@ fn rail_mode_hides_labels() {
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
-            let sel = remember(|| mutableStateOf(0usize));
-            let col = remember(|| mutableStateOf(Vec::<bool>::new()));
-            let rail = remember(|| mutableStateOf(true));
+            let sel = remember(|| mutable_state_of(0usize));
+            let col = remember(|| mutable_state_of(Vec::<bool>::new()));
+            let rail = remember(|| mutable_state_of(true));
             Sidebar(&sections(),
                 sel,
                 col,

@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use compose::cursor::{Cursor, current_cursor, set_cursor, take_cursor_change};
 use compose::layout::{
-    begin_drag_2d_full, drag_2d_cancel_global, drag_2d_end_global, drag_2d_move_global,
+    begin_drag_2dfull, drag_2dcancel_global, drag_2dend_global, drag_2dmove_global,
     set_last_pointer_global,
 };
 
@@ -27,27 +27,27 @@ fn cursor_change_reported_once_then_none() {
 
 #[test]
 fn cancel_invokes_on_cancel_not_on_end() {
-    begin_drag_2d_full(
+    begin_drag_2dfull(
         |_, _| {},
         |_, _| ENDED.with(|c| c.set(c.get() + 1)),
         || CANCELED.with(|c| c.set(c.get() + 1)),
     );
-    assert!(drag_2d_move_global(10.0, 10.0));
-    assert!(drag_2d_cancel_global(), "取消应消费活动会话");
-    assert!(!drag_2d_end_global(), "取消后会话已丢弃");
+    assert!(drag_2dmove_global(10.0, 10.0));
+    assert!(drag_2dcancel_global(), "取消应消费活动会话");
+    assert!(!drag_2dend_global(), "取消后会话已丢弃");
     assert_eq!(CANCELED.with(|c| c.get()), 1);
     assert_eq!(ENDED.with(|c| c.get()), 0, "取消 ≠ 提交");
 }
 
 #[test]
 fn end_invokes_on_end_not_cancel() {
-    begin_drag_2d_full(
+    begin_drag_2dfull(
         |_, _| {},
         |_, _| ENDED.with(|c| c.set(c.get() + 1)),
         || CANCELED.with(|c| c.set(c.get() + 1)),
     );
     set_last_pointer_global(5.0, 5.0);
-    assert!(drag_2d_end_global());
+    assert!(drag_2dend_global());
     assert_eq!(ENDED.with(|c| c.get()), 1);
     assert_eq!(CANCELED.with(|c| c.get()), 0);
 }

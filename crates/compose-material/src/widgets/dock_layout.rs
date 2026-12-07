@@ -1,7 +1,7 @@
 //! 停靠布局的**持久化模型** —— 对齐 compose-docking 的 `DockLayout.kt`。
 //!
 //! 参考实现：
-//! `compose-docking/docking-core/src/commonMain/kotlin/com/seanproctor/docking/model/DockLayout.kt`
+//! `compose-docking/docking-core/src/common_main/kotlin/com/seanproctor/docking/model/DockLayout.kt`
 //!
 //! 与 KT 逐条对齐：
 //! * [`DockLayout`] = **窗口列表**（主窗口 + 任意浮动窗口），是唯一被持久化的值；
@@ -133,13 +133,13 @@ impl DockLayout {
         self.windows.iter().find(|w| w.id == id)
     }
 
-    /// 按 id 查窗口，缺失则 panic（对齐 KT `requireWindow`）。
+    /// 按 id 查窗口，缺失则 panic（对齐 KT `require_window`）。
     pub fn require_window(&self, id: WindowId) -> &DockWindow {
         self.window(id)
             .unwrap_or_else(|| panic!("no window with id '{id}' in layout"))
     }
 
-    /// 替换指定 id 的窗口，返回新布局（对齐 KT `replaceWindow`）。
+    /// 替换指定 id 的窗口，返回新布局（对齐 KT `replace_window`）。
     pub fn replace_window(&self, window: DockWindow) -> DockLayout {
         DockLayout {
             windows: self

@@ -169,10 +169,10 @@ pub(crate) const PAGES: &[PageInfo] = &[
     page("SlotTable", IconName::Code, "gap-buffer：逻辑槽/物理槽/gap，删除回收、插入复用。", page_slot_table),
     page("Applier", IconName::Settings, "节点树变更统一经 NodeApplier，支持注入自定义实现。", page_applier),
     page("Snapshot", IconName::Cloud, "事务性状态：隔离读、延迟写、apply 提交。", page_snapshot),
-    page("Effects", IconName::Play, "SideEffect / producedState / snapshotFlow / rememberUpdatedState。", page_effects),
+    page("Effects", IconName::Play, "SideEffect / produced_state / snapshot_flow / remember_updated_state。", page_effects),
     page("Modifier.Node & GraphicsLayer", IconName::Brush, "自定义测量节点 + 整体 alpha/旋转/缩放图层。", page_modifier_node_graphics_layer),
     page("Subcompose & Semantics", IconName::Layers, "按需子组合 + 可查询语义树 JSON。", page_subcompose_semantics),
-    page("pointerInput 手势", IconName::Star, "PointerEvent + tap/drag 检测器（slop 与超时）。", page_pointer_input),
+    page("pointer_input 手势", IconName::Star, "PointerEvent + tap/drag 检测器（slop 与超时）。", page_pointer_input),
     page("AnimatedTransition", IconName::Play, "AnimatedVisibility Enter/Exit + AnimatedContent 入场转场。", page_animated_transition),
     page("Navigation 3", IconName::Layers, "状态驱动导航栈：NavBackStack / NavEntry / SceneStrategy / 对话框场景 / 返回键。", page_nav3),
     // 多媒体（1）
@@ -194,15 +194,17 @@ pub(crate) const GROUPS: &[(&str, std::ops::Range<usize>)] = &[
     ("Platform", 114..115),
 ];
 
+#[composable]
 pub(crate) fn page_blurb(idx: usize) -> &'static str {
     PAGES.get(idx).map(|p| p.blurb).unwrap_or("")
 }
 
+#[composable]
 pub(crate) fn build_page_body(page: MutableState<usize>) {
     let idx = page.get();
     build_page_title(idx);
     Spacer(Modifier::new().height(16.0));
-    // 页面 builder 内含大量 `remember { mutableStateOf(...) }`：所有页共用同一个
+    // 页面 builder 内含大量 `remember { mutable_state_of(...) }`：所有页共用同一个
     // 文档作用域时，槽位按位置复用，上一页遗留的同类型状态（如某个 MutableState<usize>
     // 值为 3）会被 page_tabs 的 3 标签状态原样继承 → 越界 panic。
     // 用页下标作 key 隔离：切页即清空该页 remember 槽与子作用域（等价 Compose `key(idx)`）。
@@ -220,6 +222,7 @@ pub(crate) fn build_page_body(page: MutableState<usize>) {
 }
 
 /// 页头 hero：渐变底 + 大号水印图标 + 分组徽标 / 标题 / 一句话说明。
+#[composable]
 pub(crate) fn build_page_title(idx: usize) {
     let colors = theme_colors();
     let group = page_group(idx).to_uppercase();

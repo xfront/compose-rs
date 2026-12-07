@@ -1,4 +1,4 @@
-//! GraphicsLayer 回归：Modifier.graphicsLayer 生成配对图层命令，参与缓存与静态块隔离。
+//! GraphicsLayer 回归：Modifier.graphics_layer 生成配对图层命令，参与缓存与静态块隔离。
 
 use compose::foundation::Constraints;
 use compose::layout::{

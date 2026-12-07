@@ -6,10 +6,10 @@ use compose::layout::{
     with_content_scope,
 };
 use compose::modifier_node::delta_modifier;
-use compose::runtime::{Composition, with_rt_pub};
+use compose::runtime::{Composition, with_runtime};
 
 fn node_size(id: compose::layout::NodeRef) -> (f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let __node_h_13_h = id.clone();
         let n = __node_h_13_h.borrow();
         (n.width, n.height)

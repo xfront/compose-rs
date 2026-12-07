@@ -1,7 +1,7 @@
 //! Navigation 3（状态驱动导航栈）回归：
 //! 1) 栈顶 entry 渲染 / push 换页 / 返回键弹栈；
-//! 2) 自定义 onBack 接管返回；
-//! 3) 装饰器包裹内容 + entry 弹出后 onPop 回调；
+//! 2) 自定义 on_back 接管返回；
+//! 3) 装饰器包裹内容 + entry 弹出后 on_pop 回调；
 //! 4) DialogSceneStrategy 走平台对话框，返回键先关对话框再弹栈；
 //! 5) 自定义 SceneStrategy（双栏）同时组合多个 entry。
 
@@ -132,8 +132,8 @@ fn custom_on_back_receives_back() {
     });
     frames(root, 30);
     assert!(dispatch_back());
-    assert_eq!(HITS.with(|hits| hits.get()), 1, "自定义 onBack 应被调用");
-    assert_eq!(stack.len(), 2, "自定义 onBack 不弹栈（由调用方决定语义）");
+    assert_eq!(HITS.with(|hits| hits.get()), 1, "自定义 on_back 应被调用");
+    assert_eq!(stack.len(), 2, "自定义 on_back 不弹栈（由调用方决定语义）");
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn decorator_wraps_content_and_reports_pop() {
     assert!(dispatch_back());
     frames(root, 40);
     let pops = POPS.with(|pops| pops.borrow().clone());
-    assert_eq!(pops, vec!["Detail".to_string()], "弹出后应回调 onPop");
+    assert_eq!(pops, vec!["Detail".to_string()], "弹出后应回调 on_pop");
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn dialog_scene_renders_in_dialog_and_dismiss_pops() {
     assert!(shown.iter().any(|t| t == "Home"), "底层场景应保留: {shown:?}");
     assert!(shown.iter().any(|t| t == "Confirm?"), "对话框内容应显示: {shown:?}");
 
-    // 平台返回键：先关最上层对话框（dismiss → onBack → 弹栈）。
+    // 平台返回键：先关最上层对话框（dismiss → on_back → 弹栈）。
     assert!(compose::ui::window::dispatch_back());
     frames(root.clone(), 40);
     let shown = texts(root);

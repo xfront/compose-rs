@@ -8,7 +8,7 @@ use compose::layout::{
     perform_layout,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composer, Composition, Recomposer, advance_frame, mutableStateOf};
+use compose::runtime::{Composer, Composition, Recomposer, advance_frame, mutable_state_of};
 use compose_material::{InputBackspace, InputChar, TextField};
 
 fn setup(
@@ -18,7 +18,7 @@ fn setup(
     compose::runtime::MutableState<String>,
 ) {
     let root = create_root_node(Alignment::TopStart);
-    let value = mutableStateOf(text.to_string());
+    let value = mutable_state_of(text.to_string());
     let comp = Composition::new(root.clone());
     let v2 = value;
     comp.set_content(move || {
@@ -83,13 +83,13 @@ fn click_positions_caret_between_chars() {
     );
 
     // 点击中间（约第 2 个字符后）→ 输入应插入该处而非末尾
-    // 16dp 左内边距 + `bodyLarge` 16px（启发式字宽 ≈ 8.8）⇒ 第 2 字边界落在 ~33.6
+    // 16dp 左内边距 + `body_large` 16px（启发式字宽 ≈ 8.8）⇒ 第 2 字边界落在 ~33.6
     click_at(root, 34.0);
     InputChar('X');
     Recomposer::recompose_pending();
     let s = value.read_clone();
     println!("after insert: {s:?}");
-    assert_ne!(s, "abcdX", "不应追加到末尾");
+    assert_ne!(s, "abcd_x", "不应追加到末尾");
     assert!(
         s.starts_with("ab") && s.contains('X'),
         "X 应插在点击处：{s:?}"

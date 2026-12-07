@@ -14,7 +14,7 @@ use compose::animation::{
     running_animations, snap, take_wake_delay,
 };
 use compose::layout::{Alignment, create_root_node};
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of};
 
 /// 推进一帧（与 compose-render 的 host 帧循环同序）。
 fn frame(dt: f32) {
@@ -28,12 +28,12 @@ fn frames(n: u32, dt: f32) {
     }
 }
 
-/// 组合一个「读 target → animateFloatAsState → 记录采样值」的作用域。
+/// 组合一个「读 target → animate_float_as_state → 记录采样值」的作用域。
 fn anim_rig<S: Into<AnimSpec>>(spec: S) -> (Rc<Cell<f32>>, MutableState<f32>) {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     let value = Rc::new(Cell::new(-1.0f32));
-    let target = mutableStateOf(0f32);
+    let target = mutable_state_of(0f32);
     let value_c = value.clone();
     let spec: AnimSpec = spec.into();
     comp.set_content(move || {
@@ -170,7 +170,7 @@ fn progress_restarts_on_key_change() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
     let value = Rc::new(Cell::new(-1.0f32));
-    let key = mutableStateOf(0u64);
+    let key = mutable_state_of(0u64);
     let value_c = value.clone();
     comp.set_content(move || {
         value_c.set(animate_progress_on(
@@ -205,8 +205,8 @@ fn progress_restarts_on_key_change() {
 fn orphaned_animation_is_pruned() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
-    let shown = mutableStateOf(true);
-    let target = mutableStateOf(0f32);
+    let shown = mutable_state_of(true);
+    let target = mutable_state_of(0f32);
     comp.set_content(move || {
         if shown.get() {
             // 5s 长补间：不会自己到位，只能靠剪枝退集
@@ -290,8 +290,8 @@ fn shared_animatable_recomposes_every_reader() {
 
     anim.snap_to(0.75);
     Recomposer::recompose_pending();
-    assert_eq!(first.get(), 0.75, "snapTo 必须失效第一个读者");
-    assert_eq!(second.get(), 0.75, "snapTo 必须失效第二个读者");
+    assert_eq!(first.get(), 0.75, "snap_to 必须失效第一个读者");
+    assert_eq!(second.get(), 0.75, "snap_to 必须失效第二个读者");
 }
 
 /// 共享 Animatable 的一个读者销毁后，另一个读者仍应继续接收动画帧。
@@ -299,7 +299,7 @@ fn shared_animatable_recomposes_every_reader() {
 fn shared_animatable_survives_one_reader_disposal() {
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
-    let show_first = mutableStateOf(true);
+    let show_first = mutable_state_of(true);
     let handle: Rc<Cell<Option<compose::animation::Animatable<f32>>>> =
         Rc::new(Cell::new(None));
     let first = Rc::new(Cell::new(-1.0f32));
@@ -396,7 +396,7 @@ fn decay_slows_down_and_stops() {
         let _ = a.value();
     });
     let a = slot.get().expect("animatable 应在组合期创建");
-    // 对齐 Compose：手势结束后把指针速度交给 animateDecay。
+    // 对齐 Compose：手势结束后把指针速度交给 animate_decay。
     a.animate_decay(100.0, exponential_decay(1.0, 0.1));
     frame(DT);
     let v1 = a.value();
@@ -438,7 +438,7 @@ fn timed_wake_is_not_continuous_frames() {
     assert!(animations_active(), "0 延时应退化为立即续帧");
 }
 
-/// **updateTransition**：一个目标状态驱动多个派生值，共享帧时钟且各自到位退集。
+/// **update_transition**：一个目标状态驱动多个派生值，共享帧时钟且各自到位退集。
 #[test]
 fn update_transition_drives_multiple_values() {
     use compose::animation::update_transition;
@@ -447,7 +447,7 @@ fn update_transition_drives_multiple_values() {
     let comp = Composition::new(root);
     let out = Rc::new(Cell::new((-1.0f32, -1.0f32)));
     let out_c = out.clone();
-    let state = mutableStateOf(0.0f32);
+    let state = mutable_state_of(0.0f32);
     comp.set_content(move || {
         let tr = update_transition(state.get());
         let a = tr.animate_float(|s| s, Tween::new(0.2).with_easing(linear));
@@ -474,7 +474,7 @@ fn many_concurrent_animations_settle_and_drain_registry() {
     const N: usize = 64;
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root);
-    let targets = mutableStateOf(vec![0f32; N]);
+    let targets = mutable_state_of(vec![0f32; N]);
     let sampled = Rc::new(RefCell::new(vec![0f32; N]));
     let sampled_c = sampled.clone();
     comp.set_content(move || {

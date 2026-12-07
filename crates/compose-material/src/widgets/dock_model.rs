@@ -176,7 +176,7 @@ pub enum TabPreference {
 }
 
 impl TabPreference {
-    /// 是否为「恒显示」变体（对应 KT 的 `alwaysDisplayTabs`）。
+    /// 是否为「恒显示」变体（对应 KT 的 `always_display_tabs`）。
     pub fn always_display_tabs(self) -> bool {
         matches!(self, TabPreference::TopAlways | TabPreference::BottomAlways)
     }
@@ -292,12 +292,12 @@ impl Default for DockingSettings {
 }
 
 impl DockingSettings {
-    /// 空锚点是否应塌成一条薄边条（KT `collapsesEmptyAnchors`）。
+    /// 空锚点是否应塌成一条薄边条（KT `collapses_empty_anchors`）。
     pub fn collapses_empty_anchors(self) -> bool {
         self.collapsed_anchor_thickness > 0.0
     }
 
-    /// 全局默认是否强制显示标签条（KT `alwaysDisplayTabs`）。
+    /// 全局默认是否强制显示标签条（KT `always_display_tabs`）。
     pub fn always_display_tabs(self) -> bool {
         self.default_tab_preference.always_display_tabs()
     }

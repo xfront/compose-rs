@@ -9,7 +9,7 @@ use compose::layout::{
     perform_layout, scroll_metrics, set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, remember};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of, remember};
 use compose_material::{LazyColumn, LazyGrid, LazyRow, active_lazy};
 
 fn boot(
@@ -32,7 +32,7 @@ fn boot(
         MaterialTheme(ColorScheme::light(), move || {
             let m = Modifier::new().width(300.0).height(200.0);
             let c = c.clone();
-            let selected = remember(|| mutableStateOf(0usize));
+            let selected = remember(|| mutable_state_of(0usize));
             cap_c.set(Some(selected));
             let item = move |i: usize| {
                 c.set(c.get() + 1);
@@ -160,7 +160,7 @@ fn boot_grid(count: usize, columns: usize, cell: (f32, f32)) -> compose::layout:
     let comp = Composition::new(root);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
-            let selected = remember(|| mutableStateOf(0usize));
+            let selected = remember(|| mutable_state_of(0usize));
             let item = move |i: usize| {
                 compose_material::Text(format!("I{i}"), compose::layout::TextStyle::new(), Modifier::new());
             };
@@ -249,7 +249,7 @@ fn lazy_grid_last_row_keeps_cell_width() {
 fn find_scroll_node(root: compose::layout::NodeRef, vertical: bool) -> compose::layout::NodeRef {
     // 从根 DFS 找第一个匹配方向的滚动节点。
     fn dfs(id: compose::layout::NodeRef, vertical: bool) -> Option<compose::layout::NodeRef> {
-        let (kind, kids): (Option<bool>, Vec<compose::layout::NodeRef>) = compose::runtime::with_rt_pub(|_rt| {
+        let (kind, kids): (Option<bool>, Vec<compose::layout::NodeRef>) = compose::runtime::with_runtime(|_rt| {
             let __node_h_972_h = id.clone();
             let n = __node_h_972_h.borrow();
             (n.scroll.as_ref().map(|s| s.vertical), n.children.iter().map(|c| c.id()).collect())

@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use compose::foundation::Constraints;
 use compose::layout::{Alignment, create_root_node, perform_layout, set_current_root};
 use compose::runtime::{
-    Composition, Recomposer, advance_frame, mutableStateOf, register_root_window,
+    Composition, Recomposer, advance_frame, mutable_state_of, register_root_window,
     set_current_window_token, unregister_root_window,
 };
 
@@ -21,8 +21,8 @@ thread_local! {
 
 #[test]
 fn recompose_scope_restores_its_own_window_token() {
-    let main_rev = mutableStateOf(0u32);
-    let view_rev = mutableStateOf(0u32);
+    let main_rev = mutable_state_of(0u32);
+    let view_rev = mutable_state_of(0u32);
 
     let main_root = create_root_node(Alignment::TopStart);
     {

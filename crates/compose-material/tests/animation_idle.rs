@@ -16,7 +16,7 @@ use compose::layout::{
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    Composition, MutableState, Recomposer, advance_frame, frame_driver_count, mutableStateOf,
+    Composition, MutableState, Recomposer, advance_frame, frame_driver_count, mutable_state_of,
 };
 use compose_material::{
     Crossfade, LinearProgress, PullToRefresh, SharedAxis, Skeleton, Spinner, Text,
@@ -80,7 +80,7 @@ fn shared_axis_entrance_stops_recomposing() {
 /// ② 帧驱动：注册一次、重组不累加、卸载即注销。
 #[test]
 fn crossfade_driver_is_registered_once_and_removed_on_unmount() {
-    let show = mutableStateOf(true);
+    let show = mutable_state_of(true);
     let root = compose_root(show);
     perform_layout(root, Constraints::tight(300.0, 300.0));
     let mounted = frame_driver_count();
@@ -180,7 +180,7 @@ fn determinate_progress_never_requests_frames() {
 ///    刷新结束收回后再次彻底静默。
 #[test]
 fn pull_to_refresh_spinner_rotates_in_draw_phase() {
-    let refreshing = mutableStateOf(false);
+    let refreshing = mutable_state_of(false);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {
@@ -229,7 +229,7 @@ fn pull_to_refresh_spinner_rotates_in_draw_phase() {
 /// ③ 下拉刷新：未越阈值时指示器弹簧收回，到位后不再请求续帧。
 #[test]
 fn pull_to_refresh_collapses_and_sleeps() {
-    let refreshing = mutableStateOf(false);
+    let refreshing = mutable_state_of(false);
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
     comp.set_content(move || {

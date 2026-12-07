@@ -18,8 +18,8 @@ use compose::layout::{
 };
 use compose::material::theme_colors;
 use compose::runtime::{
-    MutableState, add_frame_driver, current_scope_id, disposable_effect, mutableStateOf,
-    remember, remove_frame_driver, schedule_scope, with_rt_pub,
+    MutableState, add_frame_driver, current_scope_id, disposable_effect, mutable_state_of,
+    remember, remove_frame_driver, schedule_scope, with_runtime,
 };
 
 use crate::tokens;
@@ -55,7 +55,7 @@ fn fade_mask(
     *id_cell.borrow_mut() = Some(id.clone());
     let prog_c = prog.clone();
     let paint_c = paint;
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, w, h| {
             paint_c(prog_c.get(), b, x, y, w, h);
         }));
@@ -97,11 +97,12 @@ fn fade_mask(
     disposable_effect(0).on_dispose(move || remove_frame_driver(drv));
 }
 
-/// `AnimatedVisibility(visible, bodyHeight) { content }` — 高度滑入 + 淡入（遮罩式）。
+/// `AnimatedVisibility(visible, body_height) { content }` — 高度滑入 + 淡入（遮罩式）。
 ///
 /// `visible=false` 时高度收为 0、内容随之隐藏；`true` 时高度展开到 `body_height`
 /// 并对内容叠一层主题底色遮罩由 1→0 淡入。核心渲染管线无分组透明度，淡入以
 /// 同色遮罩近似（与 Crossfade / FadeThrough 同机制）。
+#[compose::composable]
 pub fn AnimatedVisibility(
     visible: bool,
     body_height: f32,
@@ -121,7 +122,7 @@ pub fn AnimatedVisibility(
                 move |b, x, y, w, h| {
                     if t < 1.0 {
                         // 内容未完全展开时压一层主题底色，制造淡入观感
-                        b.fill_rect(x, y, w, h, colors.Surface.with_alpha((1.0 - t) * 0.9));
+                        b.fill_rect(x, y, w, h, colors.surface.with_alpha((1.0 - t) * 0.9));
                     }
                 },
             );
@@ -133,6 +134,7 @@ pub fn AnimatedVisibility(
 ///
 /// 旧实现用 `ensure_frames` 每帧 `schedule_scope` 重组整棵内容作用域（页面切换即整页每帧重绘）。
 /// 现改为 `fade_mask`：仅在 key 变化那一帧重组一次内容，淡入全程在 draw 阶段推进。
+#[compose::composable]
 pub fn Crossfade(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
     // 主题色在组合期捕获：draw 闭包内不能调用 theme_colors（其内部经 RUNTIME 借用，
     // 而 draw_tree 已在 RUNTIME 借用中执行 → 重入 panic）。
@@ -145,13 +147,14 @@ pub fn Crossfade(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
         0.25,
         move |t, b, x, y, w, h| {
             if t < 1.0 {
-                b.fill_rect(x, y, w, h, colors.Surface.with_alpha(1.0 - t));
+                b.fill_rect(x, y, w, h, colors.surface.with_alpha(1.0 - t));
             }
         },
     );
 }
 
 /// `FadeThrough(key) { content }` — Material fade-through（较慢的淡入）。
+#[compose::composable]
 pub fn FadeThrough(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     Box(modifier, Alignment::TopStart, move || {
@@ -162,7 +165,7 @@ pub fn FadeThrough(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
         0.35,
         move |t, b, x, y, w, h| {
             if t < 1.0 {
-                b.fill_rect(x, y, w, h, colors.Surface.with_alpha(1.0 - t));
+                b.fill_rect(x, y, w, h, colors.surface.with_alpha(1.0 - t));
             }
         },
     );
@@ -172,6 +175,7 @@ pub fn FadeThrough(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
 ///
 /// 入场进度走核心 [`animate_progress_on`]：key 变化即从 0 重播，播完自动退出动画注册表，
 /// 页面停留期间该作用域不再每帧重组（旧实现挂一条永久帧驱动 `schedule_scope` 整页）。
+#[compose::composable]
 pub fn SharedAxis(
     key: u64,
     horizontal: bool,
@@ -193,7 +197,7 @@ pub fn SharedAxis(
             Modifier::new().fill_max_size().no_hit(),
             move |b, x, y, w, h| {
                 if t < 1.0 {
-                    b.fill_rect(x, y, w, h, colors.Surface.with_alpha((1.0 - t) * 0.85));
+                    b.fill_rect(x, y, w, h, colors.surface.with_alpha((1.0 - t) * 0.85));
                 }
             },
         );
@@ -201,6 +205,7 @@ pub fn SharedAxis(
 }
 
 /// `SlideIn(visible, dx, dy) { content }` — 位移进入/退出。
+#[compose::composable]
 pub fn SlideIn(visible: bool, dx: f32, dy: f32, modifier: Modifier, content: impl Fn() + 'static) {
     let t = animate_float_as_state(if visible { 1.0 } else { 0.0 }, Tween::new(0.28));
     Box(
@@ -213,6 +218,7 @@ pub fn SlideIn(visible: bool, dx: f32, dy: f32, modifier: Modifier, content: imp
 /// `Pulse(period)` — 呼吸相位 0..1，供调用方驱动尺寸 / 透明度。
 ///
 /// 无限动画自身即在注册表内（永不自删，随作用域销毁剪枝），无需另挂帧驱动。
+#[compose::composable]
 pub fn Pulse(period: f32) -> f32 {
     remember_infinite_transition(period)
 }
@@ -283,6 +289,7 @@ pub(crate) fn draw_phase(
 /// `AnimatedWidget(visible, dx, dy) { content }` — 可见时滑入 + 淡入（遮罩式）。
 ///
 /// 核心管线无分组透明度，淡入用主题底色遮罩近似；`visible=false` 时不组合内容。
+#[compose::composable]
 pub fn AnimatedWidget(
     visible: bool,
     dx: f32,
@@ -304,7 +311,7 @@ pub fn AnimatedWidget(
                 Modifier::new().fill_max_size().no_hit(),
                 move |b, x, y, w, h| {
                     if t < 1.0 {
-                        b.fill_rect(x, y, w, h, colors.Surface.with_alpha(1.0 - t));
+                        b.fill_rect(x, y, w, h, colors.surface.with_alpha(1.0 - t));
                     }
                 },
             );
@@ -313,6 +320,7 @@ pub fn AnimatedWidget(
 }
 
 /// `FadeScale(key) { content }` — key 变化时淡入 + 轻微下移（缩放的退化近似）。
+#[compose::composable]
 pub fn FadeScale(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
     let colors = theme_colors();
     let t = animate_progress_on(key, Tween::new(0.25).with_easing(ease_out_cubic));
@@ -325,7 +333,7 @@ pub fn FadeScale(key: u64, modifier: Modifier, content: impl Fn() + 'static) {
                 Modifier::new().fill_max_size().no_hit(),
                 move |b, x, y, w, h| {
                     if t < 1.0 {
-                        b.fill_rect(x, y, w, h, colors.Surface.with_alpha(1.0 - t));
+                        b.fill_rect(x, y, w, h, colors.surface.with_alpha(1.0 - t));
                     }
                 },
             );
@@ -377,6 +385,7 @@ fn arc_points<const N: usize>(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> [(f
 /// * 越过阈值（64px）松手 → 置 `refreshing=true` 并触发 `on_refresh`；
 ///   指示器以弹簧吸附到停留位（`REST`）并持续旋转；调用方完成刷新后把
 ///   `refreshing` 置回 `false`，指示器弹簧收回。
+#[compose::composable]
 pub fn PullToRefresh(
     refreshing: MutableState<bool>,
     modifier: Modifier,
@@ -389,9 +398,9 @@ pub fn PullToRefresh(
 
     // 显示偏移：只被手势/驱动读写，用 `Rc<Cell>` 避免每帧 `set` 触发观察者（指示器不重组）。
     let pull = remember(|| Rc::new(Cell::new(0.0f32)));
-    let target = remember(|| mutableStateOf(0.0f32)); // 弹簧吸附目标
-    let dragging = remember(|| mutableStateOf(false));
-    let armed = remember(|| mutableStateOf(false)); // 已越阈值、等待/正在刷新
+    let target = remember(|| mutable_state_of(0.0f32)); // 弹簧吸附目标
+    let dragging = remember(|| mutable_state_of(false));
+    let armed = remember(|| mutable_state_of(false)); // 已越阈值、等待/正在刷新
     // 弹簧仿真起点：(起点位移, 起点速度, 起Clock, 播种时的目标)
     // 目标变化（或抬手）时重新播种，其后按核心 `Spring::simulate` 解析解推进 → 帧率无关。
     let sim = remember(|| Rc::new(Cell::new((0.0f32, 0.0f32, 0.0f64, 0.0f32))));
@@ -423,7 +432,7 @@ pub fn PullToRefresh(
         on_refresh();
     });
     let refresh_node = id.clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().scroll = Some(ScrollInfo {
             vertical: true,
             offset: scroll_off.get(),
@@ -437,7 +446,7 @@ pub fn PullToRefresh(
     let drv = remember(|| {
         add_frame_driver(move || {
             if let Some(id) = id_c.borrow().clone() {
-                let v = with_rt_pub(|rt| {
+                let v = with_runtime(|rt| {
                     id.clone().borrow()
                         .scroll
                         .as_ref()
@@ -522,7 +531,7 @@ pub fn PullToRefresh(
                 Modifier::new().fill_max_width().height(0.0).no_hit(),
             );
             *node_o.borrow_mut() = Some(nid.clone());
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 nid.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, w, _h| {
                     let spinning = spin_c.get();
                     // 刷新/armed 态指示器至少画在 REST 停留位（弹簧尚未到达时也可见）。
@@ -660,6 +669,7 @@ pub fn PullToRefresh(
 /// `open=false` 时遮罩 α=1 完全盖住 opened（只剩 closed）；`open=true` 时 α=0
 /// opened 完全显现。过渡中 α 由 1→0，opened 淡入、closed 透出 —— 即交叉淡入，
 /// 近似「容器从收起态展开为打开态」。核心无分组透明度，故以遮罩实现。
+#[compose::composable]
 pub fn OpenContainer(
     open: bool,
     modifier: Modifier,
@@ -678,13 +688,14 @@ pub fn OpenContainer(
         0.3,
         move |t, b, x, y, w, h| {
             if t < 1.0 {
-                b.fill_rect(x, y, w, h, colors.Surface.with_alpha(1.0 - t));
+                b.fill_rect(x, y, w, h, colors.surface.with_alpha(1.0 - t));
             }
         },
     );
 }
 
 /// `Hero(tag) { child }` — 共享元素锚点（简化：入场缩放占位，供路由集成后升级）。
+#[compose::composable]
 pub fn Hero(tag: &str, modifier: Modifier, child: impl Fn() + 'static) {
     let _ = tag;
     Box(modifier, Alignment::TopStart, child);
@@ -694,6 +705,7 @@ pub fn Hero(tag: &str, modifier: Modifier, child: impl Fn() + 'static) {
 ///
 /// 核心无 GIF 解码器，提供：图像占位框 + 播放时帧驱动的“播放中”脉冲圆点 +
 /// 右下角 `GIF` 角标。真实解码接入后可替换占位绘制。
+#[compose::composable]
 pub fn AnimatedImage(label: &str, playing: MutableState<bool>, modifier: Modifier) {
     let on = playing.get();
     let colors = theme_colors();
@@ -741,7 +753,7 @@ pub fn AnimatedImage(label: &str, playing: MutableState<bool>, modifier: Modifie
             LoopMode::Reverse,
         );
         let colors2 = colors;
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             dot.clone().borrow_mut().draw = Some(Box::new(move |b, x, y, w, _h| {
                 if !pulse_on {
                     return;

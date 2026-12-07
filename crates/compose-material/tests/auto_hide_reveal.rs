@@ -8,7 +8,7 @@ use compose::layout::{
     Alignment, Modifier, NodeRef, create_root_node, dispatch_press_down, dispatch_press_up,
     hit_test, perform_layout, set_viewport,
 };
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, remember};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of, remember};
 use compose::material::{ColorScheme, MaterialTheme};
 use compose_material::{AppBarAction, AutoHideToolbar, OverlayHost, Toolbar};
 
@@ -41,7 +41,7 @@ fn collapsed_toolbar_button_still_hittable() {
     comp.set_content(move || {
         let slot = slot.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
+            let hidden = remember(|| mutable_state_of(false));
             *slot.borrow_mut() = Some(hidden);
             let slot = slot.clone();
             OverlayHost(Modifier::new().fill_max_size(), move || {

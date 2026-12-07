@@ -101,7 +101,7 @@ const BLUE: Color = Color::rgb(0.0, 0.0, 1.0);
 fn ink_dl(tc: &mut TextContext) -> Arc<valo::DisplayList> {
     let style = TextStyle {
         color: C::rgb(0.0, 0.0, 0.0),
-        size: 24.0,
+        size: compose::foundation::TextUnit(24.0),
         weight: 700,
         italic: false,
         family: String::new(),
@@ -160,7 +160,7 @@ fn embedded_static_chunks_keep_paragraph_ink() {
 ///
 /// 旧的两层贴图方案在这里会把绿色盖在蓝色之上（动态段永远画在静态层贴图之上）。
 #[test]
-fn live_chunk_between_static_chunks_keeps_z_order() {
+fn live_chunk_between_static_chunks_keeps_zorder() {
     let Some((device, queue)) = headless() else {
         eprintln!("SKIP: no GPU adapter");
         return;
@@ -211,7 +211,7 @@ fn chunked_frame_equals_flat_frame() {
     let bg = compose::prelude::Color::rgb(0.5, 0.5, 0.5);
     let style = TextStyle {
         color: C::rgb(0.0, 0.0, 0.0),
-        size: 20.0,
+        size: compose::foundation::TextUnit(20.0),
         weight: 400,
         italic: false,
         family: String::new(),

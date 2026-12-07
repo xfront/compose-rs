@@ -9,7 +9,7 @@ use compose::layout::{
 };
 use compose::material::{ColorScheme, MaterialTheme};
 use compose::runtime::{
-    Composition, MutableState, add_frame_driver, advance_frame, disposable_effect, mutableStateOf,
+    Composition, MutableState, add_frame_driver, advance_frame, disposable_effect, mutable_state_of,
     remember, remove_frame_driver,
 };
 use compose_material::{AutoHideToolbar, VerticalScroll};
@@ -18,9 +18,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const TOOLBAR_H: f32 = 48.0;
-/// 收缩态可见细条（对齐 cui peekSize = 2）。
+/// 收缩态可见细条（对齐 cui peek_size = 2）。
 const PEEK_H: f32 = 2.0;
-/// 收缩态隐形悬停容差（对齐 cui kCollapsedTriggerMargin = 16）。
+/// 收缩态隐形悬停容差（对齐 cui k_collapsed_trigger_margin = 16）。
 const HOT_H: f32 = 16.0;
 const SHELL_BG: Color = Color::rgb(0.2, 0.2, 0.2);
 const CONTENT_BG: Color = Color::rgb(0.9, 0.5, 0.1);
@@ -43,7 +43,7 @@ fn boot() -> Harness {
     comp.set_content(move || {
         let s = s.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
+            let hidden = remember(|| mutable_state_of(false));
             *s.borrow_mut() = Some(hidden);
             AutoHideToolbar(
                 hidden,
@@ -159,7 +159,7 @@ fn tolerance_hot_zone_hoverable_but_click_through() {
 
 /// 悬停 peek 热区：立即展开；离开后 2s 自动收回；离开 2s 内不误收。
 #[test]
-fn hover_shows_and_leave_2s_auto_hides() {
+fn hover_shows_and_leave_2sauto_hides() {
     let h = boot();
     pump(&h, 5);
     h.hidden.set(true);
@@ -243,8 +243,8 @@ fn boot_scroll_hide() -> ScrollHideHarness {
     comp.set_content(move || {
         let s = s.clone();
         MaterialTheme(ColorScheme::light(), move || {
-            let hidden = remember(|| mutableStateOf(false));
-            let auto = remember(|| mutableStateOf(true));
+            let hidden = remember(|| mutable_state_of(false));
+            let auto = remember(|| mutable_state_of(true));
             let list_id = remember(|| Rc::new(RefCell::new(None::<NodeRef>)));
             let last_off = remember(|| Rc::new(Cell::new(0.0f32)));
             *s.borrow_mut() = Some((hidden, auto, list_id.clone()));

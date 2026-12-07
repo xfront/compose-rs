@@ -63,6 +63,8 @@ pub struct StateId(pub u32);
 enum ReaderKey {
     Scope(ScopeId),
     Observer(u64),
+    /// restart group 级读者：状态变化时标记该组，下次重组即使 changed==0 也重跑。
+    Group(RestartGroupId),
 }
 
 #[derive(Clone, Copy)]
@@ -105,6 +107,27 @@ impl CompositionFrame {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TaskId(pub u32);
 
+/// 语义动作闭包句柄（Compose `SemanticsPropertyKey<() -> Boolean>` 的 arena 化表示）。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct SemanticsActionHandle(pub(crate) u32);
+
+pub(crate) enum SemanticActionEntry {
+    Unit(Box<dyn FnMut() -> bool>),
+    Text(Box<dyn FnMut(String) -> bool>),
+    Scroll(Box<dyn FnMut(f32) -> bool>),
+}
+
+pub(crate) struct SemanticActionSlot {
+    owner: Option<ScopeId>,
+    entry: SemanticActionEntry,
+}
+
+pub(crate) enum SemanticActionArg {
+    Unit,
+    Text(String),
+    Scroll(f32),
+}
+
 // ══════════════════════════════ Arena ══════════════════════════════
 
 pub(crate) struct StateSlot {
@@ -143,7 +166,7 @@ struct ObserverSlot {
 /// 协程任务（取消 = 置空 future，下次 drain 移除）。
 pub struct TaskSlot {
     fut: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
-    /// 归属作用域（Compose `LaunchedEffect` 随组合销毁取消；对齐 `rememberCoroutineScope`）。
+    /// 归属作用域（Compose `LaunchedEffect` 随组合销毁取消；对齐 `remember_coroutine_scope`）。
     pub(crate) owner: Option<ScopeId>,
     /// `drain_tasks` 取出 Future 期间取消也会生效，防止挂起任务被重新放回。
     pub(crate) cancelled: bool,
@@ -240,10 +263,28 @@ pub struct RuntimeData {
     pub(crate) scrollbar_session: Option<crate::layout::ScrollbarSession>,
     /// 纯修饰符滚动容器的跨重组偏移暂存（按稳定 NodeKey）。
     pub(crate) scroll_carry: HashMap<crate::layout::NodeKey, f32>,
-    /// pointerInput 处理器、捕获与按压起点（原来是四个 thread_local）。
+    /// pointer_input 处理器、捕获与按压起点（原来是四个 thread_local）。
     pub(crate) gesture: crate::gesture::GestureState,
     /// 当前组合根的语义树（随 runtime 生命周期释放，不再跨窗口共享）。
     pub semantics_tree: crate::semantics::SemanticsTree,
+    /// lambda 语义动作闭包（对齐 Compose SemanticsActions 的函数值属性）。
+    pub(crate) semantic_actions: Vec<Option<SemanticActionSlot>>,
+
+    // ── 组合期 Composer 上下文（原 6 个 thread_local，收拢至 RUNTIME 单一容器）──
+    /// 显式 Composer 栈（enter_composer 压栈 / Guard 析构弹栈）。
+    pub(crate) composer_stack: Vec<Composer>,
+    /// 调用点参数快照（changed 位掩码用）。
+    pub(crate) compose_arg_snapshots: HashMap<(u64, usize), ArgSnapshot>,
+    /// 可比较参数类型注册表（TypeId → clone/eq）。
+    pub(crate) compose_arg_types: HashMap<TypeId, ArgTypeInfo>,
+    /// restart group 状态表。
+    pub(crate) restart_groups: HashMap<RestartGroupId, RestartGroupState>,
+    /// restart group 嵌套栈。
+    pub(crate) restart_group_stack: Vec<RestartGroupId>,
+    /// 活跃 restart group 的节点/槽/读取捕获栈。
+    pub(crate) group_captures: Vec<GroupCapture>,
+    /// emit_scope 期间暂停捕获的嵌套深度。
+    pub(crate) capture_pause_depth: usize,
 }
 
 thread_local! {
@@ -358,6 +399,14 @@ impl RuntimeData {
             scroll_carry: HashMap::new(),
             gesture: crate::gesture::GestureState::default(),
             semantics_tree: crate::semantics::SemanticsTree::new(),
+            semantic_actions: Vec::new(),
+            composer_stack: Vec::new(),
+            compose_arg_snapshots: HashMap::new(),
+            compose_arg_types: build_comparable_types(),
+            restart_groups: HashMap::new(),
+            restart_group_stack: Vec::new(),
+            group_captures: Vec::new(),
+            capture_pause_depth: 0,
         }
     }
 
@@ -393,15 +442,64 @@ impl Default for RuntimeData {
     }
 }
 
-fn with_rt<R>(f: impl FnOnce(&mut RuntimeData) -> R) -> R {
+pub(crate) fn with_rt<R>(f: impl FnOnce(&mut RuntimeData) -> R) -> R {
     RUNTIME.with(|rt| f(&mut rt.borrow_mut()))
+}
+
+fn alloc_semantic_action(entry: SemanticActionEntry) -> SemanticsActionHandle {
+    with_rt(|rt| {
+        let owner = rt.current_scope_id();
+        let id = rt.semantic_actions.len() as u32;
+        rt.semantic_actions
+            .push(Some(SemanticActionSlot { owner, entry }));
+        SemanticsActionHandle(id)
+    })
+}
+
+/// 注册无参语义动作（对齐 `on_click { .. }` / `on_long_click { .. }`）。
+pub fn register_semantic_action(f: impl FnMut() -> bool + 'static) -> SemanticsActionHandle {
+    alloc_semantic_action(SemanticActionEntry::Unit(Box::new(f)))
+}
+
+/// 注册文本语义动作（对齐 `on_set_text { .. }`）。
+pub fn register_text_semantic_action(
+    f: impl FnMut(String) -> bool + 'static,
+) -> SemanticsActionHandle {
+    alloc_semantic_action(SemanticActionEntry::Text(Box::new(f)))
+}
+
+/// 注册滚动语义动作（对齐 `on_scroll_by { .. }`）。
+pub fn register_scroll_semantic_action(
+    f: impl FnMut(f32) -> bool + 'static,
+) -> SemanticsActionHandle {
+    alloc_semantic_action(SemanticActionEntry::Scroll(Box::new(f)))
+}
+
+/// 调用语义动作闭包：take-put 执行，回调可安全重入 runtime。
+pub(crate) fn invoke_semantic_action(handle: SemanticsActionHandle, arg: SemanticActionArg) -> bool {
+    let taken = with_rt(|rt| rt.semantic_actions.get_mut(handle.0 as usize)?.take());
+    let Some(SemanticActionSlot { owner, mut entry }) = taken else {
+        return false;
+    };
+    let result = match (&mut entry, arg) {
+        (SemanticActionEntry::Unit(f), SemanticActionArg::Unit) => f(),
+        (SemanticActionEntry::Text(f), SemanticActionArg::Text(text)) => f(text),
+        (SemanticActionEntry::Scroll(f), SemanticActionArg::Scroll(delta)) => f(delta),
+        _ => false,
+    };
+    with_rt(|rt| {
+        if let Some(slot) = rt.semantic_actions.get_mut(handle.0 as usize) {
+            *slot = Some(SemanticActionSlot { owner, entry });
+        }
+    });
+    result
 }
 
 /// 将 RuntimeData 的所有权暂时移出 RefCell，供布局递归使用。
 ///
 /// 自定义 measure policy 需要在此期间重新进入组合；调用方必须先取得所有权，不能在
 /// `with_rt` 的活跃借用里调用本函数。嵌套布局按同样的方式逐层移交，无需裸指针。
-pub(crate) fn with_runtime_lease<R>(f: impl FnOnce(&mut RuntimeData) -> R) -> R {
+pub(crate) fn with_rt_lease<R>(f: impl FnOnce(&mut RuntimeData) -> R) -> R {
     struct Restore(Option<RuntimeData>);
 
     impl Drop for Restore {
@@ -441,14 +539,6 @@ impl Drop for ParkedRuntime<'_> {
             self.active = false;
         }
     }
-}
-
-/// 框架内部 runtime 访问（**使用端不应调用**）。
-///
-/// 控件请使用 [`crate::layout::ComposeNode`] + [`crate::layout::Modifier::clickable`] /
-/// [`crate::layout::Modifier::configure`]；只有引擎/平台事件注入才直接借用 runtime。
-pub fn with_rt_pub<R>(f: impl FnOnce(&mut RuntimeData) -> R) -> R {
-    with_rt(f)
 }
 
 /// 公开 runtime 访问（测试 / 平台后端事件注入用）。
@@ -647,8 +737,55 @@ impl<T: 'static> Clone for MutableState<T> {
 }
 impl<T: 'static> Copy for MutableState<T> {}
 
-/// 只读状态 — Compose `State<T>`。
-pub type State<T> = MutableState<T>;
+// 句柄身份即相等性：让 compose_call! 的参数快照能识别“同一个状态句柄”。
+impl<T: 'static> PartialEq for MutableState<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+/// 只读状态接口 — Compose `State<T>` 的 `value` getter。
+///
+/// `MutableState<T>` 实现它；业务函数接收 `impl StateRead<T>` 即可表达只读契约。
+pub trait StateRead<T: 'static> {
+    /// 读当前值并注册组合依赖（对齐 Compose `State.value`）。
+    fn read_state(&self) -> T;
+}
+
+impl<T: Clone + 'static> StateRead<T> for MutableState<T> {
+    fn read_state(&self) -> T {
+        self.read_clone()
+    }
+}
+impl<T: Clone + 'static> StateRead<T> for State<T> {
+    fn read_state(&self) -> T {
+        self.0.read_clone()
+    }
+}
+
+/// 只读状态句柄 — Compose `State<T>`。
+///
+/// 由 `MutableState::as_state()` 转换而来，只暴露读取，无法写入。
+#[derive(Clone, Copy, PartialEq)]
+pub struct State<T: 'static>(MutableState<T>);
+
+impl<T: 'static> State<T> {
+    /// 从可变状态派生只读视图。
+    pub fn from_mutable(mutable: MutableState<T>) -> Self {
+        State(mutable)
+    }
+}
+
+impl<T: Copy + 'static> State<T> {
+    pub fn get(&self) -> T {
+        self.0.get()
+    }
+}
+impl<T: Clone + 'static> State<T> {
+    pub fn read_clone(&self) -> T {
+        self.0.read_clone()
+    }
+}
 
 fn record_previous_state(rt: &mut RuntimeData, key: u32, value: Box<dyn Any>) {
     let version = rt.state_version;
@@ -679,11 +816,129 @@ fn commit_state_value(rt: &mut RuntimeData, key: u32, value: Box<dyn Any>) -> bo
     true
 }
 
-/// `mutableStateOf(initial)`。
+/// `mutable_state_list_of()` — Compose `SnapshotStateList`。
+///
+/// 底层为 `MutableState<Vec<T>>`：任何 `get/add/remove` 都经底层注册依赖，
+/// 写操作触发一次失效（对齐 Compose 的批量通知语义）。
+#[derive(Clone, Copy)]
+pub struct SnapshotStateList<T: 'static> {
+    inner: MutableState<Vec<T>>,
+}
+
+impl<T: PartialEq + Clone + 'static> SnapshotStateList<T> {
+    pub fn new() -> Self {
+        Self {
+            inner: mutable_state_of(Vec::new()),
+        }
+    }
+    pub fn from_vec(items: Vec<T>) -> Self {
+        Self {
+            inner: mutable_state_of(items),
+        }
+    }
+    /// 读取元素（注册依赖）。
+    pub fn get(&self, index: usize) -> T {
+        self.inner.with_value(|v| v[index].clone())
+    }
+    pub fn len(&self) -> usize {
+        self.inner.with_value(|v| v.len())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn add(&self, item: T) {
+        self.inner.update(|v| v.push(item));
+    }
+    pub fn remove_at(&self, index: usize) -> T {
+        let mut removed = None;
+        self.inner.update(|v| removed = Some(v.remove(index)));
+        removed.expect("remove_at index out of bounds")
+    }
+    pub fn clear(&self) {
+        self.inner.update(|v| v.clear());
+    }
+    /// 读取快照（注册依赖），供遍历使用。
+    pub fn snapshot(&self) -> Vec<T> {
+        self.inner.with_value(|v| v.clone())
+    }
+}
+
+impl<T: PartialEq + Clone + 'static> Default for SnapshotStateList<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn mutable_state_list_of<T: PartialEq + Clone + 'static>() -> SnapshotStateList<T> {
+    SnapshotStateList::new()
+}
+
+/// `mutable_state_map_of()` — Compose `SnapshotStateMap`。
+#[derive(Clone, Copy)]
+pub struct SnapshotStateMap<K: 'static, V: 'static> {
+    inner: MutableState<Vec<(K, V)>>,
+}
+
+impl<K: PartialEq + Clone + 'static, V: PartialEq + Clone + 'static> SnapshotStateMap<K, V> {
+    pub fn new() -> Self {
+        Self {
+            inner: mutable_state_of(Vec::new()),
+        }
+    }
+    pub fn get(&self, key: &K) -> Option<V> {
+        self.inner.with_value(|v| {
+            v.iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, value)| value.clone())
+        })
+    }
+    pub fn put(&self, key: K, value: V) {
+        self.inner.update(|v| {
+            if let Some(entry) = v.iter_mut().find(|(k, _)| *k == key) {
+                entry.1 = value;
+            } else {
+                v.push((key, value));
+            }
+        });
+    }
+    pub fn remove(&self, key: &K) -> Option<V> {
+        let mut removed = None;
+        self.inner.update(|v| {
+            if let Some(pos) = v.iter().position(|(k, _)| k == key) {
+                removed = Some(v.remove(pos).1);
+            }
+        });
+        removed
+    }
+    pub fn len(&self) -> usize {
+        self.inner.with_value(|v| v.len())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn snapshot(&self) -> Vec<(K, V)> {
+        self.inner.with_value(|v| v.clone())
+    }
+}
+
+impl<K: PartialEq + Clone + 'static, V: PartialEq + Clone + 'static> Default
+    for SnapshotStateMap<K, V>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn mutable_state_map_of<K: PartialEq + Clone + 'static, V: PartialEq + Clone + 'static>(
+) -> SnapshotStateMap<K, V> {
+    SnapshotStateMap::new()
+}
+
+/// `mutable_state_of(initial)`。
 ///
 /// 要求 `T: PartialEq`：`MutableState::set`/`update` 据此在值未变化时不触发失效，
 /// 从而避免「同值反复写 → 重组无限不收敛」之类的问题。
-pub fn mutableStateOf<T: PartialEq + 'static>(value: T) -> MutableState<T> {
+pub fn mutable_state_of<T: PartialEq + 'static>(value: T) -> MutableState<T> {
     let id = with_rt(|rt| {
         let id = rt.states.len() as u32;
         rt.states.push(StateSlot {
@@ -705,8 +960,9 @@ impl<T: 'static> MutableState<T> {
         self.id.0
     }
 
+    /// 派生只读状态视图（Compose `MutableState<T>` → `State<T>`）。
     pub fn as_state(&self) -> State<T> {
-        *self
+        State::from_mutable(*self)
     }
 
     pub(crate) fn register_state_read(&self) {
@@ -824,7 +1080,7 @@ impl<T: Copy + 'static> MutableState<T> {
         })
     }
 
-    /// 读但不注册依赖（Compose `unreadValue`，绘制/事件读取用）。
+    /// 读但不注册依赖（Compose `unread_value`，绘制/事件读取用）。
     pub fn read_unregistered(&self) -> T {
         let key = self.key();
         crate::snapshot::read_or(key, || {
@@ -860,14 +1116,18 @@ impl<T: Clone + 'static> MutableState<T> {
 // ── 依赖注册与失效 ──────────────────────────────────────────────────────────
 
 fn register_read(key: u32) {
+    let group = current_restart_group();
     with_rt(|rt| {
+        // 组级读取额外记录：跳过函数体时据此重放依赖，状态失效据此标记组。
+        capture_read(rt, key);
         if let Some(&ctx) = rt.read_stack.last() {
             match ctx {
                 ReadCtx::Scope(sid) => {
-                    rt.readers
-                        .entry(key)
-                        .or_default()
-                        .insert(ReaderKey::Scope(sid));
+                    let reader = match group {
+                        Some(g) if g.scope == sid => ReaderKey::Group(g),
+                        _ => ReaderKey::Scope(sid),
+                    };
+                    rt.readers.entry(key).or_default().insert(reader);
                     rt.scope_reads.entry(sid.0).or_default().insert(key);
                 }
                 ReadCtx::Observer(oid) => {
@@ -886,7 +1146,11 @@ fn unsubscribe_scope(rt: &mut RuntimeData, sid: ScopeId) {
     if let Some(old) = rt.scope_reads.remove(&sid.0) {
         for k in old {
             if let Some(set) = rt.readers.get_mut(&k) {
-                set.remove(&ReaderKey::Scope(sid));
+                set.retain(|r| match r {
+                    ReaderKey::Scope(s) => *s != sid,
+                    ReaderKey::Group(g) => g.scope != sid,
+                    ReaderKey::Observer(_) => true,
+                });
                 if set.is_empty() {
                     rt.readers.remove(&k);
                 }
@@ -962,6 +1226,11 @@ fn process_invalidations() {
                 }
                 ReaderKey::Observer(oid) => {
                     run_observer(oid);
+                    any = true;
+                }
+                ReaderKey::Group(id) => {
+                    mark_restart_group_invalid(id);
+                    schedule_scope(id.scope);
                     any = true;
                 }
             }
@@ -1042,9 +1311,450 @@ pub fn schedule_scope(sid: ScopeId) {
 
 /// Composer 句柄 — 组合函数第一个参数。
 ///
-/// 状态在线程局部 Runtime（对齐 Compose 编译器隐式穿线 Composer 的模型）。
+/// 对齐 Compose `Composer`：携带本次调用的调用点身份、所属重组作用域与 changed 位掩码。
+/// `#[composable]` 生成的隐藏入口把它压入显式栈，嵌套调用经 `current_composer()` 读到父帧。
+#[derive(Clone, Copy, Debug)]
 pub struct Composer {
-    _priv: (),
+    scope: Option<ScopeId>,
+    site: u64,
+    changed: Changed,
+}
+
+impl Composer {
+    /// 本次 composable 调用的 changed 位掩码。
+    pub fn changed(&self) -> Changed {
+        self.changed
+    }
+
+    /// 发起本次调用时所在的重组作用域。
+    pub fn scope(&self) -> Option<ScopeId> {
+        self.scope
+    }
+
+    /// 调用点身份（宏在展开点生成）。
+    pub fn call_site(&self) -> u64 {
+        self.site
+    }
+}
+
+struct ArgSnapshot {
+    value: Box<dyn Any>,
+}
+
+/// 可比较参数类型的类型擦除操作：clone 进 Any + 相等判断。
+struct ArgTypeInfo {
+    clone: fn(&dyn Any) -> Box<dyn Any>,
+    eq: fn(&dyn Any, &dyn Any) -> bool,
+}
+
+fn register_comparable<T: Clone + PartialEq + 'static>(map: &mut HashMap<TypeId, ArgTypeInfo>) {
+    map.insert(
+        TypeId::of::<T>(),
+        ArgTypeInfo {
+            clone: |a| Box::new(a.downcast_ref::<T>().expect("arg type").clone()),
+            eq: |a, b| {
+                a.downcast_ref::<T>()
+                    .zip(b.downcast_ref::<T>())
+                    .is_some_and(|(a, b)| a == b)
+            },
+        },
+    );
+}
+
+fn build_comparable_types() -> HashMap<TypeId, ArgTypeInfo> {
+    let mut map = HashMap::new();
+    register_comparable::<bool>(&mut map);
+    register_comparable::<char>(&mut map);
+    register_comparable::<i8>(&mut map);
+    register_comparable::<i16>(&mut map);
+    register_comparable::<i32>(&mut map);
+    register_comparable::<i64>(&mut map);
+    register_comparable::<isize>(&mut map);
+    register_comparable::<u8>(&mut map);
+    register_comparable::<u16>(&mut map);
+    register_comparable::<u32>(&mut map);
+    register_comparable::<u64>(&mut map);
+    register_comparable::<usize>(&mut map);
+    register_comparable::<f32>(&mut map);
+    register_comparable::<f64>(&mut map);
+    register_comparable::<String>(&mut map);
+    register_comparable::<&'static str>(&mut map);
+    register_comparable::<crate::foundation::Color>(&mut map);
+    register_comparable::<crate::foundation::Dp>(&mut map);
+    register_comparable::<crate::foundation::Size>(&mut map);
+    register_comparable::<crate::foundation::Offset>(&mut map);
+    register_comparable::<crate::foundation::Rect>(&mut map);
+    register_comparable::<MutableState<i32>>(&mut map);
+    register_comparable::<MutableState<usize>>(&mut map);
+    register_comparable::<MutableState<bool>>(&mut map);
+    register_comparable::<MutableState<String>>(&mut map);
+    register_comparable::<MutableState<&'static str>>(&mut map);
+    map
+}
+
+/// 调用点参数变化跟踪：可比较类型按值比较并缓存快照，其余保守认为变化。
+///
+/// 用 `TypeId` 注册表而非 trait 特化：稳定 Rust 下 autoref 特化对
+/// `Box<dyn Fn()>` / `ColorScheme` 等不可比较类型无法可靠回退。
+#[doc(hidden)]
+pub fn compose_changed_bit<T: 'static>(arg: &T, site: u64, index: usize) -> bool {
+    let any = arg as &dyn Any;
+    let type_id = any.type_id();
+    with_rt(|rt| {
+        let Some(info) = rt.compose_arg_types.get(&type_id) else {
+            return true;
+        };
+        let key = (site, index);
+        match rt.compose_arg_snapshots.get(&key) {
+            Some(snap) if (info.eq)(any, &*snap.value) => false,
+            _ => {
+                let cloned = (info.clone)(any);
+                rt.compose_arg_snapshots.insert(key, ArgSnapshot { value: cloned });
+                true
+            }
+        }
+    })
+}
+
+/// 由宏在展开点把 `file!/line!/column!` 折叠为稳定的调用点身份。
+#[doc(hidden)]
+pub fn call_site_hash(site: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    site.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 当前 Composer 句柄：优先取显式注入的调用帧，否则从当前重组作用域构造。
+pub fn current_composer() -> Composer {
+    // draw 闭包可能在 with_rt 借用内调用 composable；此时安全降级为空上下文。
+    RUNTIME.with(|rt| match rt.try_borrow() {
+        Ok(rt) => match rt.composer_stack.last().copied() {
+            Some(c) => c,
+            None => Composer {
+                scope: rt.current_scope_id(),
+                site: 0,
+                changed: Changed::UNKNOWN,
+            },
+        },
+        Err(_) => Composer {
+            scope: None,
+            site: 0,
+            changed: Changed::UNKNOWN,
+        },
+    })
+}
+
+/// 为一次 composable 调用构造 Composer（宏在调用点传入 key 与 changed）。
+#[doc(hidden)]
+pub fn composer_for_call(site: u64, changed: Changed) -> Composer {
+    RUNTIME.with(|rt| match rt.try_borrow() {
+        Ok(rt) => Composer {
+            scope: rt.current_scope_id(),
+            site,
+            changed,
+        },
+        Err(_) => Composer {
+            scope: None,
+            site,
+            changed,
+        },
+    })
+}
+
+/// `enter_composer` 的 RAII Guard：作用域结束/panic 均弹栈。
+pub struct ComposerGuard {
+    /// RUNTIME 已被借（如 draw 闭包内）时压栈失败，Drop 不再弹栈。
+    pushed: bool,
+}
+
+impl Drop for ComposerGuard {
+    fn drop(&mut self) {
+        if !self.pushed {
+            return;
+        }
+        RUNTIME.with(|rt| {
+            if let Ok(mut rt) = rt.try_borrow_mut() {
+                rt.composer_stack.pop();
+            }
+        });
+    }
+}
+
+/// 压入 Composer 帧，返回 Guard（供宏生成代码在 `__compose_call` 内使用）。
+#[doc(hidden)]
+pub fn enter_composer(composer: Composer) -> ComposerGuard {
+    // draw 闭包在 with_rt 借用内调用 composable 时无法压栈；安全降级为不压栈。
+    let pushed = RUNTIME.with(|rt| match rt.try_borrow_mut() {
+        Ok(mut rt) => {
+            rt.composer_stack.push(composer);
+            true
+        }
+        Err(_) => false,
+    });
+    ComposerGuard { pushed }
+}
+
+/// 在给定 Composer 上下文中执行组合逻辑（RAII 平衡）。
+pub fn with_composer<R>(composer: Composer, f: impl FnOnce() -> R) -> R {
+    let _guard = enter_composer(composer);
+    f()
+}
+
+/// 当前 composable 调用的 changed 位掩码。
+pub fn current_changed() -> Changed {
+    current_composer().changed
+}
+
+// ═══════════════ Restart Group（changed 位真正跳过重组） ═══════════════
+//
+// 对齐 Compose `start_restart_group/end_restart_group`：每个 composable 调用点一个组。
+// changed==0 且组内无状态失效时跳过函数体——节点从上次捕获回放（run_scope 已 clear
+// 父子树），remember 槽位重新 touch，状态依赖重新注册。状态失效按组粒度记录，
+// 因此只有真正读到该状态的组会在下次重组重跑。
+
+/// 重启组身份：调用点 key + 所属重组作用域。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct RestartGroupId {
+    pub(crate) scope: ScopeId,
+    pub(crate) key: u64,
+}
+
+#[derive(Default)]
+struct GroupCapture {
+    nodes: Vec<NodeRef>,
+    slots: Vec<usize>,
+    reads: Vec<u32>,
+}
+
+struct RestartGroupState {
+    nodes: Vec<NodeRef>,
+    slots: Vec<usize>,
+    reads: Vec<u32>,
+    invalid: bool,
+}
+
+/// 暂停组捕获的 Guard：`emit_scope` 在子作用域内组合时用。
+pub(crate) struct CapturePauseGuard;
+
+impl Drop for CapturePauseGuard {
+    fn drop(&mut self) {
+        with_rt(|rt| rt.capture_pause_depth = rt.capture_pause_depth.saturating_sub(1));
+    }
+}
+
+pub(crate) fn pause_group_capture() -> CapturePauseGuard {
+    with_rt(|rt| rt.capture_pause_depth += 1);
+    CapturePauseGuard
+}
+
+pub(crate) fn capture_node_for_restart_group(rt: &mut RuntimeData, node: NodeRef) {
+    if rt.capture_pause_depth > 0 {
+        return;
+    }
+    for cap in rt.group_captures.iter_mut() {
+        cap.nodes.push(node.clone());
+    }
+}
+
+fn capture_slot(cursor: usize) {
+    with_rt(|rt| {
+        if rt.capture_pause_depth > 0 {
+            return;
+        }
+        for cap in rt.group_captures.iter_mut() {
+            cap.slots.push(cursor);
+        }
+    });
+}
+
+fn capture_read(rt: &mut RuntimeData, key: u32) {
+    if rt.capture_pause_depth > 0 {
+        return;
+    }
+    for cap in rt.group_captures.iter_mut() {
+        cap.reads.push(key);
+    }
+}
+
+/// 当前 restart group（供 register_read 注册组级读者）。
+fn current_restart_group() -> Option<RestartGroupId> {
+    with_rt(|rt| rt.restart_group_stack.last().copied())
+}
+
+/// 重启组 Guard：Drop 时退出 composer group 并保存本次捕获（或恢复上层捕获）。
+pub struct RestartGroupGuard {
+    id: Option<RestartGroupId>,
+    execute: bool,
+    captured: bool,
+}
+
+/// 进入重启组。宏在 `__compose_call` 开头调用；`site == 0`（普通直接调用）不启用跳过。
+pub fn start_restart_group(site: u64, changed: Changed) -> RestartGroupGuard {
+    // 组合外调用 / draw 闭包内降级场景不启用 restart group。
+    let Some(scope) = current_composer().scope else {
+        return RestartGroupGuard {
+            id: None,
+            execute: true,
+            captured: false,
+        };
+    };
+    let id = RestartGroupId { scope, key: site };
+
+    if site != 0 {
+        with_rt(|rt| {
+            if let Some(s) = rt.scopes.get_mut(scope.0 as usize).and_then(|s| s.as_mut()) {
+                enter_composer_group(s, Some(site));
+            }
+            rt.restart_group_stack.push(id);
+        });
+    }
+
+    let (execute, replay) = if site == 0 {
+        (true, None)
+    } else {
+        with_rt(|rt| match rt.restart_groups.get_mut(&id) {
+            Some(st) if changed == Changed::NONE && !st.invalid => {
+                let replay = GroupCapture {
+                    nodes: st.nodes.clone(),
+                    slots: st.slots.clone(),
+                    reads: st.reads.clone(),
+                };
+                st.invalid = false;
+                (false, Some(replay))
+            }
+            Some(st) => {
+                st.invalid = false;
+                (true, None)
+            }
+            None => (true, None),
+        })
+    };
+
+    // 捕获栈只在执行时进入；回放不算新捕获。
+    let captured = with_rt(|rt| execute && site != 0 && rt.capture_pause_depth == 0);
+    if captured {
+        with_rt(|rt| rt.group_captures.push(GroupCapture::default()));
+    }
+
+    if let Some(replay) = replay {
+        replay_group(&id, replay);
+    }
+
+    RestartGroupGuard {
+        id: if site != 0 { Some(id) } else { None },
+        execute,
+        captured,
+    }
+}
+
+fn replay_group(id: &RestartGroupId, replay: GroupCapture) {
+    // 1. 回放节点：run_scope 已 clear 父子树，按调用顺序重挂保持顺序。
+    let parent = with_rt(|rt| rt.current_node_ref());
+    if let Some(parent) = parent {
+        // 追加到当前已有节点之后：前面的组可能已执行并挂入新节点。
+        let start = with_rt(|rt| rt.node(&parent).borrow().children.len());
+        with_rt(|rt| {
+            crate::applier::apply(|ap, rt| {
+                for (i, node) in replay.nodes.iter().enumerate() {
+                    ap.insert_bottom_up(rt, parent.clone(), start + i, node.clone());
+                }
+            }, rt);
+        });
+    }
+    // 2. touch remember 槽位，避免 finish_composer_pass 把它们当陈旧槽清除。
+    with_rt(|rt| {
+        if let Some(s) = rt.scopes.get_mut(id.scope.0 as usize).and_then(|s| s.as_mut()) {
+            for cursor in replay.slots {
+                s.composer.touched_slots.insert(cursor);
+            }
+        }
+    });
+    // 3. 重放状态依赖：跳过时仍需订阅，状态变化才会让本组下次重跑。
+    with_rt(|rt| {
+        for key in replay.reads {
+            rt.readers
+                .entry(key)
+                .or_default()
+                .insert(ReaderKey::Group(*id));
+            rt.scope_reads.entry(id.scope.0).or_default().insert(key);
+        }
+    });
+}
+
+impl Drop for RestartGroupGuard {
+    fn drop(&mut self) {
+        let Some(id) = self.id else { return };
+        with_rt(|rt| {
+            let capture = if self.captured {
+                rt.group_captures.pop()
+            } else {
+                None
+            };
+            if self.execute {
+                if let Some(capture) = capture {
+                    rt.restart_groups.insert(
+                        id,
+                        RestartGroupState {
+                            nodes: capture.nodes,
+                            slots: capture.slots,
+                            reads: capture.reads,
+                            invalid: false,
+                        },
+                    );
+                }
+            }
+            rt.restart_group_stack.pop();
+            if let Some(s) = rt.scopes.get_mut(id.scope.0 as usize).and_then(|s| s.as_mut()) {
+                s.composer.groups.pop();
+            }
+        });
+    }
+}
+
+/// 宏生成代码用：本组本次是否应执行函数体。
+pub fn restart_group_should_execute(guard: &RestartGroupGuard) -> bool {
+    guard.execute
+}
+
+/// 状态失效时标记对应组（借用外调用，避免嵌套 RuntimeData 借）。
+pub(crate) fn mark_restart_group_invalid(id: RestartGroupId) {
+    with_rt(|rt| {
+        if let Some(st) = rt.restart_groups.get_mut(&id) {
+            st.invalid = true;
+        }
+    });
+}
+
+/// Jetpack Compose `changed` 位掩码：第 i 位表示第 i 个参数可能变化。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changed(pub u32);
+
+impl Changed {
+    /// 确定未变化。
+    pub const NONE: Self = Changed(0);
+    /// 未计算位掩码，保守认为所有参数都可能变化。
+    pub const UNKNOWN: Self = Changed(u32::MAX);
+
+    /// 无调用点上下文时的保守构造。
+    pub fn of<T>(_args: T) -> Self {
+        Self::UNKNOWN
+    }
+
+    /// 由位掩码构造（宏在调用点按参数比较生成）。
+    pub fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// 原始位掩码。
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// 是否至少有一个参数可能变化。
+    pub fn is_changed(self) -> bool {
+        self.0 != 0
+    }
 }
 
 /// 分配新作用域（无 c 版本，供 `emit_scope_impl` 在 root 路径使用）。
@@ -1096,7 +1806,7 @@ pub fn subcompose_scope(parent: ScopeId, key: u64, content: impl Fn() + 'static)
 }
 
 fn emit_subcompose_scope(key: u64, content: impl Fn() + 'static) -> ScopeId {
-    emit_scope_impl(None, None, Some(key), true, content)
+    emit_scope_impl(Vec::new(), None, Some(key), true, content)
 }
 
 /// 发射重组作用域：内容作为 `content` 运行，其发射的 widget 挂到当前父节点。
@@ -1104,17 +1814,17 @@ fn emit_subcompose_scope(key: u64, content: impl Fn() + 'static) -> ScopeId {
 /// 子作用域按父作用域内位置复用（槽位语义），父重组时立即重跑。
 /// 父作用域从线程局部 `scope_stack` 读取（不再需要显式传入 `c`）。
 pub fn emit_scope(content: impl Fn() + 'static) -> ScopeId {
-    emit_scope_impl(None, None, None, false, content)
+    emit_scope_impl(Vec::new(), None, None, false, content)
 }
 
 /// 按 key 发射子作用域：同一父作用域同一位置，key 相同则复用、key 变化则整体重建。
 ///
 /// 用于「同一位置渲染不同分支/页面」时隔离状态：普通 `emit_scope` 只按位置复用，
-/// 分支 A 的 `remember { mutableStateOf(3) }` 会被分支 B 的 `remember { mutableStateOf(0) }`
+/// 分支 A 的 `remember { mutable_state_of(3) }` 会被分支 B 的 `remember { mutable_state_of(0) }`
 /// 原样继承（两者都是 `MutableState<usize>`，downcast 成功），使 B 读到越界值而 panic。
 /// 键控后 key 变化即清空该作用域的 remember 槽与后代，等价于 Compose `key(idx) { ... }`。
 pub fn emit_keyed_scope(key: u64, content: impl Fn() + 'static) -> ScopeId {
-    emit_scope_impl(None, None, Some(key), false, content)
+    emit_scope_impl(Vec::new(), None, Some(key), false, content)
 }
 
 /// 内容发射到指定容器节点（widget 容器实现用：Column/Row/box 的 content 作用域）。
@@ -1122,7 +1832,7 @@ pub(crate) fn emit_scope_into(
     node: crate::layout::NodeRef,
     content: impl Fn() + 'static,
 ) -> ScopeId {
-    emit_scope_impl(None, Some(node), None, false, content)
+    emit_scope_impl(Vec::new(), Some(node), None, false, content)
 }
 
 /// 创建独立子组合作用域（不进入父作用域的 `child_scopes` 位置槽）。
@@ -1137,7 +1847,7 @@ pub fn create_detached_scope(
     content: impl Fn() + 'static,
 ) -> ScopeId {
     let sid = alloc_scope();
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         rt.frames.push(CompositionFrame::Node { node: parent_node });
     });
     let node_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1150,14 +1860,14 @@ pub fn create_detached_scope(
             crate::layout::Modifier::hit_area(-1.0, -1.0, 0.0, 0.0),
         )
     }));
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         rt.frames.pop();
     });
     let node = match node_result {
         Ok(node) => node,
         Err(payload) => std::panic::resume_unwind(payload),
     };
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         let s = rt.scopes[sid.0 as usize].as_mut().unwrap();
         s.node = Some(node.clone());
         s.group_path = Some(vec![GroupKey::Explicit(key)]);
@@ -1175,7 +1885,7 @@ pub fn run_detached_scope(sid: ScopeId) {
 
 /// 更新独立子组合内容并调度重组；节点身份与 remember 槽保持不变。
 pub fn update_detached_scope_content(sid: ScopeId, content: impl Fn() + 'static) {
-    let scheduled = crate::runtime::with_rt_pub(|rt| {
+    let scheduled = crate::runtime::with_rt(|rt| {
         let Some(Some(s)) = rt.scopes.get_mut(sid.0 as usize) else {
             return false;
         };
@@ -1192,7 +1902,7 @@ pub fn update_detached_scope_content(sid: ScopeId, content: impl Fn() + 'static)
 
 /// 独立子组合的锚节点（浮层定位 / 测试用）。
 pub fn detached_scope_node(sid: ScopeId) -> Option<crate::layout::NodeRef> {
-    crate::runtime::with_rt_pub(|rt| {
+    crate::runtime::with_rt(|rt| {
         rt.scopes
             .get(sid.0 as usize)
             .and_then(|s| s.as_ref())
@@ -1337,12 +2047,14 @@ fn finish_composer_pass(scope: &mut ScopeData) -> (Vec<ScopeId>, Vec<Box<dyn FnM
 }
 
 fn emit_scope_impl(
-    seed_locals: Option<(TypeId, Box<dyn Any>)>,
+    seed_locals: Vec<(TypeId, Box<dyn Any>)>,
     node_override: Option<crate::layout::NodeRef>,
     key: Option<u64>,
     reuse_when_touched: bool,
     content: impl Fn() + 'static,
 ) -> ScopeId {
+    // 子作用域内的节点归子作用域自身管理；暂停父 restart group 的捕获。
+    let _capture_pause = pause_group_capture();
     let parent = with_rt(|rt| rt.current_scope_id());
 
     let scope: ScopeId = match parent {
@@ -1421,13 +2133,12 @@ fn emit_scope_impl(
         }
     };
 
-    if let Some((tid, v)) = seed_locals {
+    if !seed_locals.is_empty() {
         with_rt(|rt| {
-            rt.scopes[scope.0 as usize]
-                .as_mut()
-                .unwrap()
-                .locals
-                .insert(tid, v);
+            let locals = &mut rt.scopes[scope.0 as usize].as_mut().unwrap().locals;
+            for (tid, v) in seed_locals {
+                locals.insert(tid, v);
+            }
         });
     }
 
@@ -1622,7 +2333,7 @@ pub(crate) fn dispose_scope_rt(rt: &mut RuntimeData, sid: ScopeId) {
     let children = std::mem::take(&mut s.child_scopes);
     let effect_cleanups = take_effect_cleanups(s, false);
     // 作用域独占的节点子树随之回收（父作用域重跑时通常已摘除并回收，`alive` 兜底防重）；
-    // 挂在本作用域节点上的帧驱动一并注销 —— 对齐 Compose「组合取消即取消 withFrameNanos」。
+    // 挂在本作用域节点上的帧驱动一并注销 —— 对齐 Compose「组合取消即取消 with_frame_nanos」。
     if let Some(n) = s.node.take() {
         if let Some(p) = rt.node(n.id()).parent_ref() {
             // 对齐 Compose Applier.remove：从父节点摘除（默认实现等价原 retain）。
@@ -1634,6 +2345,11 @@ pub(crate) fn dispose_scope_rt(rt: &mut RuntimeData, sid: ScopeId) {
         rt.node_gc_pending = true;
     }
     rt.frame_drivers.retain(|_, d| d.owner != Some(sid));
+    for slot in rt.semantic_actions.iter_mut() {
+        if slot.as_ref().is_some_and(|s| s.owner == Some(sid)) {
+            *slot = None;
+        }
+    }
     for (index, slot) in rt.observers.iter_mut().enumerate() {
         if slot
             .as_ref()
@@ -1643,7 +2359,7 @@ pub(crate) fn dispose_scope_rt(rt: &mut RuntimeData, sid: ScopeId) {
             rt.observer_reads.remove(&(index as u64));
         }
     }
-    // 对齐 Compose：LaunchedEffect / rememberCoroutineScope 的协程随组合销毁取消。
+    // 对齐 Compose：LaunchedEffect / remember_coroutine_scope 的协程随组合销毁取消。
     for t in rt.tasks.iter_mut().flatten() {
         if t.owner == Some(sid) {
             t.cancelled = true;
@@ -1656,6 +2372,8 @@ pub(crate) fn dispose_scope_rt(rt: &mut RuntimeData, sid: ScopeId) {
     rt.post_recompose.retain(|(owner, _)| *owner != sid);
     unsubscribe_scope(rt, sid);
     rt.scopes[sid.0 as usize] = None;
+    // ScopeId 是 arena 索引，销毁后会被后续组合复用：清掉该作用域的 restart group 状态。
+    rt.restart_groups.retain(|id, _| id.scope != sid);
     rt.disposal_queue.extend(effect_cleanups);
     for ch in children {
         dispose_scope_rt(rt, ch);
@@ -1674,7 +2392,7 @@ pub(crate) fn dispose_scope_pub(sid: ScopeId) {
 pub fn remember<T: Clone + 'static>(init: impl FnOnce() -> T) -> T {
     let sid = current_scope_id().expect("remember called outside composition scope");
     let cursor = alloc_slot(sid);
-    // 短借查槽；init 在借用外执行（init 可能再入 runtime，如 mutableStateOf）
+    // 短借查槽；init 在借用外执行（init 可能再入 runtime，如 mutable_state_of）
     let existing: Option<T> = with_rt(|rt| {
         let s = rt.scopes[sid.0 as usize].as_ref().unwrap();
         s.slots
@@ -1730,9 +2448,48 @@ pub fn keyed_remember<T: Clone + 'static>(key: u64, init: impl FnOnce() -> T) ->
     }
 }
 
+/// `remember(key1, key2, ...) { init }` — 多键记忆（Rust 无可变参数，传切片）。
+///
+/// 任一 key 变化即重新初始化；key 序列本身也参与槽位身份，长度变化同样视为失效。
+pub fn remember_with_keys<T: Clone + 'static>(keys: &[u64], init: impl FnOnce() -> T) -> T {
+    let sid = current_scope_id().expect("remember_with_keys outside scope");
+    let cursor = alloc_slot(sid);
+    let keys: Vec<u64> = keys.to_vec();
+    enum Slot<T> {
+        Hit(T),
+        Miss,
+        KeyChange,
+    }
+    let probe: Slot<T> = with_rt(|rt| {
+        let s = rt.scopes[sid.0 as usize].as_ref().unwrap();
+        match s.slots.get_data(cursor) {
+            Some(b) => {
+                if let Some((k, v)) = b.downcast_ref::<(Vec<u64>, T)>() {
+                    if k == &keys {
+                        return Slot::Hit(v.clone());
+                    }
+                }
+                Slot::KeyChange
+            }
+            None => Slot::Miss,
+        }
+    });
+    match probe {
+        Slot::Hit(v) => v,
+        Slot::Miss | Slot::KeyChange => {
+            let v = init();
+            with_rt(|rt| {
+                let s = rt.scopes[sid.0 as usize].as_mut().unwrap();
+                s.slots.set_data(cursor, Box::new((keys, v.clone())));
+            });
+            v
+        }
+    }
+}
+
 /// 分配当前 Composer 路径对应的 data 槽；路径而非本轮下标决定 remember 身份。
 fn alloc_slot(sid: ScopeId) -> usize {
-    with_rt(|rt| {
+    let cursor = with_rt(|rt| {
         let s = rt.scopes[sid.0 as usize].as_mut().unwrap();
         let ordinal = s
             .composer
@@ -1755,7 +2512,9 @@ fn alloc_slot(sid: ScopeId) -> usize {
             s.composer.touched_slots.insert(cursor);
             cursor
         }
-    })
+    });
+    capture_slot(cursor);
+    cursor
 }
 
 // ══════════════════════════════ Recomposer ══════════════════════════════
@@ -2010,7 +2769,7 @@ pub fn frame_driver_count() -> usize {
     with_rt(|rt| rt.frame_drivers.len())
 }
 
-/// 单调帧时钟（纳秒）— Compose `MonotonicFrameClock` 的 `withFrameNanos` 时间戳。
+/// 单调帧时钟（纳秒）— Compose `MonotonicFrameClock` 的 `with_frame_nanos` 时间戳。
 pub fn frame_time_nanos() -> f64 {
     with_rt(|rt| rt.frame_time_nanos)
 }
@@ -2076,6 +2835,22 @@ pub async fn delay_frames(n: u64) {
 /// 协程作用域标记 — 对齐 `CoroutineScope` 的 effect block 接收者。
 #[derive(Clone, Copy, Debug)]
 pub struct CoroutineScope;
+
+impl CoroutineScope {
+    /// 在作用域内启动协程（对齐 `CoroutineScope.launch`）。
+    pub fn launch(self, future: impl std::future::Future<Output = ()> + 'static) -> TaskId {
+        spawn_task(future)
+    }
+}
+
+/// `remember_coroutine_scope()` — 返回绑定到当前组合作用域的协程作用域句柄。
+///
+/// 对齐 Compose：`remember { CoroutineScope(current_scope) }`；作用域销毁时任务自动取消。
+pub fn remember_coroutine_scope() -> CoroutineScope {
+    // 作用域身份由当前 Composer 承载，句柄本身零大小；任务取消由 spawn_task 的 owner 绑定。
+    let _ = current_scope_id();
+    CoroutineScope
+}
 
 /// 生成协程任务，返回句柄（可取消）。
 pub fn spawn_task(future: impl std::future::Future<Output = ()> + 'static) -> TaskId {
@@ -2204,7 +2979,20 @@ fn main_waker() -> std::task::Waker {
 
 /// 组合内隐式环境 — Compose `CompositionLocal<T>`。
 pub struct CompositionLocal<T: 'static> {
-    _marker: std::marker::PhantomData<fn() -> T>,
+    /// 默认值工厂（`composition_local_of`）；`None` 表示必须显式 provide。
+    default_factory: Option<fn() -> T>,
+}
+
+/// `composition_local_of { default }` — 未 provide 时回退到默认值。
+pub const fn composition_local_of<T: 'static + Clone>(default: fn() -> T) -> CompositionLocal<T> {
+    CompositionLocal {
+        default_factory: Some(default),
+    }
+}
+
+/// `static_composition_local_of<T>()` — 必须显式 provide，否则 `current()` panic。
+pub const fn static_composition_local_of<T: 'static + Clone>() -> CompositionLocal<T> {
+    CompositionLocal::new()
 }
 
 impl<T: 'static> Default for CompositionLocal<T> {
@@ -2216,7 +3004,7 @@ impl<T: 'static> Default for CompositionLocal<T> {
 impl<T: 'static> CompositionLocal<T> {
     pub const fn new() -> Self {
         Self {
-            _marker: std::marker::PhantomData,
+            default_factory: None,
         }
     }
 }
@@ -2225,7 +3013,7 @@ impl<T: Clone + 'static> CompositionLocal<T> {
     /// 提供值并组合内容（Compose `LocalX provides value { .. }`）。
     pub fn provides(&self, value: T, content: impl Fn() + 'static) {
         emit_scope_impl(
-            Some((TypeId::of::<T>(), Box::new(value))),
+            vec![(TypeId::of::<T>(), Box::new(value))],
             None,
             None,
             false,
@@ -2238,7 +3026,7 @@ impl<T: Clone + 'static> CompositionLocal<T> {
     /// 控件容器（按钮、卡片…）用它把前景色下发给 `content`，而不必再套一层作用域。
     pub fn provides_in(&self, node: crate::layout::NodeRef, value: T, content: impl Fn() + 'static) {
         emit_scope_impl(
-            Some((TypeId::of::<T>(), Box::new(value))),
+            vec![(TypeId::of::<T>(), Box::new(value))],
             Some(node),
             None,
             false,
@@ -2249,6 +3037,7 @@ impl<T: Clone + 'static> CompositionLocal<T> {
     /// 读取当前值（Compose `LocalX.current`）。
     pub fn current(&self) -> T {
         self.try_current()
+            .or_else(|| self.default_factory.map(|f| f()))
             .unwrap_or_else(|| panic!("CompositionLocal not provided"))
     }
 
@@ -2266,6 +3055,67 @@ impl<T: Clone + 'static> CompositionLocal<T> {
             None
         })
     }
+}
+
+/// 从指定作用域直接读取 CompositionLocal（布局期不在组合栈上时使用）。
+pub(crate) fn scope_local<T: Clone + 'static>(sid: ScopeId) -> Option<T> {
+    with_rt(|rt| scope_local_in(rt, sid))
+}
+
+/// 自定义 measure policy 执行期间可直接用 lease 版（park_runtime 已把真实 rt 放回）。
+pub(crate) fn scope_local_leased<T: Clone + 'static>(sid: ScopeId) -> Option<T> {
+    with_rt_lease(|rt| scope_local_in(rt, sid))
+}
+
+fn scope_local_in<T: Clone + 'static>(rt: &RuntimeData, sid: ScopeId) -> Option<T> {
+    let tid = TypeId::of::<T>();
+    let mut current = Some(sid);
+    while let Some(id) = current {
+        let scope = rt.scopes.get(id.0 as usize)?.as_ref()?;
+        if let Some(value) = scope.locals.get(&tid) {
+            return value.downcast_ref::<T>().cloned();
+        }
+        current = scope.parent_scope;
+    }
+    None
+}
+
+/// `CompositionLocalProvider` 的 provide 条目集合（对齐 Kotlin 的可变参数条目）。
+///
+/// Rust 无可变参数，改用链式 builder：
+/// `CompositionLocalProvider(CompositionLocalEntries::new().provide(&LocalA, a).provide(&LocalB, b), || { .. })`。
+pub struct CompositionLocalEntries {
+    entries: Vec<(TypeId, Box<dyn Any>)>,
+}
+
+impl Default for CompositionLocalEntries {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CompositionLocalEntries {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    /// 对齐 `local provides value`。
+    pub fn provide<T: Clone + 'static>(mut self, local: &CompositionLocal<T>, value: T) -> Self {
+        let _ = local;
+        self.entries
+            .push((TypeId::of::<T>(), Box::new(value) as Box<dyn Any>));
+        self
+    }
+}
+
+/// `CompositionLocalProvider(entries) { content }` — 在一个作用域中提供多组 local。
+///
+/// 与逐个 `provides` 相比，多组值落在同一个作用域：更贴近 Compose 的组语义，
+/// 且所有值的生命周期/失效都由该作用域统一管理。
+pub fn CompositionLocalProvider(entries: CompositionLocalEntries, content: impl Fn() + 'static) {
+    emit_scope_impl(entries.entries, None, None, false, content);
 }
 
 // ══════════════════════════════ Effects ══════════════════════════════
@@ -2350,43 +3200,45 @@ fn evaluate_flow<T: 'static>(latest: MutableState<FlowCalculator<T>>) -> T {
     (guard.calc.as_mut().unwrap())()
 }
 
-/// `snapshotFlow { calc }` — 对齐 Compose `snapshotFlow`：把快照中读取的状态
+/// `snapshot_flow { calc }` — 对齐 Compose `snapshot_flow`：把快照中读取的状态
 /// 转换为「值变化才发射」的派生值。本工程无 Kotlin Flow，返回承载最新值的 `State<T>`，
-/// 读取它即可获得流的最新发射（eq 去重由 `derivedStateOf` 保证）。
-pub fn snapshotFlow<T: Clone + PartialEq + 'static>(calc: impl FnMut() -> T + 'static) -> State<T> {
+/// 读取它即可获得流的最新发射（eq 去重由 `derived_state_of` 保证）。
+pub fn snapshot_flow<T: Clone + PartialEq + 'static>(
+    calc: impl FnMut() -> T + 'static,
+) -> MutableState<T> {
     // 首次 init 消费新计算器；后续重组 init 不执行，改为原位更新同一 remembered 槽。
     let pending = RefCell::new(Some(calc));
     let latest = remember(|| {
-        mutableStateOf(FlowCalculator {
+        mutable_state_of(FlowCalculator {
             calc: Box::new(pending.borrow_mut().take().unwrap()),
         })
     });
     if let Some(calc) = pending.into_inner() {
         latest.peek_mut(|slot| slot.calc = Box::new(calc));
     }
-    remember(move || derivedStateOf(move || evaluate_flow(latest)))
+    remember(move || derived_state_of(move || evaluate_flow(latest)))
 }
 
-/// `producedState(initial) { producer }` — 对齐 Compose `produceState`：
+/// `produced_state(initial) { producer }` — 对齐 Compose `produce_state`：
 /// 在组合作用域内启动协程，协程向返回的 State 写入结果；key 变化时取消旧生产者。
-pub fn producedState<T, F>(
+pub fn produced_state<T, F>(
     initial: T,
     key: u64,
     producer: impl Fn(MutableState<T>) -> F + 'static,
-) -> State<T>
+) -> MutableState<T>
 where
     T: Clone + PartialEq + 'static,
     F: std::future::Future<Output = ()> + 'static,
 {
-    let state = remember(|| mutableStateOf(initial));
+    let state = remember(|| mutable_state_of(initial));
     launched_effect(key, move |_| producer(state));
     state
 }
 
-/// `rememberUpdatedState(value)` — 记住最新值但不建立依赖（对齐 Compose）。
+/// `remember_updated_state(value)` — 记住最新值但不建立依赖（对齐 Compose）。
 /// 常用于 LaunchedEffect 中读取最新 lambda/值而不重启协程。
-pub fn rememberUpdatedState<T: Clone + PartialEq + 'static>(value: T) -> MutableState<T> {
-    let state = remember(|| mutableStateOf(value.clone()));
+pub fn remember_updated_state<T: Clone + PartialEq + 'static>(value: T) -> MutableState<T> {
+    let state = remember(|| mutable_state_of(value.clone()));
     state.set(value);
     state
 }
@@ -2444,6 +3296,14 @@ where
             .slots
             .set_data(cursor, Box::new((key, task_id)));
     });
+}
+
+/// `LaunchedEffect(key) { block }` — Compose 风格入口，语义同 [`launched_effect`]。
+pub fn LaunchedEffect<F>(key: u64, block: impl FnOnce(CoroutineScope) -> F + 'static)
+where
+    F: std::future::Future<Output = ()> + 'static,
+{
+    launched_effect(key, block);
 }
 
 struct DisposableEffectSlot {
@@ -2549,6 +3409,15 @@ impl DisposableEffectGuard {
     }
 }
 
+/// `DisposableEffect(key) { guard -> .. }` — Compose 风格入口，语义同 [`disposable_effect`]。
+///
+/// Compose 的 effect 闭包直接返回 cleanup；这里通过守卫的 `on_dispose` 注册，
+/// 以便 cleanup 在 key 变化与作用域销毁时都能由运行时统一执行。
+pub fn DisposableEffect(key: u64, effect: impl FnOnce(&DisposableEffectGuard)) {
+    let guard = disposable_effect(key);
+    effect(&guard);
+}
+
 // ══════════════════════════════ Composition ══════════════════════════════
 
 /// 组合 — 内容函数 → 节点树的运行容器。
@@ -2570,7 +3439,23 @@ impl Composition {
                 composer: ComposerState::default(),
                 content: None,
                 parent_scope: None,
-                locals: HashMap::new(),
+                // 根作用域默认 provide Density（对齐 Compose Android 根注入 LocalDensity）。
+                locals: {
+                    let mut m = HashMap::new();
+                    m.insert(
+                        std::any::TypeId::of::<crate::foundation::Density>(),
+                        Box::new(crate::foundation::Density::default()) as Box<dyn std::any::Any>,
+                    );
+                    m.insert(
+                        std::any::TypeId::of::<crate::foundation::LayoutDirection>(),
+                        Box::new(crate::foundation::LayoutDirection::Ltr) as Box<dyn std::any::Any>,
+                    );
+                    m.insert(
+                        std::any::TypeId::of::<crate::foundation::WindowInsets>(),
+                        Box::new(crate::foundation::WindowInsets::none()) as Box<dyn std::any::Any>,
+                    );
+                    m
+                },
                 disposed: false,
             }));
             rt.node_mut(root_node.clone()).borrow_mut().owner_scope = Some(sid);
@@ -2586,7 +3471,18 @@ impl Composition {
         }
     }
 
-    /// `setContent { content }` — 首次组合。
+    /// 在首次组合前给根作用域注入 CompositionLocal 值（多窗口宿主注入 WindowInsets 用）。
+    pub fn provide_root_local<T: Clone + 'static>(&self, value: T) {
+        with_rt(|rt| {
+            rt.scopes[self.root_scope.0 as usize]
+                .as_mut()
+                .unwrap()
+                .locals
+                .insert(TypeId::of::<T>(), Box::new(value));
+        });
+    }
+
+    /// `set_content { content }` — 首次组合。
     pub fn set_content(&self, content: impl Fn() + 'static) {
         with_rt(|rt| {
             rt.scopes[self.root_scope.0 as usize]
@@ -2625,10 +3521,10 @@ impl Composition {
     }
 }
 
-/// derivedStateOf — 派生状态：任一来源变化时重算并失效下游读者。
-pub fn derivedStateOf<T: Clone + PartialEq + 'static>(
+/// derived_state_of — 派生状态：任一来源变化时重算并失效下游读者。
+pub fn derived_state_of<T: Clone + PartialEq + 'static>(
     mut calc: impl FnMut() -> T + 'static,
-) -> State<T> {
+) -> MutableState<T> {
     let owner = current_scope_id();
     let oid = with_rt(|rt| {
         let oid = rt.observers.len() as u64;
@@ -2639,7 +3535,7 @@ pub fn derivedStateOf<T: Clone + PartialEq + 'static>(
     with_rt(|rt| rt.read_stack.push(ReadCtx::Observer(oid)));
     let first = (&mut calc)();
     with_rt(|rt| rt.read_stack.pop());
-    let out = mutableStateOf(first);
+    let out = mutable_state_of(first);
     // 注册持久观察者（借用外运行，内部可再入 runtime）
     with_rt(|rt| {
         rt.observers[oid as usize] = Some(ObserverSlot {
@@ -2650,5 +3546,64 @@ pub fn derivedStateOf<T: Clone + PartialEq + 'static>(
             owner,
         });
     });
-    out.as_state()
+    out
+}
+
+/// `derived_state_from(source) { value -> .. }` — 从单个只读状态构造派生状态。
+///
+/// 是 [`derived_state_of`] 的便捷形式：源状态的读取由本函数完成并注册依赖，
+/// `calculate` 只负责纯变换，避免调用方手写捕获。
+pub fn derived_state_from<S, T, R>(
+    source: S,
+    calculate: impl Fn(T) -> R + 'static,
+) -> MutableState<R>
+where
+    S: StateRead<T> + 'static,
+    T: 'static,
+    R: Clone + PartialEq + 'static,
+{
+    derived_state_of(move || {
+        let value = source.read_state();
+        calculate(value)
+    })
+}
+
+// ══════════════════════════════ Snapshot 门面 ══════════════════════════════
+
+/// `Snapshot` — Compose `Snapshot` 全局门面，句柄即 snapshot.rs 的 `SnapshotId`。
+pub type Snapshot = crate::snapshot::SnapshotId;
+
+impl Snapshot {
+    /// `Snapshot {}` — 创建只读快照。
+    pub fn create() -> Self {
+        crate::snapshot::take_snapshot()
+    }
+    /// `MutableSnapshot()` — 创建可写快照。
+    pub fn create_mutable() -> Self {
+        crate::snapshot::mutable_snapshot()
+    }
+    /// 在快照中执行闭包（只读）。
+    pub fn run<R>(f: impl FnOnce() -> R) -> (Self, R) {
+        crate::snapshot::snapshot(f)
+    }
+    /// 在可写快照中执行闭包。
+    pub fn run_mutable<R>(f: impl FnOnce() -> R) -> (Self, R) {
+        crate::snapshot::with_mutable_snapshot(f)
+    }
+    /// 提交快照写入（Compose `MutableSnapshot.apply()`）。
+    /// 回调接收 `(StateId, 新值)`，由调用方决定如何写回运行时状态。
+    pub fn apply<F>(self, commit: F)
+    where
+        F: FnMut(u32, Box<dyn std::any::Any>),
+    {
+        crate::snapshot::apply_with(self, commit)
+    }
+    /// 丢弃快照（Compose `Snapshot.dispose()`）。
+    pub fn dispose(self) {
+        crate::snapshot::discard(self)
+    }
+    /// 进入快照上下文执行闭包。
+    pub fn enter<R>(self, f: impl FnOnce() -> R) -> R {
+        crate::snapshot::enter_snapshot(self, f)
+    }
 }

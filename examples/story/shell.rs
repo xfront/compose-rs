@@ -46,8 +46,8 @@ impl App for StoryApp {
     }
 
     fn content(&self) {
-        let dark = remember(|| mutableStateOf(self.dark));
-        let palette = remember(|| mutableStateOf(self.palette));
+        let dark = remember(|| mutable_state_of(self.dark));
+        let palette = remember(|| mutable_state_of(self.palette));
         MaterialTheme(scheme_for(palette.get(), dark.get()), move || {
             let colors = theme_colors();
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -79,9 +79,10 @@ pub(crate) fn initial_page() -> usize {
     }
 }
 
+#[composable]
 pub(crate) fn story_shell(dark: MutableState<bool>, palette: MutableState<usize>) {
-    let page = remember(|| mutableStateOf(initial_page()));
-    let open_menu = remember(|| mutableStateOf(CLOSED));
+    let page = remember(|| mutable_state_of(initial_page()));
+    let open_menu = remember(|| mutable_state_of(CLOSED));
     #[cfg(test)]
     {
         probe_state::OM.with(|c| c.set(open_menu.get()));
@@ -90,8 +91,8 @@ pub(crate) fn story_shell(dark: MutableState<bool>, palette: MutableState<usize>
     }
     let snack = RememberSnackbarHostState();
     SNACK_HOST.with(|c| c.set(Some(snack)));
-    let sidebar_collapsed = remember(|| mutableStateOf(Vec::<bool>::new()));
-    let sidebar_rail = remember(|| mutableStateOf(false));
+    let sidebar_collapsed = remember(|| mutable_state_of(Vec::<bool>::new()));
+    let sidebar_rail = remember(|| mutable_state_of(false));
     set_shell_rail(sidebar_rail);
 
     // ── VS2022 IDE 工作区：侧栏本身注册为可停靠面板 ──────────────────────
@@ -294,6 +295,7 @@ pub(crate) fn page_group(idx: usize) -> &'static str {
         .unwrap_or("")
 }
 
+#[composable]
 pub(crate) fn story_title_bar(dark: MutableState<bool>) {
     let colors = theme_colors();
     Row(
@@ -364,9 +366,10 @@ pub(crate) fn story_title_bar(dark: MutableState<bool>) {
         },
     );
 }
-
 /// 标题栏下的「外观」工具条：色板圆点、明暗分段控件、玻璃开关。
+#[composable]
 pub(crate) fn ribbon_bar(dark: MutableState<bool>, palette: MutableState<usize>) {
+
     let colors = theme_colors();
     let current = palette.get();
     let preset_name = THEME_PRESETS
@@ -450,6 +453,7 @@ pub(crate) fn ribbon_bar(dark: MutableState<bool>, palette: MutableState<usize>)
 }
 
 /// 明暗模式分段控件里的一格（选中 = primary_container 底）。
+#[composable]
 pub(crate) fn mode_segment(icon_name: IconName, selected: bool, on_click: impl FnMut() + 'static) {
     let colors = theme_colors();
     let m = if selected {
@@ -496,12 +500,14 @@ fn menu_items(idx: usize) -> Vec<String> {
     }
 }
 
+#[composable]
 pub(crate) fn menu_bar(
     open_menu: MutableState<i8>,
     dark: MutableState<bool>,
     page: MutableState<usize>,
     palette: MutableState<usize>,
 ) {
+
     let colors = theme_colors();
     let entries: Vec<MenuBarEntry> = MENUS
         .iter()
@@ -557,6 +563,7 @@ pub(crate) fn run_menu_action(
     }
 }
 
+#[composable]
 pub(crate) fn story_status_bar(page: MutableState<usize>, palette: MutableState<usize>, dark: MutableState<bool>) {
     let idx = page.get();
     let group = page_group(idx);

@@ -3,7 +3,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{create_root_node, draw_tree, DrawCmd, Modifier, TextStyle};
 use compose::material::{MaterialTheme, ColorScheme};
-use compose::runtime::{remember, mutableStateOf, Composer};
+use compose::runtime::{remember, mutable_state_of, Composer};
 use compose_material::{TabRow, Tabs, Text};
 
 fn text_values(cmds: &[DrawCmd]) -> Vec<String> {
@@ -22,7 +22,7 @@ fn tab_row_renders_titles_and_overflow_dropdown() {
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             let many: Vec<String> = (0..12).map(|i| format!("Tab {}", i + 1)).collect();
-            let tab = remember(|| mutableStateOf(0usize));
+            let tab = remember(|| mutable_state_of(0usize));
             TabRow(&many, tab, Modifier::new());
         });
     });
@@ -40,7 +40,7 @@ fn tabs_renders_selected_page() {
     comp.set_content(move || {
         MaterialTheme(ColorScheme::dark(), move || {
             let titles = vec!["A".into(), "B".into(), "C".into()];
-            let tab = remember(|| mutableStateOf(1usize));
+            let tab = remember(|| mutable_state_of(1usize));
             Tabs(&titles,
                 tab,
                 Modifier::new(),

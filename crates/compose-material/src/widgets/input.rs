@@ -17,7 +17,7 @@ use compose::layout::{
 use compose::material::{ColorScheme, IconName, glass_spec, icon, theme_colors};
 use compose::runtime::{
     MutableState, NavKey, ScopeId, add_frame_driver, current_node, disposable_effect,
-    mutableStateOf, remember, remove_frame_driver, state_id, with_rt_pub,
+    mutable_state_of, remember, remove_frame_driver, state_id, with_runtime,
 };
 
 use crate::tokens;
@@ -71,7 +71,7 @@ fn ensure_field_input(node: &NodeRef) -> Rc<RefCell<FieldInputState>> {
 }
 
 fn try_field_input_state() -> Option<Rc<RefCell<FieldInputState>>> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut fallback = None;
         for node in rt.all_nodes() {
             if let Some(state) = node.data(&FIELD_INPUT_STATE).map(|state| state.clone()) {
@@ -115,7 +115,7 @@ fn field_input_state_for(key: Option<u32>) -> Rc<RefCell<FieldInputState>> {
         }
     }
     if let Some(key) = key {
-        let found = with_rt_pub(|rt| {
+        let found = with_runtime(|rt| {
             rt.all_nodes().find_map(|node| {
                 node.data(&FIELD_INPUT_STATE)
                     .map(|state| state.clone())
@@ -146,6 +146,7 @@ pub fn set_field_accent_selection(value: MutableState<String>, on: bool) {
 }
 
 /// 是否存在获得焦点的 TextField（平台据此决定字符路由到输入框还是逐字搜索）。
+#[compose::composable]
 pub fn InputFocused() -> bool {
     field_input_state().borrow().focused.is_some()
 }
@@ -215,7 +216,7 @@ fn field_caret(value: MutableState<String>) -> Option<MutableState<usize>> {
 
 /// 注册（并记住）字段光标索引状态；组合期读取即建立依赖，点击改索引会自动重组。
 fn remember_caret(value: MutableState<String>) -> MutableState<usize> {
-    let caret = remember(|| mutableStateOf(0usize));
+    let caret = remember(|| mutable_state_of(0usize));
     field_input_state_for(Some(state_id(value)))
         .borrow_mut()
         .caret
@@ -234,7 +235,7 @@ fn field_sel(value: MutableState<String>) -> Option<MutableState<Option<usize>>>
 
 /// 注册（并记住）字段选区锚点；组合期读取即建立依赖，选区变化会自动重绘高亮。
 fn remember_sel(value: MutableState<String>) -> MutableState<Option<usize>> {
-    let sel = remember(|| mutableStateOf(None::<usize>));
+    let sel = remember(|| mutable_state_of(None::<usize>));
     field_input_state_for(Some(state_id(value)))
         .borrow_mut()
         .sel
@@ -290,7 +291,7 @@ fn field_select_all(value: MutableState<String>) {
 /// 按点击的横向偏移求字符索引：取距离最近的字符边界（点击文字中部即落到该处）。
 fn caret_index_at(text: &str, dx: f32) -> usize {
     let chars: Vec<char> = text.chars().collect();
-    // 与字段绘制同一排版（`bodyLarge`），否则点击定位的字符边界与画出来的字对不上。
+    // 与字段绘制同一排版（`body_large`），否则点击定位的字符边界与画出来的字对不上。
     let style = field_style(Color::BLACK);
     let mut prev = 0.0f32;
     for (i, _) in chars.iter().enumerate() {
@@ -329,6 +330,7 @@ fn word_range_at(text: &str, idx: usize) -> (usize, usize) {
 }
 
 /// 平台键盘字符输入 → 聚焦的 TextField（OTP 为定位写入）。
+#[compose::composable]
 pub fn InputChar(ch: char) {
     if rich_editor_focused() {
         rich_char(ch);
@@ -382,6 +384,7 @@ pub fn InputChar(ch: char) {
 }
 
 /// 平台退格（OTP 删除选中位；光标在末尾时删除前一位）。
+#[compose::composable]
 pub fn InputBackspace() {
     if rich_editor_focused() {
         rte_backspace();
@@ -443,6 +446,7 @@ pub fn InputBackspace() {
 }
 
 /// 平台导航键 → 聚焦的 OTP 左右移动光标（其余键忽略，不影响列表等 scope 导航）。
+#[compose::composable]
 pub fn InputKey(key: NavKey) {
     // Quill 富文本编辑器：完整方向键 / 选区 / Home/End/Delete
     if rich_editor_focused() {
@@ -508,6 +512,7 @@ pub fn InputKey(key: NavKey) {
 }
 
 /// 平台 IME 提交文本 → 聚焦 TextField（整段写入，并清除候选 preedit）。
+#[compose::composable]
 pub fn InputCommit(s: &str) {
     if rich_editor_focused() {
         rich_commit(s);
@@ -546,6 +551,7 @@ pub fn InputCommit(s: &str) {
 }
 
 /// 平台 IME 候选（preedit）预览 → 仅显示，不落定。
+#[compose::composable]
 pub fn InputPreedit(s: &str) {
     field_input_state().borrow_mut().preedit = s.to_string();
 }
@@ -572,7 +578,7 @@ fn bind_text_value(id: NodeRef, value: MutableState<String>, pad_l: f32) {
     let id_cap2 = id.clone();
     let press_id = id.clone();
     let press_value = value;
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().text_value = Some(value);
         // 按下即固定选区锚点并开启拖拽：拖动时只移动光标，锚点不动即形成局部选区。
         // 抬起且位移在 tap slop 内仍会走 on_click，那里会清掉这个零宽选区。
@@ -669,7 +675,7 @@ fn wall_clock_ms() -> u64 {
 
 /// 聚焦期间按闪烁相位**只在翻转时**失效节点，并定点唤醒下一帧。
 ///
-/// 对齐 Compose 光标闪烁（`withFrameNanos` 只在动画帧被调度）：聚焦不等于持续 60fps
+/// 对齐 Compose 光标闪烁（`with_frame_nanos` 只在动画帧被调度）：聚焦不等于持续 60fps
 /// 重绘。旧实现每帧都 `request_anim_frames()` + 失效，输入框一聚焦就让整个应用回到
 /// 满帧率——本项目「静止即停驱」的性能不变式在聚焦路径上被绕开了。
 ///
@@ -715,7 +721,7 @@ pub(crate) fn blink_caret_while(id: NodeRef, active: impl Fn() -> bool + 'static
     disposable_effect(0).on_dispose(move || remove_frame_driver(drv));
 }
 
-/// 输入框内容排版（M3 = `bodyLarge` 16/24）。
+/// 输入框内容排版（M3 = `body_large` 16/24）。
 fn field_style(color: Color) -> TextStyle {
     tokens::body_large(color)
 }
@@ -832,6 +838,7 @@ fn draw_field(
 const FIELD_PAD_L: f32 = tokens::FIELD_PAD_H;
 
 /// 无外观输入框（SearchBar / ComboBox / TokenInput 内部复用）。
+#[compose::composable]
 pub fn BareTextField(value: MutableState<String>, placeholder: &str, modifier: Modifier) {
     let colors = theme_colors();
     let shown = value.read_clone();
@@ -844,7 +851,7 @@ pub fn BareTextField(value: MutableState<String>, placeholder: &str, modifier: M
     let caret_idx = caret.get();
     let sel_rng = sel_range_now(value, caret_idx);
     caret_blink_driver(value, id.clone());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             draw_field(
                 b,
@@ -868,6 +875,7 @@ pub fn BareTextField(value: MutableState<String>, placeholder: &str, modifier: M
 /// `TextField(value, placeholder)` — Compose `TextField`（M3 filled：`surface_variant`
 /// 底 + 4dp 圆角 + 底部指示条，聚焦 2dp `primary`）。
 /// 第二个参数是 **label**：有内容时上浮到顶行，空且未聚焦时充当占位文本。
+#[compose::composable]
 pub fn TextField(value: MutableState<String>, placeholder: &str, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -895,7 +903,7 @@ pub fn TextField(value: MutableState<String>, placeholder: &str, modifier: Modif
     let sel_rng = sel_range_now(value, caret_idx);
     let ph = placeholder.to_string();
     caret_blink_driver(value, id.clone());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rect(x, y + h - ind_w, w, ind_w, ind_c);
             draw_field(
@@ -931,6 +939,7 @@ fn field_indicator(
 
 /// `OutlinedTextField(value, label)` — Compose `OutlinedTextField`（1dp 全边框，聚焦
 /// 2dp `primary`；标签在聚焦或有内容时上浮到顶行，与正文同步滑到位）。
+#[compose::composable]
 pub fn OutlinedTextField(value: MutableState<String>, label: &str, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -977,7 +986,7 @@ pub fn OutlinedTextField(value: MutableState<String>, label: &str, modifier: Mod
     let caret_idx = remember_caret(value).get();
     let sel_rng = sel_range_now(value, caret_idx);
     caret_blink_driver(value, id.clone());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {
             draw_field(
                 b,
@@ -1000,6 +1009,7 @@ pub fn OutlinedTextField(value: MutableState<String>, label: &str, modifier: Mod
 
 /// `PasswordField(value, label)` — 掩码输入（与 `TextField` 同款 M3 filled 外框，
 /// 聚焦或有内容时标签同样上浮，指示条 1dp ⇄ 2dp 插值）。
+#[compose::composable]
 pub fn PasswordField(value: MutableState<String>, label: &str, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -1029,7 +1039,7 @@ pub fn PasswordField(value: MutableState<String>, label: &str, modifier: Modifie
     let sel_rng = sel_range_now(value, caret_idx);
     bind_text_value(id.clone(), value, FIELD_PAD_L);
     let state = id.data(&FIELD_INPUT_STATE).expect("字段状态已挂载").clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rect(x, y + h - ind_w, w, ind_w, ind_c);
             let style = field_style(colors.on_surface);
@@ -1094,6 +1104,7 @@ pub fn PasswordField(value: MutableState<String>, label: &str, modifier: Modifie
 }
 
 /// `FormField(label, error) { content }` — 标签 + 控件 + 错误提示（M3 支撑文本）。
+#[compose::composable]
 pub fn FormField(
     label: &str,
     error: Option<String>,
@@ -1146,12 +1157,13 @@ fn select_target(
 }
 
 /// `Checkbox(checked)` — Compose `Checkbox`（M3：40dp 目标 + 18dp 方框、2dp 圆角）。
+#[compose::composable]
 pub fn Checkbox(checked: MutableState<bool>, modifier: Modifier) {
     let colors = theme_colors();
     // 必须**注册**依赖：动画目标由 `is_checked` 推出，不登记则点击后本作用域不重组、
     // `t` 永远停在旧值（勾画不出来）。
     let is_checked = checked.get();
-    let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
+    let hovered = compose::runtime::remember(|| compose::runtime::mutable_state_of(false));
     let spec = tokens::state_spec();
     let t = animate_float_as_state(if is_checked { 1.0 } else { 0.0 }, spec);
     let m = select_target(modifier, &colors, hovered.get());
@@ -1174,7 +1186,7 @@ pub fn Checkbox(checked: MutableState<bool>, modifier: Modifier) {
         spec,
     );
     let mark = colors.on_primary;
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = id.clone();
         let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(move || {
@@ -1222,11 +1234,12 @@ pub enum TriState {
 }
 
 /// `TriStateCheckbox(state)` — 未选 / 全选 / 半选（M3 半选 = 主色底 + 横杠）。
+#[compose::composable]
 pub fn TriStateCheckbox(state: MutableState<TriState>, modifier: Modifier) {
     let colors = theme_colors();
     let cur = state.get();
     let filled = cur != TriState::Unchecked;
-    let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
+    let hovered = compose::runtime::remember(|| compose::runtime::mutable_state_of(false));
     let spec = tokens::state_spec();
     // 勾选进度与「横杠」进度各自插值：全选→半选时勾先收起、横杠再长出（Flutter 同一时序）。
     let t = animate_float_as_state(if filled { 1.0 } else { 0.0 }, spec);
@@ -1251,7 +1264,7 @@ pub fn TriStateCheckbox(state: MutableState<TriState>, modifier: Modifier) {
         spec,
     );
     let mark = colors.on_primary;
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = id.clone();
         let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(move || {
@@ -1291,6 +1304,7 @@ pub fn TriStateCheckbox(state: MutableState<TriState>, modifier: Modifier) {
 }
 
 /// `Checkbox + 标签` 一行（整行可点）。
+#[compose::composable]
 pub fn CheckboxRow(checked: MutableState<bool>, label: &str, modifier: Modifier) {
     let lbl = label.to_string();
     crate::widgets::basic::InkWell(
@@ -1317,6 +1331,7 @@ pub fn CheckboxRow(checked: MutableState<bool>, label: &str, modifier: Modifier)
 }
 
 /// `RadioGroup(options, selected)` — Compose `RadioButton` 列（M3：40dp 目标 + 20dp 环）。
+#[compose::composable]
 pub fn RadioGroup(options: &[String], selected: MutableState<usize>, modifier: Modifier) {
     let opts: Vec<String> = options.to_vec();
     let cur = selected.get();
@@ -1357,7 +1372,7 @@ pub fn RadioGroup(options: &[String], selected: MutableState<usize>, modifier: M
                                     },
                                     spec,
                                 );
-                                with_rt_pub(|rt| {
+                                with_runtime(|rt| {
                                     id.clone().clone().borrow_mut().draw =
                                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                                             let (cx, cy) = (
@@ -1388,15 +1403,16 @@ pub fn RadioGroup(options: &[String], selected: MutableState<usize>, modifier: M
 }
 
 /// `Switch(checked)` — Compose `Switch`（M3：52×32 轨道 + 2dp 描边，拇指 16→24dp）。
+#[compose::composable]
 pub fn Switch(checked: MutableState<bool>, modifier: Modifier) {
     let colors = theme_colors();
     let is_checked = checked.get();
-    let hovered = compose::runtime::remember(|| compose::runtime::mutableStateOf(false));
-    // M3 动效：位移与配色一起插值。Flutter 用 ~100ms `Curves.fastEaseInToSlowEaseOut`，
+    let hovered = compose::runtime::remember(|| compose::runtime::mutable_state_of(false));
+    // M3 动效：位移与配色一起插值。Flutter 用 ~100ms `Curves.fast_ease_in_to_slow_ease_out`，
     // 本库统一走 `tokens::state_spec()`（short4 + standard）。
     let spec = tokens::state_spec();
     let t = animate_float_as_state(if is_checked { 1.0 } else { 0.0 }, spec);
-    // M3：未选中轨道 surfaceContainerHighest + 2dp outline 描边；选中整轨 primary
+    // M3：未选中轨道 surface_container_highest + 2dp outline 描边；选中整轨 primary
     let track = animate_color_as_state(
         if is_checked {
             colors.primary
@@ -1432,7 +1448,7 @@ pub fn Switch(checked: MutableState<bool>, modifier: Modifier) {
     // 勾只在真正选中（t→1）时画全；随 t 淡入，避免切换瞬间「弹」出来。
     let mark_visible = t > 0.02;
     let mark_alpha = (t * 1.4 - 0.4).clamp(0.0, 1.0);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = id.clone();
         let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(move || st.update(|v| *v = !*v)));
@@ -1453,7 +1469,7 @@ pub fn Switch(checked: MutableState<bool>, modifier: Modifier) {
             }
             b.fill_circle(cx, cy, d * 0.5, thumb);
             if mark_visible {
-                // M3 选中态拇指内画勾（Flutter `Switch` 的 selectedIcon，缩到拇指的 0.62）。
+                // M3 选中态拇指内画勾（Flutter `Switch` 的 selected_icon，缩到拇指的 0.62）。
                 let s = d * 0.62;
                 let c = colors.primary.with_alpha(mark_alpha);
                 let p = |fx: f32, fy: f32| (cx - s * 0.5 + s * fx, cy - s * 0.5 + s * fy);
@@ -1468,6 +1484,7 @@ pub fn Switch(checked: MutableState<bool>, modifier: Modifier) {
 }
 
 /// `Switch + 标签` 一行。
+#[compose::composable]
 pub fn SwitchRow(checked: MutableState<bool>, label: &str, modifier: Modifier) {
     let lbl = label.to_string();
     Row(
@@ -1487,6 +1504,7 @@ pub fn SwitchRow(checked: MutableState<bool>, label: &str, modifier: Modifier) {
 }
 
 /// `Slider(value: 0..1)` — Compose `Slider`（M3：4dp 轨道 + 20dp 拇指，点击/拖动设值）。
+#[compose::composable]
 pub fn Slider(value: MutableState<f32>, modifier: Modifier) {
     let colors = theme_colors();
     let v = value.get().clamp(0.0, 1.0);
@@ -1499,7 +1517,7 @@ pub fn Slider(value: MutableState<f32>, modifier: Modifier) {
     let st = value;
     let id_cap = id.clone();
     let id_cap2 = id.clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         // 按下即抓取：开启比例拖拽会话并把值跳到按下点（M3 Slider 的「按住即跟随」）。
         id.clone().clone().borrow_mut().on_press = Some(Box::new(move || {
             let (ax, _, aw, _) = node_abs_rect(id_cap.clone());
@@ -1549,7 +1567,8 @@ pub fn Slider(value: MutableState<f32>, modifier: Modifier) {
     });
 }
 
-/// `SpinBox(value, min..max)` — 数字微调框（M3：40dp 高、`shapeSmall`、1dp `outline`）。
+/// `SpinBox(value, min..max)` — 数字微调框（M3：40dp 高、`shape_small`、1dp `outline`）。
+#[compose::composable]
 pub fn SpinBox(value: MutableState<i32>, min: i32, max: i32, modifier: Modifier) {
     let v = value.get();
     let colors = theme_colors();
@@ -1570,7 +1589,7 @@ pub fn SpinBox(value: MutableState<i32>, min: i32, max: i32, modifier: Modifier)
                     .min_width(48.0)
                     .height(tokens::CONTROL_HEIGHT),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 let s = v.to_string();
                 id.clone().clone().borrow_mut().draw =
                     Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
@@ -1594,6 +1613,7 @@ pub fn SpinBox(value: MutableState<i32>, min: i32, max: i32, modifier: Modifier)
 }
 
 /// `RatingBar(value, max)` — 星级评分（24dp 星 + 4dp 间隙，选中 `primary`）。
+#[compose::composable]
 pub fn RatingBar(value: MutableState<i32>, max: i32, modifier: Modifier) {
     let colors = theme_colors();
     let v = value.get();
@@ -1610,7 +1630,7 @@ pub fn RatingBar(value: MutableState<i32>, max: i32, modifier: Modifier) {
                         .size(tokens::ICON_DEFAULT + tokens::SPACE_XS, 28.0)
                         .padding_ltrb(tokens::SPACE_XS * 0.5, 0.0, tokens::SPACE_XS * 0.5, 0.0),
                 );
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     id.clone().borrow_mut().on_click = Some(Box::new(move || st.set(i)));
                     let filled = i <= v;
                     id.clone().clone().borrow_mut().draw =
@@ -1730,7 +1750,7 @@ pub fn set_menu_close(node: &NodeRef, close: impl Fn() + 'static) {
 /// 浮层菜单面板：锚定在 `anchor` 节点下方，点项触发回调并关闭。
 ///
 /// M3 `Menu`：`surface_container` 底、4dp 圆角、elevation 3、上下 8dp 内边距，
-/// 菜单项 48dp 高 / 左右 12dp、文字 `bodyLarge`。
+/// 菜单项 48dp 高 / 左右 12dp、文字 `body_large`。
 pub fn menu_panel(key: u64, anchor: NodeRef, items: &[String]) {
     let cb_node = current_node().expect("menu_panel 必须在组合上下文中调用");
     menu_panel_impl(key, anchor, items, true, cb_node);
@@ -1874,7 +1894,7 @@ fn menu_panel_rows(
         .collect();
     let sep_count = rows.iter().filter(|r| matches!(r, MenuRow::Sep)).count();
     let rows_h = labels.len() as f32 * tokens::MENU_ITEM_HEIGHT + sep_count as f32 * MENU_SEP_H;
-    // M3 菜单入场：淡入 + 自锚点向下**生长**（引擎无 graphicsLayer 缩放，改用
+    // M3 菜单入场：淡入 + 自锚点向下**生长**（引擎无 graphics_layer 缩放，改用
     // `max_height` 逐帧展开 + `.clip` 裁掉溢出，观感等同 Flutter 的 scale-from-anchor）。
     let t = animate_progress_on(key, tokens::enter_spec());
     // 滚动判据：菜单全展开后若「弹出位置到屏幕底部的剩余空间」装不下，就封顶到该剩余空间，
@@ -1929,7 +1949,7 @@ fn menu_panel_rows(
                         Modifier::new().fill_max_width().height(MENU_SEP_H),
                     );
                     let line = colors.outline_variant;
-                    with_rt_pub(move |rt| {
+                    with_runtime(move |rt| {
                         sid.clone().borrow_mut().draw = Some(Box::new(
                             move |b: &mut DrawBuilder, x, y, w, h| {
                                 b.fill_rect(
@@ -1946,7 +1966,7 @@ fn menu_panel_rows(
                 MenuRow::Item(label) => {
                     let i = item_i;
                     item_i += 1;
-                    let hovered = compose::runtime::remember(|| mutableStateOf(false));
+                    let hovered = compose::runtime::remember(|| mutable_state_of(false));
                     let cid = add_node(
                         Policy::Leaf,
                         Modifier::new()
@@ -1958,7 +1978,7 @@ fn menu_panel_rows(
                     // 依赖登记必须在 runtime 借用之外：绘制闭包由 `leaf_intrinsic` 在
                     // `perform_layout` 的 `borrow_mut` 里执行，闭包内 `get()` 嵌套可变借必 panic。
                     let is_hover = hovered.get();
-                    with_rt_pub(|rt| {
+                    with_runtime(|rt| {
                         let mut __n_h = cid.clone();
                         let mut n = __n_h.borrow_mut();
                         n.on_click = Some(Box::new(move || {
@@ -1994,7 +2014,8 @@ fn menu_panel_rows(
     });
 }
 
-/// `FloatingMenu(key, anchor, items, onSelected)` — 直接画一个浮层菜单（回调存表，零 `Rc`）。
+/// `FloatingMenu(key, anchor, items, on_selected)` — 直接画一个浮层菜单（回调存表，零 `Rc`）。
+#[compose::composable]
 pub fn FloatingMenu(
     key: u64,
     anchor: NodeRef,
@@ -2006,9 +2027,10 @@ pub fn FloatingMenu(
     menu_panel_impl(key, anchor, items, true, cb_node);
 }
 
-/// `DropdownMenu(anchor, key, items, expanded, match_width, onSelected)` — 由 `expanded` 控制开关的浮层菜单。
+/// `DropdownMenu(anchor, key, items, expanded, match_width, on_selected)` — 由 `expanded` 控制开关的浮层菜单。
 ///
 /// `match_width`：`true` 面板宽对齐锚点（下拉框）；`false` 按内容自然宽（TabRow 溢出「⋮」）。
+#[compose::composable]
 pub fn DropdownMenu(
     anchor: NodeRef,
     key: u64,
@@ -2041,11 +2063,12 @@ pub fn DropdownMenu(
 }
 
 /// `Dropdown(options, selected)` — 点击弹出选项浮层（M3 `ExposedDropdownMenu` 形态）。
+#[compose::composable]
 pub fn Dropdown(options: &[String], selected: MutableState<usize>, modifier: Modifier) {
     let colors = theme_colors();
     let opts: Vec<String> = options.to_vec();
     let cur = selected.get();
-    let open = remember(|| mutableStateOf(false));
+    let open = remember(|| mutable_state_of(false));
     let key = RememberOverlayKey();
     let label = opts.get(cur).cloned().unwrap_or_default();
     let is_open = open.get();
@@ -2085,7 +2108,7 @@ pub fn Dropdown(options: &[String], selected: MutableState<usize>, modifier: Mod
         .min_width(tokens::DROPDOWN_MIN_W)
         .border(edge, edge_c, tokens::FIELD_RADIUS),
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         trigger.clone().borrow_mut().on_click = Some(Box::new(move || open.update(|v| *v = !*v)));
     });
     with_content_scope(trigger.clone(), move || {
@@ -2106,8 +2129,9 @@ pub fn Dropdown(options: &[String], selected: MutableState<usize>, modifier: Mod
 }
 
 /// `ComboBox(options, selected)` — 可搜索下拉（内联过滤列表）。
+#[compose::composable]
 pub fn ComboBox(options: &[String], selected: MutableState<usize>, modifier: Modifier) {
-    let query = remember(|| mutableStateOf(String::new()));
+    let query = remember(|| mutable_state_of(String::new()));
     let cc = theme_colors();
     let opts: Vec<String> = options.to_vec();
     let q = query.read_clone().to_lowercase();
@@ -2154,21 +2178,22 @@ pub fn ComboBox(options: &[String], selected: MutableState<usize>, modifier: Mod
     );
 }
 
-/// `PopupMenuButton(items, onSelected)` — 溢出菜单按钮（M3 40dp 图标按钮 + 状态层）。
+/// `PopupMenuButton(items, on_selected)` — 溢出菜单按钮（M3 40dp 图标按钮 + 状态层）。
+#[compose::composable]
 pub fn PopupMenuButton(
     items: &[String],
     modifier: Modifier,
     on_selected: impl FnMut(usize) + 'static,
 ) {
-    let expanded = remember(|| mutableStateOf(false));
+    let expanded = remember(|| mutable_state_of(false));
     let key = RememberOverlayKey();
     let trigger = add_node(
         Policy::Box(Alignment::Center),
         modifier.size(tokens::CONTROL_HEIGHT, tokens::CONTROL_HEIGHT),
     );
     let colors = theme_colors();
-    let hovered = compose::runtime::remember(|| mutableStateOf(false));
-    with_rt_pub(|rt| {
+    let hovered = compose::runtime::remember(|| mutable_state_of(false));
+    with_runtime(|rt| {
         let mut __n_h = trigger.clone();
         let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(move || expanded.update(|v| *v = !*v)));
@@ -2195,21 +2220,22 @@ pub fn PopupMenuButton(
     DropdownMenu(trigger, key, items, expanded, true, on_selected);
 }
 
-/// `ContextMenu(items, onSelected) { content }` — **右键**点击内容弹出菜单。
+/// `ContextMenu(items, on_selected) { content }` — **右键**点击内容弹出菜单。
 ///
 /// 右键走引擎的 `on_secondary_click`（`Kernel::pointer_secondary_click` →
 /// `dispatch_secondary_click_at`）：不进入左键的按压/波纹链路，也不会被
 /// `on_click` 结算。左键 `on_click` 作为兼容入口保留（点击同样可开关菜单）。
+#[compose::composable]
 pub fn ContextMenu(
     items: &[String],
     modifier: Modifier,
     on_selected: impl FnMut(usize) + 'static,
     content: impl Fn() + 'static,
 ) {
-    let expanded = remember(|| mutableStateOf(false));
+    let expanded = remember(|| mutable_state_of(false));
     let key = RememberOverlayKey();
     let id = add_node(Policy::Box(Alignment::TopStart), modifier);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let mut __n_h = id.clone();
         let mut n = __n_h.borrow_mut();
         n.on_click = Some(Box::new(move || expanded.update(|v| *v = !*v)));
@@ -2226,20 +2252,21 @@ pub fn ContextMenu(
 ///
 /// 交互：方块内点击/拖拽设饱和度（x）与明度（y），色相条点击/拖拽设色相；
 /// HSV 存于内部 `remember` 状态（低饱和时 hue 不丢），每次改动同步写回 `color`。
+#[compose::composable]
 pub fn ColorPicker(color: MutableState<Color>, modifier: Modifier) {
     let colors = theme_colors();
     // HSV 内部状态：首次组合从传入 color 播种；此后以内部状态为准（hue 在灰阶下仍保留）。
     let h_st = remember(|| {
         let (h, _, _) = rgb_to_hsv(color.get());
-        mutableStateOf(h)
+        mutable_state_of(h)
     });
     let s_st = remember(|| {
         let (_, s, _) = rgb_to_hsv(color.get());
-        mutableStateOf(s)
+        mutable_state_of(s)
     });
     let v_st = remember(|| {
         let (_, _, v) = rgb_to_hsv(color.get());
-        mutableStateOf(v)
+        mutable_state_of(v)
     });
     // 组合期读取 → 建立依赖，任一变化即重组（重绘各区域）。
     let h = h_st.get();
@@ -2271,7 +2298,7 @@ pub fn ColorPicker(color: MutableState<Color>, modifier: Modifier) {
                     );
                     let hue = h;
                     let sv_cap = sv.clone();
-                    with_rt_pub(move |rt| {
+                    with_runtime(move |rt| {
                         let ss = s_st;
                         let vv = v_st;
                         let cc = color;
@@ -2329,7 +2356,7 @@ pub fn ColorPicker(color: MutableState<Color>, modifier: Modifier) {
                         Modifier::new().size(HUE_W, SV_H).no_indication(),
                     );
                     let hs_cap = hs.clone();
-                    with_rt_pub(move |rt| {
+                    with_runtime(move |rt| {
                         let hh = h_st;
                         let cc = color;
                         let cur_s = s;
@@ -2383,7 +2410,7 @@ pub fn ColorPicker(color: MutableState<Color>, modifier: Modifier) {
                 ),
             );
             let sel = hsv_to_rgb(h, s, v);
-            with_rt_pub(move |rt| {
+            with_runtime(move |rt| {
                 pv.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
                     b.fill_rrect(x, y, w, h, 4.0, sel);
                 }));
@@ -2433,6 +2460,7 @@ fn rgb_to_hsv(c: Color) -> (f32, f32, f32) {
 }
 
 /// `TimePicker(hour, minute)` — 时 / 分竖向步进器（上 ▲ / 补零数值框 / 下 ▼）。
+#[compose::composable]
 pub fn TimePicker(hour: MutableState<i32>, minute: MutableState<i32>, modifier: Modifier) {
     let colors = theme_colors();
     Row(
@@ -2467,10 +2495,10 @@ fn time_field(value: MutableState<i32>, min: i32, max: i32) {
                 Policy::Leaf,
                 Modifier::new()
                     .size(64.0, tokens::CONTROL_HEIGHT + 8.0)
-                    .background(colors.Surface, tokens::SHAPE_SMALL)
+                    .background(colors.surface, tokens::SHAPE_SMALL)
                     .border(1.0, colors.outline, tokens::SHAPE_SMALL),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 let st = tokens::title_large(colors.on_surface);
                 let txt = s.clone();
                 id.clone().clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
@@ -2492,7 +2520,7 @@ fn step_button(value: MutableState<i32>, min: i32, max: i32, up: bool) {
             .size(44.0, 22.0)
             .background(colors.surface_variant, tokens::SHAPE_SMALL),
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(move || {
             value.update(|v| {
                 *v = if up {
@@ -2518,6 +2546,7 @@ fn step_button(value: MutableState<i32>, min: i32, max: i32, up: bool) {
 }
 
 /// `DatePicker(year, month, selected)` — 基于日历的日期选择。
+#[compose::composable]
 pub fn DatePicker(year: i32, month: u32, selected: MutableState<u32>, modifier: Modifier) {
     crate::widgets::advanced::Calendar(year, month, selected, modifier);
 }
@@ -2526,6 +2555,7 @@ pub fn DatePicker(year: i32, month: u32, selected: MutableState<u32>, modifier: 
 ///
 /// `OTPInput`：n 个单字符格子，键入自动前进，Backspace 删当前格（有字）或
 /// 前一格（空格）并后退，左右键移动光标，点击定位，填满后焦点停在末尾之外。
+#[compose::composable]
 pub fn OtpInput(code: MutableState<String>, len: usize, modifier: Modifier) {
     let colors = theme_colors();
     let value: Vec<char> = code.read_clone().chars().collect();
@@ -2567,7 +2597,7 @@ pub fn OtpInput(code: MutableState<String>, len: usize, modifier: Modifier) {
                     .size(tokens::CONTROL_HEIGHT + 8.0, tokens::DROPDOWN_HEIGHT)
                     .background(Color::rgba(0.0, 0.0, 0.0, 0.0), tokens::FIELD_RADIUS),
             );
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 // 点击格子：聚焦整行 + 定位到该格
                 let focus_on = focus.clone();
                 let row = id.clone();
@@ -2637,6 +2667,7 @@ pub fn OtpInput(code: MutableState<String>, len: usize, modifier: Modifier) {
 }
 
 /// `TokenInput(tokens, draft)` — 标签输入（输入后点 + 提交）。
+#[compose::composable]
 pub fn TokenInput(
     tokens: MutableState<Vec<String>>,
     draft: MutableState<String>,
@@ -2662,7 +2693,7 @@ pub fn TokenInput(
                                 arrangement: Arrangement::Center,
                                 cross: CrossAxisAlignment::Center,
                             },
-                            // M3 InputChip：32dp 高、8dp 圆角、secondaryContainer 底
+                            // M3 InputChip：32dp 高、8dp 圆角、secondary_container 底
                             Modifier::new()
                                 .min_height(crate::tokens::CHIP_HEIGHT)
                                 .background(colors.secondary_container, crate::tokens::CHIP_RADIUS)
@@ -2673,7 +2704,7 @@ pub fn TokenInput(
                                     0.0,
                                 ),
                         );
-                        with_rt_pub(|rt| {
+                        with_runtime(|rt| {
                             id.clone().borrow_mut().on_click = Some(Box::new(move || {
                                 tk.update(|v| v.retain(|x| x != &t2));
                             }));
@@ -2754,7 +2785,7 @@ fn ensure_rich_input(node: &NodeRef) -> Rc<RefCell<RichInputState>> {
 }
 
 fn rich_input_state() -> Rc<RefCell<RichInputState>> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         if let Some(state) = rt
             .all_nodes()
             .find_map(|node| node.data(&RICH_INPUT_STATE).map(|state| state.clone()))
@@ -2774,7 +2805,7 @@ fn rich_input_state() -> Rc<RefCell<RichInputState>> {
     })
 }
 
-/// 富文本编辑器正文排版（与 `TextField` 同轴：`bodyLarge` 16/24）。
+/// 富文本编辑器正文排版（与 `TextField` 同轴：`body_large` 16/24）。
 fn rich_style() -> TextStyle {
     tokens::body_large(Color::BLACK)
 }
@@ -3060,6 +3091,7 @@ fn rich_select_all_field(st: MutableState<String>) {
 }
 
 /// 回车：富文本框插入换行；单行输入框触发其 `set_on_submit` 登记的提交回调。
+#[compose::composable]
 pub fn InputEnter() {
     if rich_editor_focused() {
         rich_enter();
@@ -3164,6 +3196,7 @@ fn field_paste(st: MutableState<String>) {
 }
 
 /// Ctrl+C：复制选区到剪贴板（单行框复制整段）。
+#[compose::composable]
 pub fn InputCopy() {
     if rich_editor_focused() {
         rte_copy();
@@ -3179,6 +3212,7 @@ pub fn InputCopy() {
 }
 
 /// Ctrl+X：剪切选区到剪贴板（单行框剪切整段）。
+#[compose::composable]
 pub fn InputCut() {
     if rich_editor_focused() {
         rte_cut();
@@ -3194,6 +3228,7 @@ pub fn InputCut() {
 }
 
 /// Ctrl+V：从剪贴板粘贴（富文本替换选区；单行框在光标处插入）。
+#[compose::composable]
 pub fn InputPaste() {
     if rich_editor_focused() {
         rte_paste();
@@ -3209,6 +3244,7 @@ pub fn InputPaste() {
 }
 
 /// Ctrl+A：全选。
+#[compose::composable]
 pub fn InputSelectAll() {
     if rich_editor_focused() {
         rte_select_all();
@@ -3228,6 +3264,7 @@ pub fn InputSelectAll() {
 }
 
 /// Ctrl+Z：撤销。
+#[compose::composable]
 pub fn InputUndo() {
     if rich_editor_focused() {
         rich_undo();
@@ -3235,6 +3272,7 @@ pub fn InputUndo() {
 }
 
 /// Ctrl+Y / Ctrl+Shift+Z：重做。
+#[compose::composable]
 pub fn InputRedo() {
     if rich_editor_focused() {
         rich_redo();
@@ -3242,6 +3280,7 @@ pub fn InputRedo() {
 }
 
 /// F3：查找下一个命中。
+#[compose::composable]
 pub fn InputFindNext() {
     if rich_editor_focused() {
         rich_find_next();
@@ -3249,6 +3288,7 @@ pub fn InputFindNext() {
 }
 
 /// 平台每帧按键时回报 Shift 状态（方向键据此扩展选区）。
+#[compose::composable]
 pub fn SetShiftState(shift: bool) {
     rich_input_state().borrow_mut().shift = shift;
 }
@@ -3295,6 +3335,7 @@ pub(crate) fn shift_held() -> bool {
 
 /// 滚轮：调整当前聚焦 RichTextEdit 的垂直滚动偏移（像素，向下为正）。
 /// 仅作用于已聚焦的多行编辑器（与单行 TextField 的 scope 滚动互不干扰）。
+#[compose::composable]
 pub fn InputScroll(dy_px: f32) {
     if rich_editor_focused() {
         rich_scroll(dy_px);
@@ -3468,6 +3509,7 @@ fn draw_rich(
 ///
 /// 支持：回车换行、上下键跨行、Home/End、Shift 方向键选区、Ctrl+A 全选、
 /// Ctrl+C/V/X 复制/粘贴/剪切（线程局部剪贴板）、点击定位光标、选区高亮、光标闪烁。
+#[compose::composable]
 pub fn RichTextEdit(value: MutableState<String>, placeholder: &str, modifier: Modifier) {
     let colors = theme_colors();
     let g = glass_spec();
@@ -3475,7 +3517,7 @@ pub fn RichTextEdit(value: MutableState<String>, placeholder: &str, modifier: Mo
     let pad_t = 8.0f32;
     let pad_b = 8.0f32;
     let line_h = measure_text_with_measurer("Ag", &rich_style()).1;
-    let mut m = GlassOrBg(modifier, g, colors.Surface, 8.0)
+    let mut m = GlassOrBg(modifier, g, colors.surface, 8.0)
         .padding_ltrb(pad_l, pad_t, pad_l, pad_b)
         .min_height(120.0)
         .clip(8.0);
@@ -3485,7 +3527,7 @@ pub fn RichTextEdit(value: MutableState<String>, placeholder: &str, modifier: Mo
     let id = add_node(Policy::Box(Alignment::TopStart), m);
     let rich_state = ensure_rich_input(&id);
 
-    let caret = remember(|| mutableStateOf(CaretSel::default()));
+    let caret = remember(|| mutable_state_of(CaretSel::default()));
     rich_state.borrow_mut().caret.insert(state_id(value), caret);
     let scroll = rich_state
         .borrow_mut()
@@ -3505,7 +3547,7 @@ pub fn RichTextEdit(value: MutableState<String>, placeholder: &str, modifier: Mo
     register_field_scope(value);
     let id_cap = id.clone();
     let id_cap2 = id.clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().clone().borrow_mut().text_value = Some(value);
         id.clone().borrow_mut().on_click = Some(Box::new(move || {
             set_field_focus(Some(value));
@@ -3701,7 +3743,7 @@ mod richtext_tests {
 
         let root = create_root_node(Alignment::TopStart);
         let comp = Composition::new(root.clone());
-        let st = mutableStateOf("name".to_string());
+        let st = mutable_state_of("name".to_string());
         let field_st = st;
         comp.set_content(move || {
             MaterialTheme(ColorScheme::light(), move || {

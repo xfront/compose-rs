@@ -8,7 +8,7 @@ use compose::layout::{
     Alignment, Arrangement, Box as LayoutBox, Column, CrossAxisAlignment, Modifier, NodeRef,
     create_root_node, dispatch_hover_at, hoverable, perform_layout,
 };
-use compose::runtime::{Composition, Recomposer, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, with_runtime};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -89,7 +89,7 @@ fn boot() -> (NodeRef, Rc<Counters>, NodeRef, NodeRef) {
     // 按注册顺序找带 hover_handler 的节点：第一个 = 父，第二个 = 子。
     let mut parent = None;
     let mut child = None;
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         for n in rt.all_nodes() {
             if n.borrow().hover_handler.is_some() {
                 if parent.is_none() {

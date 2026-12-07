@@ -15,7 +15,7 @@ use compose::layout::{
 use compose::foundation::Color;
 use compose::material::{IconName, icon, theme_colors};
 use compose::runtime::{
-    MutableState, current_node, mutableStateOf, remember, with_rt_pub,
+    MutableState, current_node, mutable_state_of, remember, with_runtime,
 };
 
 use crate::widgets::overlay::{Overlay, PutIndexedAction, RememberOverlayKey, RunIndexedAction};
@@ -92,7 +92,7 @@ compose::node_data! {
 /// 是否有任意应用栏菜单处于打开态。
 /// 宿主的输入转发器用它避免菜单打开期间自动收起工具栏（收起会让菜单项点击丢失）。
 pub fn any_menu_open() -> bool {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         rt.all_nodes().any(|n| {
             n.data(&MENU_OPEN_STATE)
                 .map(|st| st.get())
@@ -116,7 +116,7 @@ pub(crate) fn menu_open_state() -> MutableState<bool> {
     if let Some(st) = node.data(&MENU_OPEN_STATE) {
         return *st;
     }
-    let st = mutableStateOf(false);
+    let st = mutable_state_of(false);
     node.put_data(&MENU_OPEN_STATE, st);
     st
 }
@@ -133,6 +133,7 @@ fn close_menu(open: MutableState<Option<usize>>, menu_st: MutableState<bool>) {
 /// 用途：在自定义 `Row` 里把动作与任意子控件（TextField / Switch / Divider /
 /// 自定义 Canvas 等）自由混排。标准 [`Toolbar`](super::navigation::Toolbar) 等价于
 /// `Row { ToolbarActions(actions); }`。
+#[compose::composable]
 pub fn ToolbarActions(actions: Vec<AppBarAction>) {
     let colors = theme_colors();
     app_bar_actions(actions, crate::tokens::CONTROL_HEIGHT, colors.on_surface_variant);
@@ -155,7 +156,7 @@ pub fn app_bar_actions(actions: Vec<AppBarAction>, size: f32, color: Color) {
 
     let key = RememberOverlayKey();
     let action_node = current_node().expect("Toolbar 必须在组合上下文中调用");
-    let open = remember(|| mutableStateOf(None::<usize>));
+    let open = remember(|| mutable_state_of(None::<usize>));
     let menu_st = menu_open_state();
     let anchors: Rc<RefCell<Vec<NodeRef>>> = remember(|| Rc::new(RefCell::new(Vec::new())));
 

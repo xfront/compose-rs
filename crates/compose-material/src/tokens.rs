@@ -10,7 +10,7 @@
 use compose::foundation::Color;
 use compose::layout::TextStyle;
 
-/// 生成一个排版角色（size / lineHeight / weight / letterSpacing）。
+/// 生成一个排版角色（size / line_height / weight / letter_spacing）。
 macro_rules! text_role {
     ($(#[$meta:meta])* $name:ident, $size:expr, $line:expr, $weight:expr, $ls:expr) => {
         $(#[$meta])*
@@ -28,7 +28,7 @@ macro_rules! text_role {
 // ══════════════════════════════ 排版阶梯 ══════════════════════════════
 
 text_role!(
-    /// `displayLarge` 57/64。
+    /// `display_large` 57/64。
     display_large,
     57.0,
     64.0,
@@ -36,7 +36,7 @@ text_role!(
     -0.25
 );
 text_role!(
-    /// `displayMedium` 45/52。
+    /// `display_medium` 45/52。
     display_medium,
     45.0,
     52.0,
@@ -44,7 +44,7 @@ text_role!(
     0.0
 );
 text_role!(
-    /// `displaySmall` 36/44。
+    /// `display_small` 36/44。
     display_small,
     36.0,
     44.0,
@@ -52,7 +52,7 @@ text_role!(
     0.0
 );
 text_role!(
-    /// `headlineLarge` 32/40。
+    /// `headline_large` 32/40。
     headline_large,
     32.0,
     40.0,
@@ -60,7 +60,7 @@ text_role!(
     0.0
 );
 text_role!(
-    /// `headlineMedium` 28/36。
+    /// `headline_medium` 28/36。
     headline_medium,
     28.0,
     36.0,
@@ -68,7 +68,7 @@ text_role!(
     0.0
 );
 text_role!(
-    /// `headlineSmall` 24/32。
+    /// `headline_small` 24/32。
     headline_small,
     24.0,
     32.0,
@@ -76,7 +76,7 @@ text_role!(
     0.0
 );
 text_role!(
-    /// 页面标题 / TopAppBar 标题 `titleLarge` 22/28。
+    /// 页面标题 / TopAppBar 标题 `title_large` 22/28。
     title_large,
     22.0,
     28.0,
@@ -84,7 +84,7 @@ text_role!(
     0.0
 );
 text_role!(
-    /// 小标题（M3 列表标题实际用 `bodyLarge`，此角色供卡片标题等使用）16/24/500。
+    /// 小标题（M3 列表标题实际用 `body_large`，此角色供卡片标题等使用）16/24/500。
     title_medium,
     16.0,
     24.0,
@@ -92,7 +92,7 @@ text_role!(
     0.15
 );
 text_role!(
-    /// `titleSmall` 14/20/500。
+    /// `title_small` 14/20/500。
     title_small,
     14.0,
     20.0,
@@ -150,14 +150,14 @@ text_role!(
 
 // ══════════════════════════════ 形状 ══════════════════════════════
 
-/// 两个排版角色之间插值（M3 输入框标签上浮 = `bodyLarge` ⇄ `labelSmall`）。
+/// 两个排版角色之间插值（M3 输入框标签上浮 = `body_large` ⇄ `label_small`）。
 ///
 /// 字号、行高、字重、字距一起走：只缩字号不改行高，标签会在飞行途中和正文错开基线。
 pub fn lerp_role(a: &TextStyle, b: &TextStyle, t: f32, color: Color) -> TextStyle {
     let l = |x: f32, y: f32| x + (y - x) * t;
     TextStyle {
         color,
-        size: l(a.size, b.size),
+        size: compose::foundation::TextUnit(l(a.size.value(), b.size.value())),
         weight: l(a.weight as f32, b.weight as f32).round() as u16,
         italic: if t < 0.5 { a.italic } else { b.italic },
         family: b.family.clone(),
@@ -194,15 +194,15 @@ pub const SPACE_XXXL: f32 = 32.0;
 
 // ══════════════════════════════ 状态层 ══════════════════════════════
 
-/// 悬停：`onSurface` 8%（M3 `stateLayers.stateLayerOpacity`）。
+/// 悬停：`on_surface` 8%（M3 `state_layers.state_layer_opacity`）。
 pub const STATE_HOVER: f32 = 0.08;
 /// 按下：12%。
 pub const STATE_PRESSED: f32 = 0.12;
 /// 聚焦：12%。
 pub const STATE_FOCUSED: f32 = 0.12;
-/// 禁用态内容（文字 / 图标）：`onSurface` 38%。
+/// 禁用态内容（文字 / 图标）：`on_surface` 38%。
 pub const STATE_DISABLED_CONTENT: f32 = 0.38;
-/// 禁用态底色（filled / tonal / outlined 按钮）：`onSurface` 12%。
+/// 禁用态底色（filled / tonal / outlined 按钮）：`on_surface` 12%。
 pub const STATE_DISABLED_BG: f32 = 0.12;
 /// 选中但非主色（芯片 / 列表项）叠加：12%。
 pub const STATE_SELECTED: f32 = 0.12;
@@ -247,7 +247,7 @@ pub const DURATION_LONG_2: f32 = 0.50;
 pub const DURATION_LONG_3: f32 = 0.55;
 pub const DURATION_LONG_4: f32 = 0.60;
 
-/// 状态层淡入淡出（M3 `stateLayers` 用 short4）。
+/// 状态层淡入淡出（M3 `state_layers` 用 short4）。
 pub const STATE_LAYER_DURATION: f32 = DURATION_SHORT_4;
 // 波纹线速度 / 淡出时长 / tap slop 归**引擎**所有（`compose::layout` 按压指示一节），
 // 控件侧不再重复定义，避免两处数值各改一半。
@@ -382,8 +382,8 @@ pub const COMMAND_PALETTE_W: f32 = 560.0;
 pub const DIALOG_W: f32 = 400.0;
 pub const DIALOG_H: f32 = 240.0;
 
-/// 浮层入场的上浮距离：引擎无 `graphicsLayer` 缩放（缩放会连带内容重排），
-/// 故 M3 `fadeThrough` 的 scale 用「位移 + scrim 淡入」替代。
+/// 浮层入场的上浮距离：引擎无 `graphics_layer` 缩放（缩放会连带内容重排），
+/// 故 M3 `fade_through` 的 scale 用「位移 + scrim 淡入」替代。
 pub const OVERLAY_RISE: f32 = 16.0;
 
 /// 日历：日期格子 40（M3 date picker 日间触控目标），字号取 `label_medium`。

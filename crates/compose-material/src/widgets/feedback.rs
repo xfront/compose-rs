@@ -11,8 +11,8 @@ use compose::layout::{
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
 use compose::runtime::{
-    MutableState, add_frame_driver, current_node, disposable_effect, mutableStateOf, remember,
-    remove_frame_driver, with_rt_pub,
+    MutableState, add_frame_driver, current_node, disposable_effect, mutable_state_of, remember,
+    remove_frame_driver, with_runtime,
 };
 
 use crate::tokens;
@@ -62,12 +62,14 @@ impl SnackbarHostState {
     }
 }
 
-/// `rememberSnackbarHostState()` — 组合内创建 Snackbar 宿主状态。
+/// `remember_snackbar_host_state()` — 组合内创建 Snackbar 宿主状态。
+#[compose::composable]
 pub fn RememberSnackbarHostState() -> SnackbarHostState {
-    SnackbarHostState(remember(|| mutableStateOf(SnackData::default())))
+    SnackbarHostState(remember(|| mutable_state_of(SnackData::default())))
 }
 
 /// `SnackbarHost(state)` — 把 Snackbar 挂到浮层宿主（底部浮出，自动定时关闭）。
+#[compose::composable]
 pub fn SnackbarHost(state: SnackbarHostState) {
     let data = state.0.read_clone();
     let seq = data.seq;
@@ -86,7 +88,7 @@ pub fn SnackbarHost(state: SnackbarHostState) {
         let g = glass_spec();
         let msg = data.message.clone();
         let act = data.action.clone();
-        // 入场 = 从下方滑入自身高度 + 整体淡入（M3 snackbarFadeThrough）。
+        // 入场 = 从下方滑入自身高度 + 整体淡入（M3 snackbar_fade_through）。
         let t = animate_progress_on(seq, tokens::enter_spec());
         let fade = move |c: Color| c.with_alpha(c.a * t);
         let m = GlassOrBg(
@@ -107,7 +109,7 @@ pub fn SnackbarHost(state: SnackbarHostState) {
             tokens::SPACE_MD,
         );
         let id = add_node(Policy::Leaf, m);
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
                 b.draw_text(
                     x,
@@ -130,14 +132,15 @@ pub fn SnackbarHost(state: SnackbarHostState) {
             }));
         });
         let s = state;
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             id.clone().borrow_mut().on_click = Some(Box::new(move || s.dismiss()));
         });
     });
     OverlaySlot(key, visible);
 }
 
-/// `Snackbar(message, actionLabel, onAction)` — 就地渲染的 Snackbar（不依赖宿主）。
+/// `Snackbar(message, action_label, on_action)` — 就地渲染的 Snackbar（不依赖宿主）。
+#[compose::composable]
 pub fn Snackbar(
     message: &str,
     action_label: Option<&str>,
@@ -164,7 +167,7 @@ pub fn Snackbar(
         PutAction(&id, f);
     }
     let action_node = id.clone();
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, _h| {
             b.draw_text(
                 x,
@@ -203,10 +206,10 @@ fn call_body(node: &NodeRef) {
     }
 }
 
-/// 浮层入场进度：M3 `fadeThrough`（medium2 + emphasized decelerate）+ scrim 淡入色。
+/// 浮层入场进度：M3 `fade_through`（medium2 + emphasized decelerate）+ scrim 淡入色。
 ///
 /// `key` 换新（浮层重开 → 内容作用域重建、remember 复位）即从 0 重播，播完自动退出动画注册表。
-/// 本库没有 `graphicsLayer`，缩放会连带内容重排，故 M3 的 scale 入场用位移 + 淡入替代。
+/// 本库没有 `graphics_layer`，缩放会连带内容重排，故 M3 的 scale 入场用位移 + 淡入替代。
 pub(crate) fn overlay_enter(
     key: u64,
     colors: &compose::material::ColorScheme,
@@ -276,6 +279,7 @@ pub(crate) fn auto_hide_after(key: u64, secs: f32, armed: bool, fire: impl Fn() 
 }
 
 /// `Dialog(open, width, height) { content }` — 居中模态对话框（scrim 点击关闭）。
+#[compose::composable]
 pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl Fn() + 'static) {
     let key = RememberOverlayKey();
     let is_open = open.get();
@@ -292,7 +296,7 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
                 .no_indication()
                 .background(scrim_c, 0.0),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let mut m = GlassOrBg(
@@ -300,7 +304,7 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
                 .offset((vw - width) * 0.5, (vh - height) * 0.5 + (1.0 - t) * tokens::OVERLAY_RISE)
                 .size(width, height),
             g,
-            colors.Surface,
+            colors.surface,
             tokens::SHAPE_EXTRA_LARGE,
         )
         .padding_ltrb(
@@ -333,7 +337,8 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
     OverlaySlot(key, is_open);
 }
 
-/// `AlertDialog(open, title, message, confirmLabel, dismissLabel, onConfirm)`。
+/// `AlertDialog(open, title, message, confirm_label, dismiss_label, on_confirm)`。
+#[compose::composable]
 pub fn AlertDialog(
     open: MutableState<bool>,
     title: &str,
@@ -388,6 +393,7 @@ pub fn AlertDialog(
 }
 
 /// `BottomSheet(open, height) { content }` — M3 底部抽屉：顶部 28dp 圆角 + `surface_container_low`。
+#[compose::composable]
 pub fn BottomSheet(open: MutableState<bool>, height: f32, content: impl Fn() + 'static) {
     let key = RememberOverlayKey();
     let is_open = open.get();
@@ -404,7 +410,7 @@ pub fn BottomSheet(open: MutableState<bool>, height: f32, content: impl Fn() + '
                 .no_indication()
                 .background(scrim_c, 0.0),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let mut m = GlassOrBg(
@@ -443,6 +449,7 @@ pub fn BottomSheet(open: MutableState<bool>, height: f32, content: impl Fn() + '
 }
 
 /// `ModalDrawer(open, width) { content }` — M3 模态抽屉：360dp 宽、`surface_container_low`、无边框。
+#[compose::composable]
 pub fn ModalDrawer(open: MutableState<bool>, width: f32, content: impl Fn() + 'static) {
     let key = RememberOverlayKey();
     let is_open = open.get();
@@ -459,7 +466,7 @@ pub fn ModalDrawer(open: MutableState<bool>, width: f32, content: impl Fn() + 's
                 .no_indication()
                 .background(scrim_c, 0.0),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let m = GlassOrBg(
@@ -496,13 +503,14 @@ pub fn ModalDrawer(open: MutableState<bool>, width: f32, content: impl Fn() + 's
 /// 时序对齐 Flutter `Tooltip`：悬停满 [`tokens::TOOLTIP_DELAY`] 才出现，离开后再残留
 /// [`tokens::TOOLTIP_EXIT_DELAY`]（避免指针扫过就闪一下）。两端都用**定点唤醒**，
 /// 常驻悬停不会把应用拖进 60fps。
+#[compose::composable]
 pub fn Tooltip(tip: &str, content: impl Fn() + 'static) {
     let key = RememberOverlayKey();
-    let shown = remember(|| mutableStateOf(false));
+    let shown = remember(|| mutable_state_of(false));
     // (是否悬停中, 最近一次进入/离开的时刻 ns)：hover 处理器写、帧驱动读。
     let edge = remember(|| Rc::new(Cell::new((false, 0.0f64))));
     let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let e = edge.clone();
         id.clone().borrow_mut().hover_handler = Some(Box::new(move |enter| {
             e.set((enter, clock_nanos()));
@@ -554,7 +562,7 @@ pub fn Tooltip(tip: &str, content: impl Fn() + 'static) {
         );
         let tid = add_node(Policy::Leaf, m);
         let tip2 = tip.clone();
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             tid.clone().borrow_mut().draw =
                 Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, _h| {
                     b.draw_text(x, y, &tip2, &tokens::body_small(fg), f32::INFINITY);
@@ -565,6 +573,7 @@ pub fn Tooltip(tip: &str, content: impl Fn() + 'static) {
 }
 
 /// `Popover(expanded, width, trigger) { content }` — 锚定浮层面板。
+#[compose::composable]
 pub fn Popover(
     expanded: MutableState<bool>,
     width: f32,
@@ -573,7 +582,7 @@ pub fn Popover(
 ) {
     let key = RememberOverlayKey();
     let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(move || expanded.update(|v| *v = !*v)));
     });
     with_content_scope(id.clone(), trigger);
@@ -582,7 +591,7 @@ pub fn Popover(
     PutOverlayContent(key, move || {
         let colors = theme_colors();
         let g = glass_spec();
-        // 入场：从锚点向下落位 + 淡入（M3 `fadeThrough`；无 graphicsLayer ⇒ 不缩放内容）。
+        // 入场：从锚点向下落位 + 淡入（M3 `fade_through`；无 graphics_layer ⇒ 不缩放内容）。
         let t = animate_progress_on(key, tokens::enter_spec());
         let fade = move |c: Color| c.with_alpha(c.a * t);
         let mut m = GlassOrBg(
@@ -591,7 +600,7 @@ pub fn Popover(
                 .offset(0.0, -(1.0 - t) * tokens::OVERLAY_RISE)
                 .width(width),
             g,
-            fade(colors.Surface),
+            fade(colors.surface),
             tokens::SHAPE_MEDIUM,
         )
         .padding_ltrb(
@@ -625,11 +634,12 @@ pub fn Popover(
 }
 
 /// `HoverCard(width, trigger) { content }` — 悬停展示的富卡片。
+#[compose::composable]
 pub fn HoverCard(width: f32, trigger: impl Fn() + 'static, content: impl Fn() + 'static) {
     let key = RememberOverlayKey();
-    let hovered = remember(|| mutableStateOf(false));
+    let hovered = remember(|| mutable_state_of(false));
     let id = add_node(Policy::Box(Alignment::TopStart), Modifier::new());
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().hover_handler = Some(Box::new(move |e| hovered.set(e)));
     });
     with_content_scope(id.clone(), trigger);
@@ -646,7 +656,7 @@ pub fn HoverCard(width: f32, trigger: impl Fn() + 'static, content: impl Fn() + 
                 .offset(0.0, -(1.0 - t) * tokens::OVERLAY_RISE)
                 .width(width),
             g,
-            fade(colors.Surface),
+            fade(colors.surface),
             tokens::SHAPE_MEDIUM,
         )
         .padding_ltrb(
@@ -711,6 +721,7 @@ impl AlertKind {
 }
 
 /// `InlineAlert(kind, title, message)` — M3 内联提示条：容器色 + 8dp 圆角 + 24dp 图标。
+#[compose::composable]
 pub fn InlineAlert(kind: AlertKind, title: &str, message: &str) {
     let (bg, fg) = kind.colors();
     let t = title.to_string();
@@ -745,7 +756,8 @@ pub fn InlineAlert(kind: AlertKind, title: &str, message: &str) {
     );
 }
 
-/// `Banner(message, icon, onClose)` — M3 顶部横幅：`surface_container` + 24dp 图标 + 40dp 关闭目标。
+/// `Banner(message, icon, on_close)` — M3 顶部横幅：`surface_container` + 24dp 图标 + 40dp 关闭目标。
+#[compose::composable]
 pub fn Banner(message: &str, icon_name: IconName, on_close: Option<Box<dyn Fn()>>) {
     let colors = theme_colors();
     let msg = message.to_string();
@@ -792,7 +804,7 @@ pub fn Banner(message: &str, icon_name: IconName, on_close: Option<Box<dyn Fn()>
                 PutAction(&cid, move || f.as_ref()());
             }
             let close_node = cid.clone();
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(&close_node)));
             });
             with_content_scope(cid, move || {
@@ -808,13 +820,14 @@ pub fn Banner(message: &str, icon_name: IconName, on_close: Option<Box<dyn Fn()>
 }
 
 /// `Skeleton(width, height)` — 骨架占位（微光呼吸动画）。
+#[compose::composable]
 pub fn Skeleton(width: f32, height: f32, modifier: Modifier) {
     let colors = theme_colors();
     let id = add_node(Policy::Leaf, modifier.size(width, height));
     // 呼吸相位在 draw 阶段推进：只重绘本节点，调用方作用域不参与每帧重组
     let phase =
         crate::widgets::animation::draw_phase(id.clone(), None, 1.6, compose::animation::LoopMode::Reverse);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             b.fill_rrect(
                 x,
@@ -829,17 +842,19 @@ pub fn Skeleton(width: f32, height: f32, modifier: Modifier) {
 }
 
 /// `ShimmerPlaceholder(width, height)` — 微光占位块（列表加载态）。
+#[compose::composable]
 pub fn ShimmerPlaceholder(width: f32, height: f32, modifier: Modifier) {
     Skeleton(width, height, modifier);
 }
 
 /// `Spinner(size)` — 无限旋转指示。
+#[compose::composable]
 pub fn Spinner(size: f32, modifier: Modifier) {
     let colors = theme_colors();
     let id = add_node(Policy::Leaf, modifier.size(size, size));
     let phase =
         crate::widgets::animation::draw_phase(id.clone(), None, 1.2, compose::animation::LoopMode::Reverse);
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().draw = Some(Box::new(move |b: &mut DrawBuilder, x, y, w, h| {
             let cx = x + w * 0.5;
             let cy = y + h * 0.5;
@@ -861,7 +876,8 @@ pub fn Spinner(size: f32, modifier: Modifier) {
     });
 }
 
-/// `EmptyState(icon, title, description, actionLabel, onAction)`。
+/// `EmptyState(icon, title, description, action_label, on_action)`。
+#[compose::composable]
 pub fn EmptyState(
     icon_name: IconName,
     title: &str,
@@ -925,7 +941,8 @@ pub fn EmptyState(
     );
 }
 
-/// `Notification(title, body, kind, onClose)` — M3 通知卡：`surface` + 12dp 圆角 + 投影。
+/// `Notification(title, body, kind, on_close)` — M3 通知卡：`surface` + 12dp 圆角 + 投影。
+#[compose::composable]
 pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<Box<dyn Fn()>>) {
     let colors = theme_colors();
     let (bg, _fg) = kind.colors();
@@ -936,7 +953,7 @@ pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<B
         Modifier::new()
             .fill_max_width()
             .min_height(tokens::LIST_TWO_LINE)
-            .background(colors.Surface, tokens::SHAPE_MEDIUM)
+            .background(colors.surface, tokens::SHAPE_MEDIUM)
             .border(1.0, colors.outline_variant, tokens::SHAPE_MEDIUM)
             .shadow(
                 tokens::ELEVATION_1,
@@ -1003,7 +1020,7 @@ pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<B
                 PutAction(&cid, move || f.as_ref()());
             }
             let close_node = cid.clone();
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 cid.clone().borrow_mut().on_click = Some(Box::new(move || RunAction(&close_node)));
             });
             with_content_scope(cid, move || {
@@ -1018,7 +1035,8 @@ pub fn Notification(title: &str, body: &str, kind: AlertKind, on_close: Option<B
     );
 }
 
-/// `NotificationStack(items, onClose)` — 通知堆叠（`onClose` 按索引回调）。
+/// `NotificationStack(items, on_close)` — 通知堆叠（`on_close` 按索引回调）。
+#[compose::composable]
 pub fn NotificationStack(
     items: &[(String, String, AlertKind)],
     on_close: impl Fn(usize) + 'static,
@@ -1041,7 +1059,8 @@ pub fn NotificationStack(
     );
 }
 
-/// `CommandPalette(open, query, items, onSelected)` — 命令面板。
+/// `CommandPalette(open, query, items, on_selected)` — 命令面板。
+#[compose::composable]
 pub fn CommandPalette(
     open: MutableState<bool>,
     query: MutableState<String>,
@@ -1072,7 +1091,7 @@ pub fn CommandPalette(
                 .no_indication()
                 .background(scrim_c, 0.0),
         );
-        with_rt_pub(|rt| {
+        with_runtime(|rt| {
             scrim.clone().borrow_mut().on_click = Some(Box::new(move || open.set(false)));
         });
         let mut m = GlassOrBg(
@@ -1083,7 +1102,7 @@ pub fn CommandPalette(
                 )
                 .width(tokens::COMMAND_PALETTE_W),
             g,
-            colors.Surface,
+            colors.surface,
             tokens::SHAPE_LARGE,
         )
         .padding_ltrb(
@@ -1130,13 +1149,13 @@ pub fn CommandPalette(
                         .padding_ltrb(tokens::SPACE_LG, 0.0, tokens::SPACE_LG, 0.0),
                 );
                 let item_cb_node = cb_node_content.clone();
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     cid.clone().borrow_mut().on_click = Some(Box::new(move || {
                         crate::widgets::input::run_menu_callback(&item_cb_node, idx);
                         open.set(false);
                     }));
                 });
-                with_rt_pub(|rt| {
+                with_runtime(|rt| {
                     let lb = label.clone();
                     cid.clone().borrow_mut().draw =
                         Some(Box::new(move |b: &mut DrawBuilder, x, y, _w, h| {

@@ -22,7 +22,7 @@ use compose::layout::{
 };
 use compose::material::{glass_spec, theme_colors};
 use compose::runtime::{
-    MutableState, NavKey, mutableStateOf, remember, with_rt_pub,
+    MutableState, NavKey, mutable_state_of, remember, with_runtime,
 };
 
 use crate::tokens;
@@ -1150,7 +1150,7 @@ compose::node_data! {
 }
 
 fn focused_ed() -> Option<Ed> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         rt.all_nodes().find_map(|node| {
             node.data(&RICH_ED_FOCUS_NODE)
                 .and_then(|slot| slot.clone())
@@ -1171,7 +1171,7 @@ pub fn rich_editor_focused() -> bool {
 
 /// 失焦（点击普通输入框 / 单行 RichTextEdit 时由 input.rs 调用）。
 pub fn rich_editor_blur() {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         for node in rt.all_nodes() {
             if let Some(mut slot) = node.data_mut(&RICH_ED_FOCUS_NODE) {
                 *slot = None;
@@ -1339,10 +1339,10 @@ impl EdColors {
 
 fn block_font_size(bt: BlockType) -> f32 {
     match bt {
-        BlockType::H1 => tokens::headline_small(Color::BLACK).size,
-        BlockType::H2 => tokens::title_large(Color::BLACK).size,
-        BlockType::H3 => tokens::title_medium(Color::BLACK).size,
-        _ => tokens::body_large(Color::BLACK).size,
+        BlockType::H1 => tokens::headline_small(Color::BLACK).size.value(),
+        BlockType::H2 => tokens::title_large(Color::BLACK).size.value(),
+        BlockType::H3 => tokens::title_medium(Color::BLACK).size.value(),
+        _ => tokens::body_large(Color::BLACK).size.value(),
     }
 }
 
@@ -1693,7 +1693,7 @@ fn tbtn(
         Policy::Leaf,
         Modifier::new().size(TOOLBAR_BTN_W, TOOLBAR_BTN_H),
     );
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         id.clone().borrow_mut().on_click = Some(Box::new(move || {
             let mut st = ed.borrow_mut();
             if snap {
@@ -1948,9 +1948,10 @@ impl RichTextEditorHandle {
 ///
 /// `modifier` 作用于编辑区（建议 `fill_max_width().height(..)`）。
 /// 返回句柄用于注入内容（`set_html` / `set_blocks`）与程序化操作。
+#[compose::composable]
 pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
     let ed: Ed = remember(|| Rc::new(RefCell::new(EdState::new())));
-    let rev = remember(|| mutableStateOf(0u32));
+    let rev = remember(|| mutable_state_of(0u32));
 
     let ed_col = ed.clone();
     let rev_col = rev;
@@ -1967,7 +1968,7 @@ pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
             // 编辑区（glass / 描边同 TextField）
             let g = glass_spec();
             let ec = EdColors::capture();
-            let mut m = GlassOrBg(user_mod.clone(), g, theme_colors().Surface, 8.0).clip(8.0);
+            let mut m = GlassOrBg(user_mod.clone(), g, theme_colors().surface, 8.0).clip(8.0);
             if !g.enabled {
                 m = m.border(1.5, ec.outline, 8.0);
             }
@@ -1976,7 +1977,7 @@ pub fn RichTextEditor(modifier: Modifier) -> RichTextEditorHandle {
             let ed_press = ed_col.clone();
             let ed_draw = ed_col.clone();
             let id_cap = id.clone();
-            with_rt_pub(|rt| {
+            with_runtime(|rt| {
                 // 点击回调在组合外执行（作用域栈为空），不能再调 `theme_colors()`；
                 // 直接复用组合期捕获的 `ec` 快照（`EdColors: Copy`，各闭包各自复制）。
                 // 按下即定位并开启拖选会话；拖过字符时扩展选区（anchor 保持按下点）。
@@ -2180,8 +2181,8 @@ mod tests {
         let mut s = st_with(&["ab"]);
         s.cb = 0;
         s.co = 1;
-        insert_text(&mut s, "X\nY\nZ");
-        assert_eq!(flat(&s), "aX\nY\nZb");
+        insert_text(&mut s, "X\n_y\n_z");
+        assert_eq!(flat(&s), "aX\n_y\n_zb");
         assert_eq!(s.blocks.len(), 3);
     }
 

@@ -4,7 +4,7 @@ use compose::layout::{
     create_root_node, dispatch_click_at, hit_test, perform_layout, Alignment, Modifier, TextStyle,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{mutableStateOf, Composition, Recomposer};
+use compose::runtime::{mutable_state_of, Composition, Recomposer};
 use compose_material::widgets::layout::Expandable;
 use compose_material::Text;
 
@@ -14,7 +14,7 @@ fn layout(root: compose::layout::NodeRef) {
 
 fn build() -> (compose::layout::NodeRef, compose::runtime::MutableState<bool>) {
     let root = create_root_node(Alignment::TopStart);
-    let open = mutableStateOf(false);
+    let open = mutable_state_of(false);
     let comp = Composition::new(root.clone());
     let st = open;
     comp.set_content(move || {

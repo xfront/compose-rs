@@ -105,7 +105,7 @@ fn build_with(includes: &[PathBuf], lib_dirs: &[PathBuf]) -> bool {
     let lib = out.join("libcompose_ffmpeg_shim.a");
     let cc = env::var("CC").unwrap_or_else(|_| "cc".into());
     let mut cmd = Command::new(&cc);
-    cmd.arg("-O2").arg("-fPIC").arg("-c").arg("csrc/ffmpeg_shim.c");
+    cmd.arg("-O2").arg("-f_pic").arg("-c").arg("csrc/ffmpeg_shim.c");
     for inc in includes {
         cmd.arg(format!("-I{}", inc.display()));
     }

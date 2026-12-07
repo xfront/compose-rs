@@ -3,10 +3,11 @@
 use crate::common::*;
 use crate::prelude::*;
 
+#[composable]
 pub(crate) fn page_ribbon() {
     let colors = theme_colors();
     section("Ribbon（TabRow + GroupBox 分组命令）");
-    let tab = remember(|| mutableStateOf(0usize));
+    let tab = remember(|| mutable_state_of(0usize));
     let Tabs = ["Home".to_string(), "Insert".to_string(), "View".to_string()];
     TabRow(&Tabs, tab.clone(), Modifier::new().fill_max_width());
     Spacer(Modifier::new().height(8.0));
@@ -100,9 +101,10 @@ pub(crate) fn page_ribbon() {
     );
 }
 
+#[composable]
 pub(crate) fn page_tabs() {
     let colors = theme_colors();
-    let tab = remember(|| mutableStateOf(0usize));
+    let tab = remember(|| mutable_state_of(0usize));
     section("TabRow（少标签）");
     TabRow(
         &[
@@ -130,7 +132,7 @@ pub(crate) fn page_tabs() {
     );
 
     Spacer(Modifier::new().height(16.0));
-    let tab2 = remember(|| mutableStateOf(0usize));
+    let tab2 = remember(|| mutable_state_of(0usize));
     section("TabRow（多标签 → 右侧 ▾ 下拉 / 横向滚动）");
     let many: Vec<String> = (0..12).map(|i| format!("Tab {}", i + 1)).collect();
     TabRow(&many, tab2.clone(), Modifier::new().fill_max_width());
@@ -151,9 +153,10 @@ pub(crate) fn page_tabs() {
     );
 }
 
+#[composable]
 pub(crate) fn page_stepper() {
     let colors = theme_colors();
-    let step = remember(|| mutableStateOf(0usize));
+    let step = remember(|| mutable_state_of(0usize));
     section("Stepper");
     Stepper(
         &[
@@ -179,9 +182,10 @@ pub(crate) fn page_stepper() {
     );
 }
 
+#[composable]
 pub(crate) fn page_expansion() {
     let colors = theme_colors();
-    let open = remember(|| mutableStateOf(true));
+    let open = remember(|| mutable_state_of(true));
     section("ExpansionTile / Accordion（Expandable）");
     Expandable(
         Modifier::new().fill_max_width(),
@@ -204,9 +208,10 @@ pub(crate) fn page_expansion() {
     );
 }
 
+#[composable]
 pub(crate) fn page_nav_rail() {
     let colors = theme_colors();
-    let sel = remember(|| mutableStateOf(0usize));
+    let sel = remember(|| mutable_state_of(0usize));
     section("NavigationRail");
     NavigationRail(
         &[
@@ -221,8 +226,9 @@ pub(crate) fn page_nav_rail() {
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_page_view() {
-    let idx = remember(|| mutableStateOf(0usize));
+    let idx = remember(|| mutable_state_of(0usize));
     section("PageView / Carousel（自动轮播）");
     Carousel(
         idx.clone(),
@@ -241,8 +247,9 @@ pub(crate) fn page_page_view() {
     );
 }
 
+#[composable]
 pub(crate) fn page_drawer() {
-    let open = remember(|| mutableStateOf(false));
+    let open = remember(|| mutable_state_of(false));
     section("Drawer & BottomSheet（ModalDrawer / BottomSheet）");
     Button(
         Modifier::new(),
@@ -285,10 +292,11 @@ pub(crate) fn page_drawer() {
     }
 }
 
+#[composable]
 pub(crate) fn page_accordion() {
     let colors = theme_colors();
-    let a = remember(|| mutableStateOf(false));
-    let b = remember(|| mutableStateOf(false));
+    let a = remember(|| mutable_state_of(false));
+    let b = remember(|| mutable_state_of(false));
     section("Accordion（多开）");
     Expandable(
         Modifier::new().fill_max_width(),
@@ -330,6 +338,7 @@ pub(crate) fn page_accordion() {
     );
 }
 
+#[composable]
 pub(crate) fn page_breadcrumb() {
     section("Breadcrumb");
     Breadcrumb(
@@ -343,9 +352,10 @@ pub(crate) fn page_breadcrumb() {
     );
 }
 
+#[composable]
 pub(crate) fn page_pagination() {
     let colors = theme_colors();
-    let page = remember(|| mutableStateOf(1usize));
+    let page = remember(|| mutable_state_of(1usize));
     section("Pagination");
     Pagination(page.clone(), 10usize, Modifier::new());
     Spacer(Modifier::new().height(8.0));
@@ -356,11 +366,12 @@ pub(crate) fn page_pagination() {
     );
 }
 
+#[composable]
 pub(crate) fn page_toolbar() {
     section("Toolbar / Ribbon（动作 + 下拉菜单 + 二级浮层）");
-    let last = remember(|| mutableStateOf("—".to_string()));
-    let filter = remember(|| mutableStateOf(String::new()));
-    let auto = remember(|| mutableStateOf(true));
+    let last = remember(|| mutable_state_of("—".to_string()));
+    let filter = remember(|| mutable_state_of(String::new()));
+    let auto = remember(|| mutable_state_of(true));
     let colors = theme_colors();
     ToolbarEx(
         vec![
@@ -409,6 +420,7 @@ pub(crate) fn page_toolbar() {
     );
 }
 
+#[composable]
 pub(crate) fn page_status_bar_demo() {
     section("StatusBar");
     StatusBar(
@@ -418,6 +430,7 @@ pub(crate) fn page_status_bar_demo() {
     );
 }
 
+#[composable]
 pub(crate) fn page_title_bar_demo() {
     section("TitleBar");
     TitleBar(
@@ -426,9 +439,10 @@ pub(crate) fn page_title_bar_demo() {
     );
 }
 
+#[composable]
 pub(crate) fn page_tab_bar() {
     let colors = theme_colors();
-    let tab = remember(|| mutableStateOf(0usize));
+    let tab = remember(|| mutable_state_of(0usize));
     section("TabBar / TabController（多标签溢出）");
     TabRow(
         &[
@@ -444,6 +458,7 @@ pub(crate) fn page_tab_bar() {
     let _ = colors;
 }
 
+#[composable]
 pub(crate) fn page_navigator() {
     let colors = theme_colors();
     section("Navigator / Overlay / Router");

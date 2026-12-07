@@ -3,7 +3,7 @@
 //! Compose 的 Snapshot 提供「时间点隔离读 + 批量写 + 提交时统一失效」：
 //! - `Snapshot {}` 创建只读快照，读固定创建时刻的值，不受之后全局写入影响；
 //! - `MutableSnapshot` 内写入隔离到写集合，`apply()` 提交后才写回全局并通知读者；
-//! - `registerReadObserver` / `registerWriteObserver` 在组合之外提供状态观察。
+//! - `register_read_observer` / `register_write_observer` 在组合之外提供状态观察。
 //!
 //! 本实现适配工程 arena 模型（零 `Rc`/`unsafe`、状态为 `StateId` 句柄）：
 //! - 线程局部快照栈 `CURRENT`：嵌套快照后进先出；无快照时读写与改造前完全一致；
@@ -148,7 +148,7 @@ pub fn snapshot<R>(f: impl FnOnce() -> R) -> (SnapshotId, R) {
 }
 
 /// 在可变快照中执行 `f`；返回句柄供 `apply()` / `discard()`。
-pub fn withMutableSnapshot<R>(f: impl FnOnce() -> R) -> (SnapshotId, R) {
+pub fn with_mutable_snapshot<R>(f: impl FnOnce() -> R) -> (SnapshotId, R) {
     let id = mutable_snapshot();
     let result = enter(id, f);
     (id, result)
@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn mutable_snapshot_write_only_visible_after_apply() {
         let id = test_state_id();
-        let (snap, _) = withMutableSnapshot(|| {
+        let (snap, _) = with_mutable_snapshot(|| {
             assert!(write_capture(id.0, Box::new(5i32)));
             assert_eq!(
                 crate::snapshot::read_or(id.0, || 1i32),
@@ -395,7 +395,7 @@ mod tests {
         }
         let _h = register_write_observer(|_| HITS.with(|h| h.set(h.get() + 1)));
         let id = test_state_id();
-        let (snap, _) = withMutableSnapshot(|| {
+        let (snap, _) = with_mutable_snapshot(|| {
             write_capture(id.0, Box::new(7i32));
         });
         assert_eq!(HITS.with(|h| h.get()), 1, "快照写应通知观察者");

@@ -7,7 +7,7 @@ use compose::layout::{
     set_viewport, viewport_size,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, advance_frame, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, Recomposer, advance_frame, mutable_state_of, with_runtime};
 use compose_material::widgets::input::DropdownMenu;
 use compose_material::OverlayHost;
 
@@ -26,7 +26,7 @@ fn right_edge_dropdown_is_shifted_into_view() {
                     Policy::Leaf,
                     Modifier::new().size(60.0, 40.0).align(Alignment::TopEnd),
                 );
-                let open = mutableStateOf(true);
+                let open = mutable_state_of(true);
                 // 长文字 → 自然宽明显大于锚点宽，若左对齐锚点必然伸出右边界。
                 let items: Vec<String> =
                     vec!["A_LONG_MENU_ITEM_LABEL_TEXT".to_string(); 3];
@@ -43,7 +43,7 @@ fn right_edge_dropdown_is_shifted_into_view() {
 
     let vw = viewport_size().0;
     // 找到浮层面板（滚动容器）节点，取其绝对矩形。
-    let panel = with_rt_pub(|rt| {
+    let panel = with_runtime(|rt| {
         rt.all_nodes()
             .find(|n| n.borrow().scroll.as_ref().map(|s| s.vertical).unwrap_or(false))
             .cloned()

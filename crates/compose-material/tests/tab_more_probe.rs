@@ -8,7 +8,7 @@ use compose::layout::{
     set_viewport,
 };
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutableStateOf, with_rt_pub};
+use compose::runtime::{Composition, MutableState, Recomposer, advance_frame, mutable_state_of, with_runtime};
 use compose_material::{OverlayHost, TabRow};
 
 const ITEM_H: f32 = 48.0;
@@ -22,7 +22,7 @@ fn settle(root: NodeRef, w: f32, h: f32, frames: usize) {
 }
 
 fn strip_geometry(n: usize) -> (NodeRef, Vec<(f32, f32)>, f32, f32) {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let sc_id = rt.all_nodes()
             .find(|node| {
                 let node = node.borrow();
@@ -49,7 +49,7 @@ fn strip_geometry(n: usize) -> (NodeRef, Vec<(f32, f32)>, f32, f32) {
 }
 
 fn more_button(scroll: NodeRef) -> Option<NodeRef> {
-    with_rt_pub(|rt| {
+    with_runtime(|rt| {
         let row = rt.node(scroll.clone()).parent_ref()?;
         rt.node(row.id()).borrow()
             .children
@@ -63,7 +63,7 @@ fn boot(w: f32) -> (NodeRef, MutableState<usize>) {
     set_viewport(w, 800.0);
     let root = create_root_node(compose::layout::Alignment::TopStart);
     let comp = Composition::new(root.clone());
-    let tab: MutableState<usize> = mutableStateOf(0usize);
+    let tab: MutableState<usize> = mutable_state_of(0usize);
     comp.set_content(move || {
         MaterialTheme(ColorScheme::light(), move || {
             OverlayHost(Modifier::new().fill_max_size(), move || {
@@ -116,7 +116,7 @@ fn probe_dropdown_select_scrolls_into_view() {
     assert!(!hidden.is_empty(), "应有右溢出隐藏标签");
     let want = hidden[0];
 
-    let first_item = with_rt_pub(|rt| {
+    let first_item = with_runtime(|rt| {
         let panel = rt.all_nodes()
             .find(|node| {
                 let node = node.borrow();
@@ -141,7 +141,7 @@ fn probe_dropdown_select_scrolls_into_view() {
 
     // 单步：重组（应设 sticky）→ 读 sticky → 布局 → 读 offset
     Recomposer::recompose_pending();
-    let (sticky_after_comp, off_after_comp) = with_rt_pub(|rt| {
+    let (sticky_after_comp, off_after_comp) = with_runtime(|rt| {
         let __s_handle = rt.all_nodes()
             .find(|n| {
                 let n = n.borrow();

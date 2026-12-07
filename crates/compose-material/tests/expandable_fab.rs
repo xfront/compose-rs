@@ -4,7 +4,7 @@
 use compose::foundation::Constraints;
 use compose::layout::{Alignment, create_root_node, perform_layout, draw_tree, hit_test, dispatch_click_at, Modifier};
 use compose::material::{ColorScheme, MaterialTheme};
-use compose::runtime::{Composition, Recomposer, mutableStateOf};
+use compose::runtime::{Composition, Recomposer, mutable_state_of};
 use compose_material::{ExpandableFab, ExtendedFab, Fab, FabEx, FabExpandType, FabSize};
 use compose::material::IconName;
 
@@ -27,7 +27,7 @@ fn fab_size_variants_render() {
 
 #[test]
 fn expandable_fab_toggle_reveals_items() {
-    let exp = mutableStateOf(false);
+    let exp = mutable_state_of(false);
     let exp2 = exp.clone();
     let root = create_root_node(Alignment::TopStart);
     let comp = Composition::new(root.clone());
@@ -74,7 +74,7 @@ fn expandable_fab_toggle_reveals_items() {
 #[test]
 fn expandable_fab_side_and_fan_render() {
     for kind in [FabExpandType::Side, FabExpandType::Fan] {
-        let exp = mutableStateOf(false);
+        let exp = mutable_state_of(false);
         let exp2 = exp.clone();
         let root = create_root_node(Alignment::TopStart);
         let comp = Composition::new(root.clone());
@@ -137,7 +137,7 @@ fn base_actions() -> Vec<compose_material::FabAction> {
 #[test]
 fn fab_config_disabled_blocks_toggle() {
     use compose::layout::{dispatch_click_at, draw_tree, hit_test};
-    let exp = mutableStateOf(false);
+    let exp = mutable_state_of(false);
     let root = config_fab(
         compose_material::FabConfig {
             disabled: true,
@@ -156,7 +156,7 @@ fn fab_config_disabled_blocks_toggle() {
     'outer: for y in (0..600).step_by(8) {
         for x in (0..800).step_by(8) {
             if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
-                let has_click = compose::runtime::with_rt_pub(|rt| {
+                let has_click = compose::runtime::with_runtime(|rt| {
                     t.clone().borrow().on_click.is_some()
                         || t.clone()
                             .parent_ref()
@@ -185,7 +185,7 @@ fn fab_config_position_changes_fan_orientation() {
         compose_material::FabPosition::Left,
         compose_material::FabPosition::Center,
     ] {
-        let exp = mutableStateOf(true);
+        let exp = mutable_state_of(true);
         let root = config_fab(
             compose_material::FabConfig {
                 expand_type: FabExpandType::Fan,
@@ -210,8 +210,8 @@ fn fab_config_position_changes_fan_orientation() {
 #[test]
 fn fab_action_callback_fires_and_collapses() {
     use compose::layout::{dispatch_click_at, hit_test};
-    let exp = mutableStateOf(false);
-    let fired = mutableStateOf(false);
+    let exp = mutable_state_of(false);
+    let fired = mutable_state_of(false);
     let f2 = fired;
     let root = config_fab(
         compose_material::FabConfig {
@@ -241,7 +241,7 @@ fn fab_action_callback_fires_and_collapses() {
     for y in (0..600).step_by(8) {
         for x in (0..800).step_by(8) {
             if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
-                let clickable = compose::runtime::with_rt_pub(|rt| {
+                let clickable = compose::runtime::with_runtime(|rt| {
                     let mut cur = Some(t);
                     while let Some(id) = cur {
                         if id.clone().borrow().on_click.is_some() {
@@ -272,9 +272,9 @@ fn fab_action_callback_fires_and_collapses() {
 /// rui `FabConfig::on_click` 兜底：无动作项时点击主按钮执行回调而非展开。
 #[test]
 fn fab_no_actions_click_fallback() {
-    use compose::runtime::mutableStateOf;
-    let exp = mutableStateOf(false);
-    let fired = mutableStateOf(false);
+    use compose::runtime::mutable_state_of;
+    let exp = mutable_state_of(false);
+    let fired = mutable_state_of(false);
     let f2 = fired;
     let root = config_fab(
         compose_material::FabConfig {
@@ -292,7 +292,7 @@ fn fab_no_actions_click_fallback() {
     'outer: for y in (0..600).step_by(8) {
         for x in (0..800).step_by(8) {
             if let Some((t, _, _)) = hit_test(root.clone(), x as f32, y as f32) {
-                let has_click = compose::runtime::with_rt_pub(|rt| t.clone().borrow().on_click.is_some());
+                let has_click = compose::runtime::with_runtime(|rt| t.clone().borrow().on_click.is_some());
                 if has_click {
                     let _ = dispatch_click_at(t, x as f32, y as f32);
                     clicked = true;
@@ -311,7 +311,7 @@ fn fab_no_actions_click_fallback() {
 fn fab_config_extended_label_renders() {
     use compose::layout::draw_tree;
     use compose::material::IconName;
-    let exp = mutableStateOf(false);
+    let exp = mutable_state_of(false);
     let root = config_fab(
         compose_material::FabConfig {
             size: compose_material::FabSize::Extended,
@@ -331,7 +331,7 @@ fn fab_config_extended_label_renders() {
 /// rui overlay barrier：展开后点击菜单外区域（全屏命中区）应收起，且收起后屏障不再命中。
 #[test]
 fn fab_barrier_collapses_on_outside_click() {
-    let exp = mutableStateOf(false);
+    let exp = mutable_state_of(false);
     let root = config_fab(
         compose_material::FabConfig {
             actions: base_actions(),

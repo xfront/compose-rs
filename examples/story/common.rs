@@ -103,6 +103,7 @@ pub(crate) fn nav_sections() -> Vec<SidebarSection> {
         .collect()
 }
 
+#[composable]
 pub(crate) fn section(title: &str) {
     let colors = theme_colors();
     Text(
@@ -116,6 +117,7 @@ pub(crate) fn section(title: &str) {
     Spacer(Modifier::new().height(8.0));
 }
 
+#[composable]
 pub(crate) fn card_section(title: &str, build: impl Fn() + 'static) {
     let colors = theme_colors();
     let t = title.to_string();

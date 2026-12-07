@@ -261,7 +261,7 @@ impl SlotTable {
     }
 
     /// 回收第 `keep` 个之后的 data 槽到 gap（条件组合分支消失时调用，
-    /// 等价 Compose `SlotWriter.removeCurrentGroup` 把退出组合的槽圈回 gap 复用）。
+    /// 等价 Compose `SlotWriter.remove_current_group` 把退出组合的槽圈回 gap 复用）。
     pub fn truncate_data(&mut self, keep: usize) {
         while self.data_len() > keep {
             let last = self.data_len() - 1;
