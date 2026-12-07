@@ -1,8 +1,8 @@
-//! Material 3 主题与图标原语 — 控件本体在 `compose-material` crate。
+//! Material 3 主题、图标与控件集。
 //!
-//! 本模块只保留跨平台共用的 **主题系统**（`ColorScheme` / `MaterialTheme` /
-//! `theme_colors`）与 **图标原语**（`IconName` / `draw_icon` / `icon`）。所有
-//! composable 控件已迁至 `compose-material`。
+//! 主题系统（`ColorScheme` / `MaterialTheme` / `theme_colors`）、图标原语和
+//! composable 控件由上层门面 crate 挂到 `compose::material::widgets`；
+//! 本模块只保留跨平台共用的主题系统与图标原语。
 
 use std::cell::Cell;
 

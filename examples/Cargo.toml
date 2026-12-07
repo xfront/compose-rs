@@ -26,7 +26,7 @@ tokio = ["compose/tokio"]
 async-std = ["compose/async-std"]
 
 [dependencies]
-compose = { package = "rustmp", path = "../crates/compose" }
+compose = { package = "rustmp", path = "../crates/rustmp" }
 compose-material = { package = "rustmp-material", path = "../crates/compose-material" }
 # story 演示用：程序生成一张测试 PNG 字节，喂给 `Image` 控件走完整「解码 → 上传 → 绘制」管线。
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }

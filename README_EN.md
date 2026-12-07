@@ -97,7 +97,7 @@ The gallery shell includes a menu bar, a grouped sidebar, a page container, and 
 | Module | Responsibility | Main API |
 |---|---|---|
 | `compose::application` | Application-level globals and scoped injection | `Application::{new, with, with_mut, get, set, set_global, global, clear_global}`, `LocalApplication::{provides, current, try_current}` |
-| `compose_macros` | L2 macros: parameter injection and block-level call rewriting | `#[composable]`, `compose_call!`, `Compose!`, `runtime::{Changed, current_composer, with_composer}` |
+| `rustmp-macros` (crate name `compose_macros`) | L2 macros: parameter injection and block-level call rewriting | `#[composable]`, `compose_call!`, `Compose!`, `runtime::{Changed, current_composer, with_composer}` |
 | `compose::slot_table` | SlotTable gap-buffer (linear slots + gap + groups + Anchors) | `SlotTable::{insert_data, set_data, get_data, remove_data, start_group, end_group, truncate_data, anchor, resolve}` |
 | `compose::applier` | Node-tree mutation abstraction | `NodeApplier`, `TreeApplier`, `with_applier`, `move_node`, `children_of` |
 | `compose::snapshot` | Transactional state and observation | `snapshot`, `with_mutable_snapshot`, `apply_snapshot` (runtime), `register_read/write_observer` |
@@ -426,6 +426,20 @@ Three rules (must be followed when writing widgets):
 - Widget-level `add_frame_driver` must be paired with `disposable_effect(0).on_dispose(remove_frame_driver)`, or the driver stays forever after the widget unmounts.
 
 Regression tests: `crates/compose/tests/animation_specs.rs` (wall-clock duration / spring physics / Keyframes / Snap / replay / orphan pruning), `crates/compose/tests/animation_idle.rs` (driver stops), `crates/compose/tests/dirty_region.rs` (dirty-region gating), `crates/compose-material/tests/animation_idle.rs` (widget level: no recomposition after enter, drivers do not accumulate and unregister on unmount).
+
+## Core features (enabled by default)
+
+`rustmp` enables `macros` and `material` by default:
+
+- `macros`: pulls `rustmp-macros` (crate name `compose_macros`) for `#[composable]` / `#[compose_call]` / `Compose`.
+- `material`: enables the built-in `compose::material` theme/icon module; `ColorScheme` always lives in `compose::palette`.
+
+```toml
+[dependencies]
+rustmp = { version = "0.1.3", default-features = false, features = ["material"] } # without macros
+```
+
+`rustmp-material` explicitly enables both `macros` and `material` on `rustmp`.
 
 ## Async integration (via features)
 

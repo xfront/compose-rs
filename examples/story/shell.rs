@@ -380,7 +380,7 @@ pub(crate) fn ribbon_bar(dark: MutableState<bool>, palette: MutableState<usize>)
         Modifier::new()
             .fill_max_width()
             .height(52.0)
-            .background(colors.Surface, 0.0)
+            .background(colors.surface, 0.0)
             .padding_ltrb(16.0, 0.0, 16.0, 0.0),
         Arrangement::Start,
         CrossAxisAlignment::Center,

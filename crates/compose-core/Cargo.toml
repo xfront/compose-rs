@@ -1,5 +1,5 @@
 [package]
-name = "rustmp"
+name = "rustmp-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,22 +14,19 @@ readme = "../../README_EN.md"
 name = "compose"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
-[features]
-default = ["macros", "material"]
-# 组合函数宏与内置 Material 主题/图标模块默认随 crate 提供；可按需关闭：
-# `rustmp = { version = "0.1.3", default-features = false, features = ["material"] }`
-macros = ["dep:compose-macros"]
-material = []
 # 异步执行器接入（feature 方式，可二选一；同时开启时 tokio 优先）：
 # - tokio：tokio 定时器 + spawn_blocking 阻塞池；
 # - async-std：async_std 定时器 + spawn_blocking 阻塞池；
 # 不开启时保留原有主线程任务池 + 帧轮询（零异步依赖）。
+[features]
+macros = ["dep:compose_macros"]
+material = []
 tokio = ["dep:tokio"]
 async-std = ["dep:async-std"]
 
 [dependencies]
 # ── 宏层（L2 参数注入）：proc-macro 只生成 ::compose::* 路径，不反过来依赖 compose ──
-compose-macros = { path = "../compose-macros", version = "0.1.3", optional = true }
+compose_macros = { package = "rustmp-macros", path = "../compose-macros", version = "0.1.4", optional = true }
 
 # ── 渲染层（原 compose-render）：valo 0.27 + wgpu 30 + winit 0.30 共享后端 ──
 log = "0.4"
@@ -42,7 +39,7 @@ winit = "0.30"
 raw-window-handle = "0.6"
 
 [dev-dependencies]
-compose-material = { package = "rustmp-material", path = "../compose-material" }
+compose_material = { package = "rustmp-material", path = "../compose-material" }
 
 # ── Web（wasm32-unknown-unknown + wasm-bindgen）：wgpu 浏览器后端 + wasm 宿主胶水 ──
 [target.'cfg(target_arch = "wasm32")'.dependencies]

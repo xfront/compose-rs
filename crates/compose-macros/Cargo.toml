@@ -1,5 +1,5 @@
 [package]
-name = "compose-macros"
+name = "rustmp-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,9 +7,10 @@ description = "Proc-macro support for compose-rs: composable signature/call-site
 repository = "https://github.com/xfront/compose-rs"
 
 [lib]
+name = "compose_macros"
 proc-macro = true
 
 [dependencies]
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full", "parsing", "printing", "proc-macro", "visit-mut"] }
+syn = { version = "3", features = ["full", "parsing", "printing", "proc-macro", "visit-mut"] }

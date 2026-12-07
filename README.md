@@ -102,7 +102,7 @@ Column(Modifier::new().fill_max_size(), Arrangement::Center, CrossAxisAlignment:
 | 模块 | 职责 | 主要 API |
 |---|---|---|
 | `compose::application` | 应用级全局对象与作用域注入 | `Application::{new, with, with_mut, get, set, set_global, global, clear_global}`、`LocalApplication::{provides, current, try_current}` |
-| `compose_macros` | L2 宏层：参数注入与块级调用改写 | `#[composable]`、`compose_call!`、`Compose!`、`runtime::{Changed, current_composer, with_composer}` |
+| `rustmp-macros`（crate 名 `compose_macros`） | L2 宏层：参数注入与块级调用改写 | `#[composable]`、`compose_call!`、`Compose!`、`runtime::{Changed, current_composer, with_composer}` |
 | `compose::slot_table` | SlotTable gap-buffer（线性槽 + gap + group + Anchor） | `SlotTable::{insert_data, set_data, get_data, remove_data, start_group, end_group, truncate_data, anchor, resolve}` |
 | `compose::applier` | 节点树变更抽象 | `NodeApplier`、`TreeApplier`、`with_applier`、`move_node`、`children_of` |
 | `compose::snapshot` | 事务性状态与观察 | `snapshot`、`with_mutable_snapshot`、`apply_snapshot`（runtime）、`register_read/write_observer` |
@@ -474,6 +474,20 @@ story 为 Storybook 式画廊，115 页分 10 大分组（Demos / Basics / Data 
 Snap / 重播 / 孤儿剪枝）、`crates/compose/tests/animation_idle.rs`（停驱）、
 `crates/compose/tests/dirty_region.rs`（脏区门控）、
 `crates/compose-material/tests/animation_idle.rs`（控件级：入场停止重组、驱动不累加且卸载即注销）。
+
+## 核心 feature（默认全开）
+
+`rustmp` 默认启用 `macros` 与 `material` 两个 feature：
+
+- `macros`：引入 `rustmp-macros`（crate 名 `compose_macros`），提供 `#[composable]` / `#[compose_call]` / `Compose`。
+- `material`：提供内置 `compose::material` 主题/图标模块；`ColorScheme` 位于始终编译的 `compose::palette`。
+
+```toml
+[dependencies]
+rustmp = { version = "0.1.3", default-features = false, features = ["material"] } # 不需要宏时
+```
+
+`rustmp-material` 会显式启用 `rustmp` 的 `macros` + `material`。
 
 ## 异步接入（feature 方式）
 

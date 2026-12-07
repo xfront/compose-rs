@@ -872,6 +872,170 @@ pub fn BareTextField(value: MutableState<String>, placeholder: &str, modifier: M
     });
 }
 
+/// 按可用宽度折行，返回每行的字符区间 `[start, end)`。
+fn wrap_field_lines(text: &str, style: &TextStyle, max_w: f32) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return vec![(0, 0)];
+    }
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    for i in 0..chars.len() {
+        let candidate: String = chars[start..=i].iter().collect();
+        if i > start && measure_text_with_measurer(&candidate, style).0 > max_w {
+            lines.push((start, i));
+            start = i;
+        }
+    }
+    lines.push((start, chars.len()));
+    lines
+}
+
+/// 无外观多行输入框：在单元格宽度内折行，光标/选区仍由统一的字段状态驱动，
+/// 因此输入位置和绘制位置始终一致。`max_lines` 限制最多绘制的行数。
+#[compose::composable]
+pub fn BareTextFieldMultiline(
+    value: MutableState<String>,
+    placeholder: &str,
+    modifier: Modifier,
+    max_lines: usize,
+) {
+    let colors = theme_colors();
+    let shown = value.read_clone();
+    let ph = placeholder.to_string();
+    let id = add_node(Policy::Box(Alignment::TopStart), modifier);
+    // 多行改名框按输入框整宽折行，不预留左右空白；折行、绘制、点击命中共用这个 pad。
+    let pad_l = 0.0f32;
+    bind_text_value(id.clone(), value, pad_l);
+    let state = id.data(&FIELD_INPUT_STATE).expect("字段状态已挂载").clone();
+    let caret = remember_caret(value);
+    let caret_idx = caret.get();
+    let sel_rng = sel_range_now(value, caret_idx);
+    caret_blink_driver(value, id.clone());
+    with_runtime(|_| {
+        id.clone().clone().borrow_mut().draw = Some(Box::new(
+            move |b: &mut DrawBuilder, x, y, w, h| {
+                let style = field_style(colors.on_surface);
+                let (_, th) = measure_text_with_measurer("Ag", &style);
+                let lh = style.line_height.unwrap_or(th);
+                let max_w = w.max(20.0);
+                let lines = wrap_field_lines(&shown, &style, max_w);
+                let chars: Vec<char> = shown.chars().collect();
+                let tx = x + pad_l;
+                let focused = state
+                    .borrow()
+                    .focused
+                    .map(state_id)
+                    .map(|k| k == state_id(value))
+                    .unwrap_or(false);
+                let accent_sel = focused && state.borrow().accent.contains(&state_id(value));
+                let text_style = if accent_sel {
+                    field_style(colors.on_primary)
+                } else {
+                    style.clone()
+                };
+                let preedit = state.borrow().preedit.clone();
+                // 给输入框自身铺底：不会盖住上方图标/缩略图，但能让文字在任何背景上都清楚。
+                let field_bg = if accent_sel {
+                    colors.primary
+                } else {
+                    colors.surface_variant
+                };
+                b.fill_rect(x, y, w, h, field_bg);
+
+                for (li, &(s, e)) in lines.iter().enumerate().take(max_lines) {
+                    let ly = y + li as f32 * lh;
+                    let line: String = chars[s..e].iter().collect();
+                    let line_w = measure_text_with_measurer(&line, &style).0;
+                    let lx = tx + ((max_w - line_w) * 0.5).max(0.0);
+                    let hit = sel_rng.and_then(|(a, z)| {
+                        let os = a.max(s).min(e);
+                        let oe = z.min(e).max(os);
+                        (oe > os).then_some((os, oe))
+                    });
+                    if focused {
+                        if let Some((os, oe)) = hit {
+                            let pre: String = chars[s..os].iter().collect();
+                            let mid: String = chars[os..oe].iter().collect();
+                            let (pw, _) = measure_text_with_measurer(&pre, &style);
+                            let (mw, _) = measure_text_with_measurer(&mid, &style);
+                            let hl = if accent_sel {
+                                colors.primary
+                            } else {
+                                colors.primary.with_alpha(0.28)
+                            };
+                            b.fill_rect(
+                                lx + pw,
+                                ly + (th - lh) * 0.5 - 1.0,
+                                mw.max(2.0),
+                                lh + 2.0,
+                                hl,
+                            );
+                        }
+                    }
+                    if accent_sel {
+                        if let Some((os, oe)) = hit {
+                            let pre: String = chars[s..os].iter().collect();
+                            let mid: String = chars[os..oe].iter().collect();
+                            let post: String = chars[oe..e].iter().collect();
+                            let (pw, _) = measure_text_with_measurer(&pre, &style);
+                            let (mw, _) = measure_text_with_measurer(&mid, &style);
+                            b.draw_text(lx, ly, &pre, &text_style, f32::INFINITY);
+                            b.draw_text(lx + pw, ly, &mid, &field_style(Color::WHITE), f32::INFINITY);
+                            b.draw_text(lx + pw + mw, ly, &post, &text_style, f32::INFINITY);
+                            continue;
+                        }
+                    }
+                    b.draw_text(lx, ly, &line, &text_style, f32::INFINITY);
+                }
+                if shown.is_empty() && !preedit.is_empty() {
+                    let pw = measure_text_with_measurer(&preedit, &style).0;
+                    let px = tx + ((max_w - pw) * 0.5).max(0.0);
+                    b.draw_text(px, y, &preedit, &text_style, f32::INFINITY);
+                }
+                if focused {
+                    let ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0);
+                    if (ms / CARET_BLINK_MS as u128) % 2 == 0 {
+                        let ci = caret_idx.min(chars.len());
+                        let mut line_i = 0usize;
+                        let mut off = 0.0f32;
+                        let mut line_x = tx;
+                        for (i, &(s, e)) in lines.iter().enumerate().take(max_lines) {
+                            if ci <= e || i + 1 == lines.len().min(max_lines) {
+                                let at = ci.max(s).min(e);
+                                let line: String = chars[s..e].iter().collect();
+                                let line_w = measure_text_with_measurer(&line, &style).0;
+                                line_x = tx + ((max_w - line_w) * 0.5).max(0.0);
+                                let prefix: String = chars[s..at].iter().collect();
+                                off = measure_text_with_measurer(&prefix, &style).0;
+                                line_i = i;
+                                break;
+                            }
+                        }
+                        if line_i < max_lines {
+                            b.fill_rect(
+                                line_x + off + 1.0,
+                                y + line_i as f32 * lh + (th - lh) * 0.5,
+                                2.0,
+                                lh,
+                                if accent_sel {
+                                    colors.on_primary
+                                } else {
+                                    colors.primary
+                                },
+                            );
+                        }
+                    }
+                }
+                let _ = h;
+            },
+        ));
+    });
+}
+
 /// `TextField(value, placeholder)` — Compose `TextField`（M3 filled：`surface_variant`
 /// 底 + 4dp 圆角 + 底部指示条，聚焦 2dp `primary`）。
 /// 第二个参数是 **label**：有内容时上浮到顶行，空且未聚焦时充当占位文本。

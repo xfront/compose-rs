@@ -1,0 +1,25 @@
+[package]
+name = "rustmp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "compose façade: core API + material widgets under compose::material::widgets"
+repository = "https://github.com/xfront/compose-rs"
+homepage = "https://github.com/xfront/compose-rs"
+
+[lib]
+name = "rustmp"
+
+[features]
+default = ["macros", "material"]
+# 组合函数宏与内置 Material 主题/图标模块默认随 crate 提供；可按需关闭：
+# `rustmp = { version = "0.1.4", default-features = false, features = ["material"] }`
+macros = ["dep:compose_macros", "compose_core/macros"]
+material = ["dep:compose_material", "compose_core/material"]
+tokio = ["compose_core/tokio"]
+async-std = ["compose_core/async-std"]
+
+[dependencies]
+compose_core = { package = "rustmp-core", path = "../compose-core", version = "0.1.4" }
+compose_macros = { package = "rustmp-macros", path = "../compose-macros", version = "0.1.4", optional = true }
+compose_material = { package = "rustmp-material", path = "../compose-material", version = "0.1.4", optional = true }

@@ -453,12 +453,12 @@ pub(crate) fn page_docking() {
             b.stroke_rrect(r.0, r.1, r.2, r.3, 6.0, colors.outline_variant, 1.0);
             for (dir, gr) in dock_outer_guides(r) {
                 let hot = dir == DockDirection::West;
-                b.fill_rrect(gr.0, gr.1, gr.2, gr.3, 5.0, if hot { colors.primary } else { colors.Surface });
+                b.fill_rrect(gr.0, gr.1, gr.2, gr.3, 5.0, if hot { colors.primary } else { colors.surface });
                 b.stroke_rrect(gr.0, gr.1, gr.2, gr.3, 5.0, colors.outline, 1.0);
             }
             for (dir, gr) in dock_inner_guides(r) {
                 let hot = dir == DockDirection::Center;
-                b.fill_rrect(gr.0, gr.1, gr.2, gr.3, 5.0, if hot { colors.primary } else { colors.Surface });
+                b.fill_rrect(gr.0, gr.1, gr.2, gr.3, 5.0, if hot { colors.primary } else { colors.surface });
                 b.stroke_rrect(gr.0, gr.1, gr.2, gr.3, 5.0, colors.outline, 1.0);
             }
             let style = TextStyle::new().size(11.0).color(colors.on_surface_variant);

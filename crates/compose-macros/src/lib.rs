@@ -94,7 +94,10 @@ fn call_arg_idents(func: &ItemFn) -> syn::Result<Vec<Ident>> {
 pub fn composable(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let func = parse_macro_input!(item as ItemFn);
 
-    if func.sig.asyncness.is_some() || func.sig.unsafety.is_some() || func.sig.constness.is_some() {
+    if func.sig.asyncness.is_some()
+        || matches!(func.sig.safety, syn::Safety::Unsafe(_))
+        || func.sig.constness.is_some()
+    {
         return syn::Error::new_spanned(
             &func.sig,
             "#[composable] 暂不支持 async / unsafe / const fn",

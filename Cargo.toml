@@ -1,14 +1,15 @@
 [workspace]
 members = [
-    "crates/compose",
+    "crates/compose-core",
     "crates/compose-macros",
     "crates/compose-material",
+    "crates/rustmp",
     "examples",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "MIT"
 

@@ -63,6 +63,7 @@ pub use widgets::{
     BarChart,
     // 输入
     BareTextField,
+    BareTextFieldMultiline,
     BottomAppBar,
     BottomSheet,
     Breadcrumb,

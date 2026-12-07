@@ -248,7 +248,8 @@ pub use grid_sheet::{
     GridSheetRow, GridSheetTextAlign,
 };
 pub use input::{
-    BareTextField, Checkbox, CheckboxRow, ColorPicker, ComboBox, ContextMenu, DatePicker, copy_text,
+    BareTextField, BareTextFieldMultiline, Checkbox, CheckboxRow, ColorPicker, ComboBox,
+    ContextMenu, DatePicker, copy_text,
     Dropdown, DropdownMenu, FormField, InputBackspace, InputChar, InputCommit, InputCopy, InputCut,
     InputEnter, InputFindNext, InputFocused, InputKey, InputPaste, InputPreedit, InputRedo,
     InputScroll, InputSelectAll, InputUndo, OtpInput, OutlinedTextField, PasswordField,
