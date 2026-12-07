@@ -125,6 +125,7 @@ pub enum IconName {
     // 媒体控制
     Play,
     Pause,
+    Stop,
     Volume,
     // 设置
     Settings,
@@ -364,6 +365,16 @@ pub fn draw_icon(b: &mut DrawBuilder, name: IconName, x: f32, y: f32, s: f32, co
                 s * 0.16,
                 s * 0.60,
                 s * 0.03,
+                color,
+            );
+        }
+        IconName::Stop => {
+            b.fill_rrect(
+                x + s * 0.24,
+                y + s * 0.24,
+                s * 0.52,
+                s * 0.52,
+                s * 0.05,
                 color,
             );
         }

@@ -26,7 +26,7 @@ async-std = ["dep:async-std"]
 
 [dependencies]
 # ── 宏层（L2 参数注入）：proc-macro 只生成 ::compose::* 路径，不反过来依赖 compose ──
-compose_macros = { package = "rustmp-macros", path = "../compose-macros", version = "0.1.4", optional = true }
+compose_macros = { package = "rustmp-macros", path = "../compose-macros", version = "0.1.5", optional = true }
 
 # ── 渲染层（原 compose-render）：valo 0.27 + wgpu 30 + winit 0.30 共享后端 ──
 log = "0.4"

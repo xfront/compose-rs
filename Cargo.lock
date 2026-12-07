@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "examples"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "image",
  "rustmp",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rustmp-core",
  "rustmp-macros",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "android-activity",
  "arboard",
@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-macros"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "rustmp-material"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "image",
  "rustmp-core",

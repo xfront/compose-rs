@@ -13,6 +13,8 @@
 //! 从而可以直接在 `async` 块里读写 `MutableState`、发事件、操作 Composition。
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::animation::{request_anim_frame_after, request_anim_frames};
@@ -113,6 +115,88 @@ where
         let result = f();
         post_to_main(move || done(result));
     });
+}
+
+/// 阻塞任务的取消令牌。可在任意线程读 `is_cancelled`，调用 `cancel` 后所有读处立即看到。
+///
+/// 与 `TaskId` 的区别：`TaskId` 取消的是主线程 poll 的 Future；这里面向阻塞池里的
+/// 长任务（文件复制、批量 IO），由任务自己在每个工作单元检查令牌后收尾。
+#[derive(Clone, Debug)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    /// 新建一个未取消的令牌。测试或手写阻塞任务可用它替代 `spawn_blocking_cancellable`。
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// 请求停止。可多次调用，也可从任意线程调用。
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// 任务是否应当停下。
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// 带取消令牌的阻塞任务，返回句柄供 UI 侧请求停止。
+///
+/// `f` 收到令牌后应在每个工作单元检查 `is_cancelled()`，自行清理半成品；
+/// `done` 仍在 GUI 线程执行，可以选择是否把「已取消」回投给状态层。
+#[cfg(feature = "tokio")]
+pub fn spawn_blocking_cancellable<F, R>(
+    f: F,
+    done: impl FnOnce(R) + Send + 'static,
+) -> CancelToken
+where
+    F: FnOnce(CancelToken) -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let token = CancelToken::new();
+    let task_token = token.clone();
+    tokio_handle().spawn_blocking(move || {
+        let result = f(task_token);
+        post_to_main(move || done(result));
+    });
+    token
+}
+
+#[cfg(all(feature = "async-std", not(feature = "tokio")))]
+pub fn spawn_blocking_cancellable<F, R>(
+    f: F,
+    done: impl FnOnce(R) + Send + 'static,
+) -> CancelToken
+where
+    F: FnOnce(CancelToken) -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let token = CancelToken::new();
+    let task_token = token.clone();
+    async_std::task::spawn_blocking(move || {
+        let result = f(task_token);
+        post_to_main(move || done(result));
+    });
+    token
+}
+
+#[cfg(not(any(feature = "tokio", feature = "async-std")))]
+pub fn spawn_blocking_cancellable<F, R>(
+    f: F,
+    done: impl FnOnce(R) + Send + 'static,
+) -> CancelToken
+where
+    F: FnOnce(CancelToken) -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let token = CancelToken::new();
+    let task_token = token.clone();
+    std::thread::spawn(move || {
+        let result = f(task_token);
+        post_to_main(move || done(result));
+    });
+    token
 }
 
 /// 请求宿主继续泵帧（任务内部等待自定义 IO 时可显式调用）。

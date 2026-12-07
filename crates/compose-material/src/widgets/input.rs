@@ -891,6 +891,30 @@ fn wrap_field_lines(text: &str, style: &TextStyle, max_w: f32) -> Vec<(usize, us
     lines
 }
 
+/// 把局部点击坐标映射到折行且逐行居中后的字符索引。
+fn multiline_caret_index(
+    text: &str,
+    style: &TextStyle,
+    max_w: f32,
+    lx: f32,
+    ly: f32,
+) -> usize {
+    let (_, th) = measure_text_with_measurer("Ag", style);
+    let lh = style.line_height.unwrap_or(th);
+    let lines = wrap_field_lines(text, style, max_w);
+    let chars: Vec<char> = text.chars().collect();
+    let li = ((ly.max(0.0) / lh).floor() as usize).min(lines.len().saturating_sub(1));
+    let mut base = 0usize;
+    for &(s, _) in lines.iter().take(li) {
+        base = s;
+    }
+    let (s, e) = lines[li];
+    let line: String = chars[s..e].iter().collect();
+    let line_w = measure_text_with_measurer(&line, style).0;
+    let line_x = ((max_w - line_w) * 0.5).max(0.0);
+    base + caret_index_at(&line, (lx - line_x).max(0.0))
+}
+
 /// 无外观多行输入框：在单元格宽度内折行，光标/选区仍由统一的字段状态驱动，
 /// 因此输入位置和绘制位置始终一致。`max_lines` 限制最多绘制的行数。
 #[compose::composable]
@@ -912,6 +936,95 @@ pub fn BareTextFieldMultiline(
     let caret_idx = caret.get();
     let sel_rng = sel_range_now(value, caret_idx);
     caret_blink_driver(value, id.clone());
+    // 覆盖 bind_text_value 的单行点击定位：折行 + 逐行居中后，字符索引必须按
+    // 点击所在行来算，否则「看到的光标位置」和「实际插入位置」会错位。
+    let metric_style = field_style(Color::BLACK);
+    {
+        let id_ref = id.clone();
+        let mut node = id_ref.borrow_mut();
+        let press_id = id.clone();
+        let press_value = value;
+        let press_style = metric_style.clone();
+        node.on_press = Some(Box::new(move || {
+            let (_, _, w, _) = node_abs_rect(press_id.clone());
+            let (lx, ly) = last_click_local();
+            let idx = multiline_caret_index(
+                &press_value.read_clone(),
+                &press_style,
+                w.max(20.0),
+                lx,
+                ly,
+            );
+            set_field_focus(Some(press_value));
+            rich_input_state().borrow_mut().focused = None;
+            field_input_state().borrow_mut().preedit.clear();
+            if let Some(sel) = field_sel(press_value) {
+                sel.set(Some(idx));
+            }
+            if let Some(caret) = field_caret(press_value) {
+                caret.set(idx);
+            }
+            compose::layout::invalidate_draw_node(press_id.clone());
+
+            let move_id = press_id.clone();
+            let move_value = press_value;
+            let move_style = press_style.clone();
+            begin_drag_2d(move |mx, my| {
+                let (ax, ay, w, _) = node_abs_rect(move_id.clone());
+                let idx = multiline_caret_index(
+                    &move_value.read_clone(),
+                    &move_style,
+                    w.max(20.0),
+                    mx - ax,
+                    my - ay,
+                );
+                if let Some(caret) = field_caret(move_value) {
+                    caret.set(idx);
+                }
+                compose::layout::invalidate_draw_node(move_id.clone());
+            });
+        }));
+        let click_id = id.clone();
+        let click_value = value;
+        let click_style = metric_style.clone();
+        node.on_click = Some(Box::new(move || {
+            let already = is_focused(click_value);
+            let now = wall_clock_ms();
+            let prev = field_input_state().borrow().last_tap;
+            let dbl = already && prev != 0 && now.saturating_sub(prev) <= 400;
+            field_input_state().borrow_mut().last_tap = now;
+            set_field_focus(Some(click_value));
+            rich_input_state().borrow_mut().focused = None;
+            field_input_state().borrow_mut().preedit.clear();
+            let (_, _, w, _) = node_abs_rect(click_id.clone());
+            let (lx, ly) = last_click_local();
+            let text = click_value.read_clone();
+            let idx = multiline_caret_index(&text, &click_style, w.max(20.0), lx, ly);
+            if dbl {
+                let st = field_input_state();
+                let to_all = !st.borrow().last_sel_all;
+                st.borrow_mut().last_sel_all = to_all;
+                if to_all {
+                    field_select_all(click_value);
+                } else {
+                    let (s, e) = word_range_at(&text, idx);
+                    if let Some(sel) = field_sel(click_value) {
+                        sel.set(Some(s));
+                    }
+                    if let Some(caret) = field_caret(click_value) {
+                        caret.set(e);
+                    }
+                }
+            } else {
+                field_input_state().borrow_mut().last_sel_all = false;
+                clear_field_sel(click_value);
+                if let Some(caret) = field_caret(click_value) {
+                    caret.set(idx);
+                }
+            }
+            compose::layout::invalidate_draw_node(click_id.clone());
+        }));
+    }
     with_runtime(|_| {
         id.clone().clone().borrow_mut().draw = Some(Box::new(
             move |b: &mut DrawBuilder, x, y, w, h| {
