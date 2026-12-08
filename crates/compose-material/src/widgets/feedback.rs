@@ -1,13 +1,13 @@
 //! 反馈控件 — Dialog / Snackbar / Tooltip / Popover / Skeleton …
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use compose::animation::{animate_progress_on, clock_nanos, request_anim_frame_after};
 use compose::foundation::Color;
 use compose::layout::{
-    Alignment, Arrangement, Column, CrossAxisAlignment, DrawBuilder, Modifier, NodeRef, Policy, Row,
-    Spacer, add_node, measure_text_with_measurer, viewport_size, with_content_scope,
+    Alignment, Arrangement, Column, CrossAxisAlignment, DrawBuilder, GlassSpec, Modifier, NodeRef,
+    Policy, Row, Spacer, add_node, measure_text_with_measurer, viewport_size, with_content_scope,
 };
 use compose::material::{IconName, glass_spec, icon, theme_colors};
 use compose::runtime::{
@@ -18,7 +18,8 @@ use compose::runtime::{
 use crate::tokens;
 
 use crate::widgets::{
-    GlassOrBg, Text, overlay::OverlaySlot, overlay::PutAction, overlay::PutIndexedAction,
+    GlassOrBg, NextOverlayKey, Text, overlay::OverlaySlot, overlay::PutAction,
+    overlay::PutIndexedAction,
     overlay::PutOverlayContent, overlay::RememberOverlayKey, overlay::RunAction,
     overlay::RunIndexedAction,
 };
@@ -278,7 +279,234 @@ pub(crate) fn auto_hide_after(key: u64, secs: f32, armed: bool, fire: impl Fn() 
     }
 }
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+use compose::{
+    App, WindowConfig, WindowHandle, close_window, current_window,
+};
+use compose::render::open_modal_window;
+use compose::palette::ColorScheme;
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+thread_local! {
+    /// 桌面模态对话框登记表：`(父窗口, 对话框窗口)`，按窗口隔离。
+    ///
+    /// 点击回调不在组合作用域栈中，不能用 CompositionLocal 读取，故用 TLS。
+    /// 必须是表而非单句柄：多窗口各自开对话框时，单句柄会被最后一个覆盖，导致
+    /// 关错窗口；表也能支持同一窗口的嵌套对话框。句柄关闭后不复用，按值匹配即可。
+    static OPEN_DIALOGS: RefCell<Vec<(WindowHandle, WindowHandle)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// 登记一个桌面模态对话框（打开时调用）。
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+fn register_dialog(parent: WindowHandle, dialog: WindowHandle) {
+    OPEN_DIALOGS.with(|reg| reg.borrow_mut().push((parent, dialog)));
+}
+
+/// 在对话框内容中主动关闭当前模态窗口；非模态/移动平台为空操作。
+///
+/// 依据「调用方所在窗口」定位要关的对话框，优先级：
+/// 1. 调用方就在对话框窗口内（Close / 取消 / 确认按钮）；
+/// 2. 调用方在父窗口内（外部触发关闭，取该父窗口最上层的对话框）；
+/// 3. 无窗口上下文（测试 / 后台）→ 关最上层对话框。
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+pub fn close_dialog() {
+    let cur = current_window();
+    let handle = OPEN_DIALOGS.with(|reg| {
+        let mut reg = reg.borrow_mut();
+        let idx = reg
+            .iter()
+            .rposition(|&(_, d)| Some(d) == cur)
+            .or_else(|| reg.iter().rposition(|&(p, _)| Some(p) == cur))
+            .or_else(|| if cur.is_none() { reg.len().checked_sub(1) } else { None });
+        idx.map(|i| reg.remove(i).1)
+    });
+    if let Some(handle) = handle {
+        close_window(handle);
+    }
+}
+
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos"
+))]
+pub fn close_dialog() {}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+struct DialogWindowApp {
+    colors: ColorScheme,
+    glass: GlassSpec,
+    width: f32,
+    height: f32,
+    content: Rc<dyn Fn()>,
+    /// 自身的窗口句柄。开窗时才知道，故用共享 cell 回填；按下时读取（不在组合期读）。
+    self_handle: Rc<Cell<Option<WindowHandle>>>,
+}
+
+/// 对话框顶部拖拽条高度（逻辑像素）。
+const DIALOG_DRAG_H: f32 = 32.0;
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+impl App for DialogWindowApp {
+    fn content(&self) {
+        let body = self.content.clone();
+        let colors = self.colors;
+        let glass = self.glass;
+        let width = self.width;
+        let height = self.height;
+        let self_handle = self.self_handle.clone();
+        compose::material::MaterialTheme(colors, move || {
+            // 圆角对话框：窗口本身透明（见 WindowConfig::transparent），
+            // 圆角外的四角才不会露出原生窗口的白色方形背景。
+            let mut m = GlassOrBg(
+                Modifier::new().size(width, height),
+                glass,
+                colors.surface,
+                tokens::SHAPE_EXTRA_LARGE,
+            )
+            .clip(tokens::SHAPE_EXTRA_LARGE);
+            if !glass.enabled {
+                m = m
+                    .border(1.0, colors.outline_variant, tokens::SHAPE_EXTRA_LARGE)
+                    .shadow(
+                        tokens::ELEVATION_3,
+                        tokens::SHAPE_EXTRA_LARGE,
+                        tokens::shadow_color(colors.is_dark()),
+                    );
+            }
+            let id = add_node(
+                Policy::Column {
+                    arrangement: Arrangement::Start,
+                    cross: CrossAxisAlignment::Start,
+                },
+                m,
+            );
+            // Fn 闭包不能移出捕获：内层 move 闭包所需的值先各自克隆一份。
+            let sh2 = self_handle.clone();
+            let body2 = body.clone();
+            with_content_scope(id, move || {
+                // 顶部拖拽条：按下即交给 OS 拖动窗口（对齐无边框标题栏语义）。
+                // 句柄在按下时读取——开窗回调返回前它还是 None，不能捕获组合期的值。
+                let drag_handle = sh2.clone();
+                add_node(
+                    Policy::Box(Alignment::TopStart),
+                    Modifier::new()
+                        .fill_max_width()
+                        .height(DIALOG_DRAG_H)
+                        .on_press(move || {
+                            if let Some(h) = drag_handle.get() {
+                                compose::start_window_drag(h);
+                            }
+                        }),
+                );
+                // 主体：拖拽条之下，保留原左右 / 下内边距（顶部内边距让位给拖拽条）。
+                let body_mod = Modifier::new().padding_ltrb(
+                    tokens::SPACE_XXL,
+                    0.0,
+                    tokens::SPACE_XXL,
+                    tokens::SPACE_LG,
+                );
+                let body_node = add_node(
+                    Policy::Column {
+                        arrangement: Arrangement::Start,
+                        cross: CrossAxisAlignment::Start,
+                    },
+                    body_mod,
+                );
+                body_node.put_data(&BODY, body2.clone());
+                let body_ref = body_node.clone();
+                with_content_scope(body_node, move || call_body(&body_ref));
+            });
+        });
+    }
+}
+
+/// Desktop: open a native modal window instead of drawing an in-window overlay.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+#[compose::composable]
+pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl Fn() + 'static) {
+    let key = remember(NextOverlayKey);
+    let is_open = open.get();
+    let colors = theme_colors();
+    let glass = glass_spec();
+    let body: Rc<dyn Fn()> = Rc::new(content);
+    let guard = disposable_effect(key.wrapping_mul(2).wrapping_add(is_open as u64));
+    // 只在 effect 新建时开窗：is_open 保持 true 的重组（主题切换、父窗口任意状态变化）
+    // key 不变、on_dispose 是 no-op，若照常开窗就会叠出一堆重复的模态窗口。
+    if is_open && guard.is_fresh() {
+        if let Some(parent) = current_window() {
+            let self_handle = Rc::new(Cell::new(None));
+            let app = DialogWindowApp {
+                colors,
+                glass,
+                width,
+                height,
+                content: body,
+                self_handle: self_handle.clone(),
+            };
+            let handle: WindowHandle = open_modal_window(
+                WindowConfig::sized("Dialog", width as f64, height as f64)
+                    .centered()
+                    .transparent()
+                    .undecorated(),
+                parent,
+                app,
+            );
+            // 开窗回调里首帧已组合完，此刻回填句柄；拖拽条在按下时才读它。
+            self_handle.set(Some(handle));
+            register_dialog(parent, handle);
+            guard.on_dispose(move || {
+                OPEN_DIALOGS.with(|reg| reg.borrow_mut().retain(|&(_, d)| d != handle));
+                close_window(handle);
+            });
+        }
+    }
+}
+
 /// `Dialog(open, width, height) { content }` — 居中模态对话框（scrim 点击关闭）。
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos"
+))]
 #[compose::composable]
 pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl Fn() + 'static) {
     let key = RememberOverlayKey();
@@ -337,6 +565,57 @@ pub fn Dialog(open: MutableState<bool>, width: f32, height: f32, content: impl F
     OverlaySlot(key, is_open);
 }
 
+/// 可配置的对话框：`DialogEx(open, on_dismiss, scrim, modifier) { content }`。
+///
+/// 与 `Dialog` 的区别：`open` 由调用方按状态推导（适合 MVI），遮罩点击走 `on_dismiss`
+/// 回调而不是直接改 `MutableState`，`scrim=false` 用于不铺遮罩、不吞点击的非模态浮层，
+/// `modifier` 完全决定卡片的外观和位置。卡片本身消费点击，避免空白区冒泡到遮罩。
+#[compose::composable]
+pub fn DialogEx(
+    open: bool,
+    on_dismiss: impl Fn() + 'static,
+    scrim: bool,
+    modifier: Modifier,
+    content: impl Fn() + 'static,
+) {
+    let key = RememberOverlayKey();
+    let content: Rc<dyn Fn()> = Rc::new(content);
+    let dismiss: Rc<dyn Fn()> = Rc::new(on_dismiss);
+    PutOverlayContent(key, move || {
+        let modifier = modifier.clone();
+        let colors = theme_colors();
+        let (_, scrim_c) = overlay_enter(key, &colors);
+        if scrim {
+            let shade = add_node(
+                Policy::Leaf,
+                Modifier::new()
+                    .fill_max_size()
+                    .no_indication()
+                    .background(scrim_c, 0.0),
+            );
+            let dismiss = dismiss.clone();
+            with_runtime(|rt| {
+                shade.borrow_mut().on_click = Some(Box::new(move || dismiss()));
+            });
+        }
+        let card = add_node(
+            Policy::Column {
+                arrangement: Arrangement::Start,
+                cross: CrossAxisAlignment::Start,
+            },
+            modifier,
+        );
+        // 卡片内空白点击由卡片自己消费，不能冒泡到遮罩触发 dismiss。
+        with_runtime(|rt| {
+            card.borrow_mut().on_click = Some(Box::new(|| {}));
+        });
+        card.put_data(&BODY, content.clone());
+        let body_node = card.clone();
+        with_content_scope(card, move || call_body(&body_node));
+    });
+    OverlaySlot(key, open);
+}
+
 /// `AlertDialog(open, title, message, confirm_label, dismiss_label, on_confirm)`。
 #[compose::composable]
 pub fn AlertDialog(
@@ -381,11 +660,13 @@ pub fn AlertDialog(
                 let confirm_node2 = confirm_row_node.clone();
                 crate::widgets::basic::TextButton(dl2.clone(), Modifier::new(), move || {
                     open.set(false);
+                    close_dialog();
                 });
                 Spacer(Modifier::new().width(tokens::SPACE_SM));
                 crate::widgets::basic::TextButton(cl2.clone(), Modifier::new(), move || {
                     RunAction(&confirm_node2);
                     open.set(false);
+                    close_dialog();
                 });
             },
         );

@@ -37,6 +37,93 @@ mod winit_host {
     use super::*;
     use compose::runtime::NavKey;
     use std::sync::Arc;
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_env = "ohos"),
+        not(target_os = "ios")
+    ))]
+    use raw_window_handle::HasWindowHandle;
+
+    /// 把 X11 窗口裁成圆角形状。
+    ///
+    /// 无 compositor 的 X11 上真透明窗口的 alpha=0 像素会被渲成黑角，
+    /// 而仅靠清屏色继承父窗口又会在 Dialog 覆盖其它窗口时露出方形色块。
+    /// XShape 在服务端把圆角外区域从窗口可见/输入区域中剔除，四角直接露出
+    /// 下方窗口内容，彻底消除“白方块 / 残影”，且不依赖 compositor。
+    #[cfg(target_os = "linux")]
+    fn apply_rounded_window_shape(
+        window: &winit::window::Window,
+        size: (u32, u32),
+        radius_logical: f32,
+    ) {
+        use raw_window_handle::RawWindowHandle;
+        use x11rb::protocol::shape::{SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+        use x11rb::connection::Connection;
+
+        let xid = match window.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Xlib(h)) => h.window as u32,
+            Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
+            _ => return,
+        };
+        let (w, h) = size;
+        if w == 0 || h == 0 {
+            return;
+        }
+        let scale = window.scale_factor() as f32;
+        let radius = (radius_logical * scale)
+            .min(w as f32 * 0.5)
+            .min(h as f32 * 0.5)
+            .max(1.0);
+        let r2 = radius * radius;
+        // 逐扫描线近似圆角：每行一条矩形，按 Y 排序即可（YXBanded）。
+        let mut rects = Vec::with_capacity(h as usize);
+        for y in 0..h {
+            let cy = y as f32 + 0.5;
+            let inset = if cy < radius {
+                let dy = radius - cy;
+                radius - (r2 - dy * dy).max(0.0).sqrt()
+            } else if cy > h as f32 - radius {
+                let dy = cy - (h as f32 - radius);
+                radius - (r2 - dy * dy).max(0.0).sqrt()
+            } else {
+                0.0
+            };
+            let x0 = inset.ceil() as i16;
+            let x1 = (w as f32 - inset).floor() as i16;
+            if x1 > x0 {
+                rects.push(Rectangle {
+                    x: x0,
+                    y: y as i16,
+                    width: (x1 - x0) as u16,
+                    height: 1,
+                });
+            }
+        }
+        let Ok((conn, _)) = x11rb::connect(None) else { return };
+        let _ = x11rb::protocol::shape::rectangles(
+            &conn,
+            SO::SET,
+            SK::BOUNDING,
+            ClipOrdering::YX_BANDED,
+            xid,
+            0,
+            0,
+            &rects,
+        );
+        let _ = x11rb::protocol::shape::rectangles(
+            &conn,
+            SO::SET,
+            SK::CLIP,
+            ClipOrdering::YX_BANDED,
+            xid,
+            0,
+            0,
+            &rects,
+        );
+        let _ = conn.flush();
+    }
 
     // winit 在 wasm32 下用 web_time::Instant（ControlFlow::WaitUntil 的参数类型），
     // 桌面用 std::time::Instant；统一别名避免两套 cfg 分支。
@@ -83,6 +170,15 @@ mod winit_host {
         pub resize_border: f32,
         /// Window insets injected into `LocalWindowInsets` for this composition.
         pub insets: crate::foundation::WindowInsets,
+        /// Desktop modal parent: the child is created as a platform window parented to it,
+        /// and the parent is disabled while the dialog is alive.
+        pub parent: Option<WindowHandle>,
+        pub modal: bool,
+        /// Center the window on its parent (desktop modal dialogs). Applied at creation.
+        pub center_on_parent: bool,
+        /// Transparent window background: rounded dialogs must not expose the
+        /// native white square at their four corners.
+        pub transparent: bool,
     }
 
     impl Default for WindowConfig {
@@ -94,6 +190,10 @@ mod winit_host {
                 decorations: true,
                 resize_border: 0.0,
                 insets: crate::foundation::WindowInsets::none(),
+                parent: None,
+                modal: false,
+                center_on_parent: false,
+                transparent: false,
             }
         }
     }
@@ -108,6 +208,10 @@ mod winit_host {
                 decorations: true,
                 resize_border: 0.0,
                 insets: crate::foundation::WindowInsets::none(),
+                parent: None,
+                modal: false,
+                center_on_parent: false,
+                transparent: false,
             }
         }
 
@@ -125,6 +229,22 @@ mod winit_host {
         /// pixels. `0.0` (default) disables it.
         pub fn resizable(mut self, px: f32) -> Self {
             self.resize_border = px;
+            self
+        }
+        /// Desktop modal dialog: parent the new window to `parent` and block input on it.
+        pub fn modal(mut self, parent: WindowHandle) -> Self {
+            self.parent = Some(parent);
+            self.modal = true;
+            self
+        }
+        /// Center the window on its parent when created (dialogs).
+        pub fn centered(mut self) -> Self {
+            self.center_on_parent = true;
+            self
+        }
+        /// Transparent background so rounded content does not expose native square corners.
+        pub fn transparent(mut self) -> Self {
+            self.transparent = true;
             self
         }
     }
@@ -147,6 +267,15 @@ mod winit_host {
         resize_border: f32,
         /// 上次已知的真实最大化状态（在 `WE::Resized` 里比对，变化才触发回调）。
         maximized: bool,
+        /// Desktop modal dialog parent to re-enable on close.
+        modal_parent: Option<WindowHandle>,
+        /// 缓存的物理内尺寸（像素）；建窗与 `WE::Resized` 时更新。
+        /// 事件派发期间不再调 `Window::inner_size()`（X11 `GetGeometry`）：
+        /// 窗口已被销毁时该查询会让 winit panic（X11 bad drawable）。
+        size: (u32, u32),
+        /// Dialog 的逻辑圆角半径；>0 时 X11 用 Shape 扩展裁掉四角方形像素。
+        #[cfg(target_os = "linux")]
+        rounded_radius: f32,
     }
 
     /// 待建窗口请求（在组合 / 事件回调里登记，事件循环下一轮执行）。
@@ -204,6 +333,21 @@ mod winit_host {
         handle
     }
 
+    /// 打开桌面模态对话框窗口：以当前窗口为父窗口并阻断其输入。
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_env = "ohos"),
+        not(target_os = "ios")
+    ))]
+    pub fn open_modal_window(
+        config: WindowConfig,
+        parent: WindowHandle,
+        app: impl App + 'static,
+    ) -> WindowHandle {
+        open_window(config.modal(parent), app)
+    }
+
     /// 请求关闭指定窗口；最后一个窗口关闭后应用退出。
     pub fn close_window(handle: WindowHandle) {
         PENDING_CLOSE.with(|q| q.borrow_mut().push(handle));
@@ -226,6 +370,56 @@ mod winit_host {
     /// 当前打开的窗口数量。
     pub fn window_count() -> usize {
         SLOTS.with(|s| s.borrow().len())
+    }
+
+    /// 关窗时清理该窗口在宿主侧登记的全部关联状态。
+    ///
+    /// 窗口槽位 drop 只回收 Kernel/GPU，宿主另有若干按句柄登记的 TLS：
+    /// raw_input 转发器、最大化钩子、拖拽 / 缩放请求。不清理会随开关窗累积闭包
+    /// （内存泄漏），或让下一轮误对已关窗口发起 OS 拖拽 / 触发旧回调。
+    fn cleanup_closed_window(handle: WindowHandle) {
+        crate::raw_input::uninstall(handle);
+        MAX_HOOKS.with(|v| v.borrow_mut().retain(|(h, _)| *h != handle));
+        DRAG_REQUEST.with(|d| {
+            if d.get() == Some(handle) {
+                d.set(None);
+            }
+        });
+        RESIZE_REQUEST.with(|r| {
+            if r.get().map(|(h, _)| h) == Some(handle) {
+                r.set(None);
+            }
+        });
+    }
+
+    /// 在线程局部 wgpu-core 跟踪表析构前显式释放全部窗口/GPU 资源。
+    ///
+    /// 若依赖 TLS 析构顺序，`GpuRenderer` 会在 wgpu-core 的 `LockTrace` 之后释放，
+    /// 进程退出时触发 `cannot access a Thread Local Storage value during or after destruction`。
+    pub fn shutdown() {
+        // 先释放 TLS 中缓存的 valo::Image（持有 wgpu Buffer/Texture），
+        // 再释放窗口/GpuRenderer，最后才让线程局部析构。
+        crate::render::image_cache::shutdown();
+        let slots = SLOTS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        for mut slot in slots {
+            Recomposer::off_recompose(slot.listener);
+            crate::runtime::unregister_root_window(slot.kernel.root.clone());
+            cleanup_closed_window(slot.handle);
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_env = "ohos"),
+                not(target_os = "ios")
+            ))]
+            set_parent_enabled(slot.modal_parent, true);
+            slot.kernel.dispose();
+        }
+        PENDING_OPEN.with(|q| q.borrow_mut().clear());
+        PENDING_CLOSE.with(|q| q.borrow_mut().clear());
+        PENDING_WINCTL.with(|q| q.borrow_mut().clear());
+        MAIN_WINDOW.with(|m| *m.borrow_mut() = None);
+        PROXY.with(|p| *p.borrow_mut() = None);
+        CURRENT_WINDOW.with(|c| c.set(None));
     }
 
     /// 待处理的窗口控制请求（全屏 / 最小化）：组合期 / 事件回调里登记，drain 时统一执行
@@ -268,8 +462,7 @@ mod winit_host {
             const { std::cell::Cell::new(None) };
     }
 
-    /// Begin an OS window drag (borderless custom title bar). Call from a
-    /// pointer-press handler; executed within the same `window_event` turn.
+    /// Begin an OS window drag from a title-bar press handler.
     pub fn start_window_drag(handle: WindowHandle) {
         DRAG_REQUEST.with(|d| d.set(Some(handle)));
         wake();
@@ -354,12 +547,51 @@ mod winit_host {
         SLOTS.with(|s| s.borrow_mut().push(slot));
     }
 
+    /// 强制某窗口下一帧完整重绘（绕过增量脏区短路）。
+    ///
+    /// 模态子窗口销毁后，X11 上父窗口被遮挡的区域需要重画；但父窗口的组合树
+    /// 本身没变（`scene_is_clean` 为真），`draw_frame` 的快路径会跳过绘制，
+    /// 于是残留旧像素——表现为「关掉 dialog 后要动一下鼠标才消失」。
+    /// 这里显式失效根节点绘制标记并请求重绘，让父窗口立即刷掉残影。
+    fn invalidate_window_draw(handle: WindowHandle) {
+        SLOTS.with(|s| {
+            if let Some(slot) = s.borrow().iter().find(|x| x.handle == handle) {
+                compose::layout::invalidate_draw_node(slot.kernel.root.clone());
+                slot.window.request_redraw();
+            }
+        });
+    }
+
     fn request_redraw_all() {
         SLOTS.with(|s| {
             for slot in s.borrow().iter() {
                 slot.window.request_redraw();
             }
         });
+    }
+
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_env = "ohos"),
+        not(target_os = "ios")
+    ))]
+    fn set_parent_enabled(parent: Option<WindowHandle>, enabled: bool) {
+        #[cfg(target_os = "windows")]
+        {
+            use winit::platform::windows::WindowExtWindows;
+            if let Some(parent) = parent {
+                SLOTS.with(|s| {
+                    if let Some(slot) = s.borrow().iter().find(|x| x.handle == parent) {
+                        slot.window.set_enable(enabled);
+                    }
+                });
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (parent, enabled);
+        }
     }
 
     /// 创建窗口并完成首帧组合。尺寸取实际内尺寸（平台可能按 DPI/最小尺寸调整）。
@@ -376,7 +608,70 @@ mod winit_host {
         if !config.decorations {
             attrs = attrs.with_decorations(false);
         }
+        // 注：`transparent` 不设 `with_transparent(true)`——无 compositor 的 X11
+        // 上真透明会把清屏 alpha=0 渲成黑角。改为在下方让清屏色继承父窗口背景，
+        // 四角与父同色即视觉透明，且不会有黑块 / 白方块。
+        // 桌面模态对话框：不建立 X11 父子窗口关系。子窗口在 X11 无 compositor
+        // 下用 XMoveWindow 拖动会留残影、OS drag_window 也常被 WM 忽略。改为独立
+        // 顶层窗口 + AlwaysOnTop 层级，模态性由 set_parent_enabled / modal_parent 保证。
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_env = "ohos"),
+            not(target_os = "ios")
+        ))]
+        if config.modal {
+            use winit::window::WindowLevel;
+            attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
+        }
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_env = "ohos"),
+            not(target_os = "ios")
+        ))]
+        if config.center_on_parent {
+            // create_window 会立刻映射窗口；若等建窗后再 set_outer_position，
+            // X11 下肉眼会看到窗口先落在默认位置、再跳到中间。改为把居中坐标
+            // 写进创建属性（winit 会转成 WmSizeHints 的 USPosition），首次映射
+            // 即位于正中，彻底消除跳动。
+            let parent_geo = config.parent.and_then(|ph| {
+                SLOTS.with(|s| {
+                    s.borrow().iter().find(|x| x.handle == ph).and_then(|slot| {
+                        let pos = slot.window.outer_position().ok()?;
+                        let size = slot.window.outer_size();
+                        Some((
+                            pos.x,
+                            pos.y,
+                            size.width as i32,
+                            size.height as i32,
+                            slot.window.scale_factor(),
+                        ))
+                    })
+                })
+            });
+            if let Some((px, py, pw, ph, scale)) = parent_geo {
+                // 独立顶层窗口：坐标用屏幕绝对（父窗口 outer 位置 + 尺寸）。
+                // 无边框对话框 outer == inner，逻辑尺寸乘父窗口 DPI 即物理尺寸。
+                let cw = (config.width.unwrap_or(800.0) * scale) as i32;
+                let ch = (config.height.unwrap_or(600.0) * scale) as i32;
+                let x = px + (pw - cw) / 2;
+                let y = py + (ph - ch) / 2;
+                attrs = attrs.with_position(winit::dpi::Position::Physical(
+                    winit::dpi::PhysicalPosition::new(x, y),
+                ));
+            }
+        }
         let window = Arc::new(event_loop.create_window(attrs).ok()?);
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_env = "ohos"),
+            not(target_os = "ios")
+        ))]
+        if config.modal {
+            set_parent_enabled(config.parent, false);
+        }
         // 开启输入法（IME）：中文等合成输入依赖 Ime 事件，默认窗口未启用。
         window.set_ime_allowed(true);
 
@@ -390,7 +685,23 @@ mod winit_host {
             w = config.width.unwrap_or(800.0) as f32;
             h = config.height.unwrap_or(600.0) as f32;
         }
-        let theme = app.theme();
+        let mut theme = app.theme();
+        if config.transparent {
+            // 圆角对话框四角不该露出与父窗口不同的底色。无 compositor 的 X11
+            // 上真透明会被渲成黑角，故改为「清屏色继承父窗口背景」——四角与
+            // 父窗口同色，视觉上等同于圆角透明，且不会出现黑块 / 白方块。
+            let parent_bg = config.parent.and_then(|ph| {
+                SLOTS.with(|s| {
+                    s.borrow()
+                        .iter()
+                        .find(|x| x.handle == ph)
+                        .map(|slot| slot.kernel.theme.background)
+                })
+            });
+            if let Some(bg) = parent_bg {
+                theme.background = bg;
+            }
+        }
         // 组合期也要能读到 current_window()（内容里可能直接引用自己的窗口句柄）。
         let ctx = WindowCtx::enter(handle);
         let mut app = app;
@@ -412,6 +723,12 @@ mod winit_host {
             }
         });
 
+        #[cfg(target_os = "linux")]
+        let rounded_radius = if config.transparent && !config.decorations { 28.0 } else { 0.0 };
+        #[cfg(target_os = "linux")]
+        if rounded_radius > 0.0 {
+            apply_rounded_window_shape(&window, (size.width, size.height), rounded_radius);
+        }
         window.request_redraw();
         Some(WindowSlot {
             handle,
@@ -422,6 +739,10 @@ mod winit_host {
             mouse: (0.0, 0.0),
             resize_border: config.resize_border,
             maximized: false,
+            modal_parent: if config.modal { config.parent } else { None },
+            size: (size.width, size.height),
+            #[cfg(target_os = "linux")]
+            rounded_radius,
         })
     }
 
@@ -464,6 +785,23 @@ mod winit_host {
                     // 随后 drop 掉 `Arc<Window>` 即由平台销毁窗口。
                     Recomposer::off_recompose(slot.listener);
                     crate::runtime::unregister_root_window(slot.kernel.root.clone());
+                    cleanup_closed_window(slot.handle);
+                    if self.active == Some(slot.handle) {
+                        self.active = None;
+                    }
+                    #[cfg(all(
+                        not(target_arch = "wasm32"),
+                        not(target_os = "android"),
+                        not(target_env = "ohos"),
+                        not(target_os = "ios")
+                    ))]
+                    {
+                        set_parent_enabled(slot.modal_parent, true);
+                        // 模态子窗口消失后父窗口被遮挡处要立即重画（否则要动鼠标才刷）。
+                        if let Some(parent) = slot.modal_parent {
+                            invalidate_window_draw(parent);
+                        }
+                    }
                     slot.kernel.dispose();
                 }
             }
@@ -509,8 +847,7 @@ mod winit_host {
                 compose::runtime::advance_frame(delta);
                 self.advanced = true;
             }
-            let size = slot.window.inner_size();
-            let (w, h) = (size.width as f32, size.height as f32);
+            let (w, h) = (slot.size.0 as f32, slot.size.1 as f32);
             if w <= 0.0 || h <= 0.0 {
                 return; // 最小化：没有可绘制表面
             }
@@ -571,8 +908,7 @@ mod winit_host {
             {
                 use crate::raw_input::{RawEvent, RawKeyEvent};
                 let (mx, my) = slot.mouse;
-                let isz = slot.window.inner_size();
-                let (sw, sh) = (isz.width as f32, isz.height as f32);
+                let (sw, sh) = (slot.size.0 as f32, slot.size.1 as f32);
                 let raw = match &event {
                     WE::CursorMoved { position, .. } => {
                         Some(RawEvent::Move { x: position.x as f32, y: position.y as f32 })
@@ -639,6 +975,23 @@ mod winit_host {
                 WE::CloseRequested => {
                     Recomposer::off_recompose(slot.listener);
                     crate::runtime::unregister_root_window(slot.kernel.root.clone());
+                    cleanup_closed_window(slot.handle);
+                    if self.active == Some(slot.handle) {
+                        self.active = None;
+                    }
+                    #[cfg(all(
+                        not(target_arch = "wasm32"),
+                        not(target_os = "android"),
+                        not(target_env = "ohos"),
+                        not(target_os = "ios")
+                    ))]
+                    {
+                        set_parent_enabled(slot.modal_parent, true);
+                        // 同 drain_requests：子窗口消失要立即刷新父窗口被遮挡处。
+                        if let Some(parent) = slot.modal_parent {
+                            invalidate_window_draw(parent);
+                        }
+                    }
                     slot.kernel.dispose();
                     drop(slot);
                     drop(ctx);
@@ -648,7 +1001,16 @@ mod winit_host {
                     return;
                 }
                 WE::Resized(size) => {
+                    slot.size = (size.width, size.height);
                     slot.renderer.resize(size.width, size.height);
+                    #[cfg(target_os = "linux")]
+                    if slot.rounded_radius > 0.0 {
+                        apply_rounded_window_shape(
+                            &slot.window,
+                            (size.width, size.height),
+                            slot.rounded_radius,
+                        );
+                    }
                     // Maximize / restore always changes the inner size, so this is
                     // where the WM's real state becomes observable. Compare against
                     // the cached edge and notify only on an actual transition.
@@ -671,9 +1033,12 @@ mod winit_host {
                     slot.window.request_redraw();
                 }
                 WE::Focused(false) => {
-                    // 键盘焦点跟随操作系统：窗口失焦即释放聚焦控件（否则另一窗口的
-                    // 方向键/字符输入会继续打到本窗口的旧焦点上）。
-                    compose::runtime::clear_focus();
+                    // 键盘焦点跟随操作系统：窗口失焦即释放本窗口的聚焦控件。
+                    // 只清属于本窗口的焦点——A 失焦与 B 获焦同轮交叠时，无差别
+                    // clear_focus() 会把 B 刚建立的焦点一起清掉。
+                    compose::runtime::clear_focus_in_window(handle.0);
+                    // 文本字段焦点在 material 侧另有一套 TLS，无窗口键，仍需全清：
+                    // 否则失焦窗口的字段会继续吃到本窗口路由来的回车 / 提交。
                     crate::input_router::blur();
                     slot.kernel.pointer_leave();
                     slot.window.request_redraw();
@@ -949,8 +1314,7 @@ mod winit_host {
         if b <= 0.0 {
             return false;
         }
-        let size = slot.window.inner_size();
-        let (sw, sh) = (size.width as f32, size.height as f32);
+        let (sw, sh) = (slot.size.0 as f32, slot.size.1 as f32);
         if sw <= 0.0 || sh <= 0.0 {
             return false;
         }
@@ -1017,6 +1381,7 @@ mod winit_host {
         {
             let mut handler = Handler::new();
             event_loop.run_app(&mut handler).expect("run_app");
+            shutdown();
         }
         // Web 入口：`spawn_app` 非阻塞（main 立即返回，浏览器 rAF 保活）。
         #[cfg(target_arch = "wasm32")]
@@ -1040,7 +1405,14 @@ mod winit_host {
 ))]
 pub use winit_host::{
     close_window, current_window, modifier_state, on_maximized_changed, open_window, run_app,
-    run_app_with, set_fullscreen,
+    run_app_with, set_fullscreen, shutdown,
     set_maximized, set_minimized, start_window_drag, start_window_resize, window_count,
     ResizeEdge, WindowConfig, WindowHandle,
 };
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_env = "ohos"),
+    not(target_os = "ios")
+))]
+pub use winit_host::open_modal_window;

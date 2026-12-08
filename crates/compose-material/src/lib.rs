@@ -64,6 +64,7 @@ pub use widgets::{
     // 输入
     BareTextField,
     BareTextFieldMultiline,
+    SelectableText,
     BottomAppBar,
     BottomSheet,
     Breadcrumb,
@@ -104,6 +105,7 @@ pub use widgets::{
     DaysInMonth,
     DescriptionList,
     Dialog,
+    close_dialog,
     DiffView,
     Divider,
     DOCK_DRAG_THRESHOLD,

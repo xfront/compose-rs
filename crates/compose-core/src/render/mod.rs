@@ -36,9 +36,16 @@ pub use kernel::{App, Kernel, ValoTextMeasurer, init_text_context};
     not(target_os = "ios")
 ))]
 pub use host::{
-    close_window, current_window, open_window, run_app, run_app_with, window_count, WindowConfig,
-    WindowHandle,
+    close_window, current_window, open_window, run_app, run_app_with, shutdown, window_count,
+    WindowConfig, WindowHandle,
 };
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_env = "ohos"),
+    not(target_os = "ios")
+))]
+pub use host::open_modal_window;
 #[cfg(all(
     not(target_os = "android"),
     not(target_env = "ohos"),

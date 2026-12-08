@@ -192,6 +192,12 @@ fn decorator_wraps_content_and_reports_pop() {
     assert_eq!(pops, vec!["Detail".to_string()], "弹出后应回调 on_pop");
 }
 
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos"
+))]
 #[test]
 fn dialog_scene_renders_in_dialog_and_dismiss_pops() {
     let stack = NavBackStack::new(vec![Route::Home, Route::Confirm]);

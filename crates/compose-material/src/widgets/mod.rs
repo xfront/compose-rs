@@ -236,7 +236,8 @@ pub use docking::{
     unregister_dock_panel,
 };
 pub use feedback::{
-    AlertDialog, AlertKind, Banner, BottomSheet, CommandPalette, Dialog, EmptyState, HoverCard,
+    AlertDialog, AlertKind, Banner, BottomSheet, CommandPalette, Dialog, DialogEx, EmptyState,
+    HoverCard, close_dialog,
     InlineAlert, ModalDrawer, Notification, NotificationStack, Popover, RememberSnackbarHostState,
     ShimmerPlaceholder, Skeleton, Snackbar, SnackbarHost, SnackbarHostState, Spinner, Tooltip,
 };
@@ -253,8 +254,8 @@ pub use input::{
     Dropdown, DropdownMenu, FormField, InputBackspace, InputChar, InputCommit, InputCopy, InputCut,
     InputEnter, InputFindNext, InputFocused, InputKey, InputPaste, InputPreedit, InputRedo,
     InputScroll, InputSelectAll, InputUndo, OtpInput, OutlinedTextField, PasswordField,
-    PopupMenuButton, RadioGroup, RatingBar, RichTextEdit, SetShiftState, Slider, SpinBox, Switch,
-    SwitchRow, TextField, TimePicker, TokenInput, TriState, TriStateCheckbox,
+    PopupMenuButton, RadioGroup, RatingBar, RichTextEdit, SelectableText, SetShiftState, Slider,
+    SpinBox, Switch, SwitchRow, TextField, TimePicker, TokenInput, TriState, TriStateCheckbox,
     set_field_accent_selection,
     dropdown_menu_sections, menu_panel, menu_panel_auto_width, menu_panel_auto_width_on,
     menu_panel_sections,

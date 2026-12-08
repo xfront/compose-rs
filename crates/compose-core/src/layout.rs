@@ -5153,7 +5153,9 @@ fn nearest_click_node(_rt: &Rt, target: NodeRef) -> Option<NodeRef> {
     let mut cur = Some(target);
     while let Some(id) = cur {
         let handle = id.clone();
-        if handle.borrow().on_click.is_some() {
+        // `on_press`（按下即触发的拖拽/滑杆起点）与 `on_click` 一样是按压节点：
+        // 只认 on_click 会让「仅 on_press」的节点（如对话框顶部拖拽条）永远收不到按下。
+        if handle.borrow().on_click.is_some() || handle.borrow().on_press.is_some() {
             return Some(id);
         }
         cur = handle.borrow().parent.clone();
@@ -5964,8 +5966,21 @@ pub fn dispatch_key(key: crate::runtime::NavKey) -> bool {
 }
 
 /// 悬停离开：鼠标移出所有命中区（如离开窗口）时结束当前悬停。
+///
+/// 多窗口：悬停节点是全局单份，但只在「当前根」上下文里清除——窗口 A 的
+/// `CursorLeft` 若与窗口 B 刚建立的悬停交叠，无差别 `take()` 会误清 B 的高亮。
+/// 无当前根时（无头单窗口测试）保持原语义照常清理。
 pub fn dispatch_hover_left() -> bool {
-    let prev = crate::runtime::with_rt(|rt| rt.hovered_node.take());
+    let prev = crate::runtime::with_rt(|rt| {
+        let node = rt.hovered_node.clone()?;
+        if let Some(root) = current_root() {
+            let owner = root_of(rt, node.clone());
+            if owner != root {
+                return None;
+            }
+        }
+        rt.hovered_node.take()
+    });
     let Some(p) = prev else { return false };
     let h = p.borrow_mut().hover_handler.take();
     if let Some(mut f) = h {
@@ -6013,7 +6028,12 @@ pub fn dispatch_hover_at(target: NodeRef) -> bool {
             }
             cur = id.borrow().parent.clone();
         }
-        let prev = rt.hovered_node.clone();
+        // 多窗口：若上一个悬停节点属于别的窗口根，视为「无前一悬停」——
+        // 既不对它补发 leave（那是 B 窗口自己的事），也不让它干扰本窗口的 enter 链。
+        let prev = match rt.hovered_node.clone() {
+            Some(p) if current_root().is_some_and(|r| root_of(rt, p.clone()) != r) => None,
+            other => other,
+        };
         let anc = match prev {
             Some(p) => {
                 let mut cur = Some(target.clone());
@@ -6032,7 +6052,12 @@ pub fn dispatch_hover_at(target: NodeRef) -> bool {
         (new, anc)
     });
     let prev = crate::runtime::with_rt(|rt| {
-        std::mem::replace(&mut rt.hovered_node, new_hover.clone())
+        let raw = std::mem::replace(&mut rt.hovered_node, new_hover.clone());
+        // 与上面同一判据：跨根的前一悬停不当作本窗口的 leave 源。
+        match raw {
+            Some(p) if current_root().is_some_and(|r| root_of(rt, p.clone()) != r) => None,
+            other => other,
+        }
     });
     if new_hover == prev {
         return false;

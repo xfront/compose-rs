@@ -19,6 +19,14 @@ use crate::runtime::{
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+use crate::render::{App, WindowConfig, close_window, open_modal_window};
+
 pub use crate::layout::{LayoutDirection, PopupPositionProvider};
 
 #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
@@ -950,7 +958,70 @@ pub fn PopupWithPosition(
 /// 平台对话框默认遮罩不透明度（对齐 Android `Dialog` 窗口的 dim）。
 const DIALOG_DIM_ALPHA: f32 = 0.32;
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+struct WindowDialogApp {
+    content: Box<dyn Fn()>,
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+impl App for WindowDialogApp {
+    fn content(&self) {
+        (self.content)();
+    }
+}
+
+/// Desktop: core dialog is a native modal window parented to the current window.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios"),
+    not(target_env = "ohos")
+))]
+pub fn Dialog(
+    _on_dismiss_request: impl Fn() + 'static,
+    properties: DialogProperties,
+    content: impl Fn() + 'static,
+) {
+    let key = RememberOverlayKey();
+    let width = if properties.use_platform_default_width {
+        platform_default_dialog_width()
+    } else {
+        560.0
+    };
+    let guard = disposable_effect(key);
+    // 只在首次 / key 变化时开窗；否则父窗口重组会叠出重复模态窗口。
+    if guard.is_fresh() {
+        if let Some(parent) = cur_win() {
+            let app = WindowDialogApp {
+                content: Box::new(content),
+            };
+            let config = WindowConfig::sized("Dialog", width as f64, 400.0)
+                .centered()
+                .transparent()
+                .undecorated();
+            let handle = open_modal_window(config, parent, app);
+            guard.on_dispose(move || close_window(handle));
+        }
+    }
+}
+
 /// Core dialog: a centered, optionally focusable and outside-dismissable popup.
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos"
+))]
 pub fn Dialog(
     on_dismiss_request: impl Fn() + 'static,
     properties: DialogProperties,

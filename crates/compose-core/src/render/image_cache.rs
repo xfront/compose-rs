@@ -107,6 +107,19 @@ pub fn is_uploaded(id: u64) -> bool {
     REG.with(|r| r.borrow().uploaded.contains_key(&id))
 }
 
+/// 进程退出前清空注册表：必须在 wgpu-core 的线程局部跟踪表析构之前调用。
+pub fn shutdown() {
+    if let Ok(mut boxed) = INBOX.lock() {
+        boxed.clear();
+    }
+    INBOX_READY.store(false, Ordering::SeqCst);
+    REG.with(|r| {
+        let mut reg = r.borrow_mut();
+        reg.pending.clear();
+        reg.uploaded.clear();
+    });
+}
+
 /// 控件销毁时释放 GPU 纹理与待上传像素。
 pub fn drop_image(id: u64) {
     REG.with(|r| {

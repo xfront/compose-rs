@@ -288,6 +288,12 @@ fn popup_position_provider_receives_layout_inputs() {
     assert_eq!(anchor.height(), 0.0);
 }
 
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos"
+))]
 #[test]
 fn dialog_is_centered_and_outside_press_dismisses() {
     DISMISSES.with(|n| n.set(0));
@@ -329,6 +335,12 @@ fn dialog_is_centered_and_outside_press_dismisses() {
     assert_eq!(DISMISSES.with(|n| n.get()), 1);
 }
 
+#[cfg(any(
+    target_arch = "wasm32",
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos"
+))]
 #[test]
 fn dialog_uses_platform_default_width_when_requested() {
     let root = create_root_node(Alignment::TopStart);

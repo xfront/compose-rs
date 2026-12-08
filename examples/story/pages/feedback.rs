@@ -282,10 +282,27 @@ pub(crate) fn page_dialog() {
         },
     );
     Dialog(open.clone(), 320.0, 200.0, move || {
+        let close = open.clone();
+        let label_colors = colors;
         Text(
             "Dialog content",
             TextStyle::new().color(colors.on_surface),
             Modifier::new().align(Alignment::Center),
+        );
+        Spacer(Modifier::new().height(16.0));
+        Button(
+            Modifier::new(),
+            move || {
+                close.set(false);
+                compose_material::close_dialog();
+            },
+            move || {
+                Text(
+                    "Close",
+                    TextStyle::new().color(label_colors.on_primary),
+                    Modifier::new(),
+                );
+            },
         );
     });
 }

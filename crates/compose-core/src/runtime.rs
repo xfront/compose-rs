@@ -721,6 +721,22 @@ pub fn clear_focus() {
     });
 }
 
+/// 只清除属于指定窗口的键盘焦点（多窗口失焦隔离）。
+///
+/// 窗口 A 失焦、窗口 B 获焦若在同一轮交叠，无差别 `clear_focus()` 会把 B 刚建立的
+/// 焦点一起清掉。焦点按 scope 身份持久化，而 scope 归属哪个窗口由 `ROOT_WINDOW`
+/// 记录，故此处先比对归属再决定是否清除。返回是否真的清了（供宿主决定是否连带
+/// blur 文本输入焦点）。
+pub fn clear_focus_in_window(token: u64) -> bool {
+    let sid = with_rt(|rt| rt.focused_scope);
+    let Some(sid) = sid else { return false };
+    if scope_window_token(sid) != Some(token) {
+        return false;
+    }
+    clear_focus();
+    true
+}
+
 // ══════════════════════════════ State ══════════════════════════════
 
 /// 可写可观察状态 — Compose `MutableState<T>`（句柄 Copy，克隆即复制索引）。
@@ -3391,6 +3407,14 @@ pub struct DisposableEffectGuard {
 }
 
 impl DisposableEffectGuard {
+    /// 本次重组是否「新建」了该 effect（key 变化 / 首次）。
+    ///
+    /// 需要「只在 key 变化时做一次」的副作用（如开一个模态窗口）用此判据：
+    /// key 未变时 `on_dispose` 是 no-op，副作用若照常执行就会重复登记资源。
+    pub fn is_fresh(&self) -> bool {
+        self.fresh
+    }
+
     pub fn on_dispose(&self, cleanup: impl FnMut() + 'static) {
         if !self.fresh {
             return;

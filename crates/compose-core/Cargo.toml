@@ -26,7 +26,7 @@ async-std = ["dep:async-std"]
 
 [dependencies]
 # ── 宏层（L2 参数注入）：proc-macro 只生成 ::compose::* 路径，不反过来依赖 compose ──
-compose_macros = { package = "rustmp-macros", path = "../compose-macros", version = "0.1.5", optional = true }
+compose_macros = { package = "rustmp-macros", path = "../compose-macros", version = "0.1.6", optional = true }
 
 # ── 渲染层（原 compose-render）：valo 0.27 + wgpu 30 + winit 0.30 共享后端 ──
 log = "0.4"
@@ -58,3 +58,6 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_env = "ohos"), not(target_os = "ios")))'.dependencies]
 arboard = "3.7"
 rfd = "0.18"
+# X11 Shape 扩展：Dialog 无标题栏后用非矩形窗口裁掉圆角外的方形像素，
+# 避免无 compositor 环境下四角露出白色方块 / 拖动残影。
+x11rb = "0.13"
