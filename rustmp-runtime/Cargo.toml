@@ -3,6 +3,8 @@ name = "rustmp-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Reactive composition runtime (Composer/Slot/Recomposer/CompositionLocal) for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_runtime"
@@ -16,7 +18,7 @@ tokio = ["dep:tokio"]
 async-std = ["dep:async-std"]
 
 [dependencies]
-rustmp-macros = {  path = "../rustmp-macros", optional = true }
+rustmp-macros = { path = "../rustmp-macros", version = "0.1.9", optional = true }
 # ── 平台无关的核心运行时：不含渲染层依赖（渲染在 rustmp-desktop）──
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"], optional = true }
 async-std = { version = "1", optional = true }

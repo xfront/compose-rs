@@ -3,13 +3,15 @@ name = "rustmp-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Compose ui-layer primitives (geometry/graphics/text/layout/modifier/semantics/pointer/focus) for rustmp"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_ui"
 
 [dependencies]
-rustmp-runtime = { path = "../rustmp-runtime" }
-rustmp-foundation = { path = "../rustmp-foundation" }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
+rustmp-foundation = { path = "../rustmp-foundation", version = "0.1.9" }
 
 [dev-dependencies]
 rustmp = { path = "../rustmp" }

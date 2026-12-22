@@ -3,6 +3,8 @@ name = "rustmp-material3"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Material 3 component library for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_material3"
@@ -12,11 +14,11 @@ default = ["macros"]
 macros = ["dep:rustmp-macros"]
 
 [dependencies]
-rustmp-runtime = { path = "../rustmp-runtime" }
-rustmp-foundation = { path = "../rustmp-foundation" }
-rustmp-animation = { path = "../rustmp-animation" }
-rustmp-ui = { path = "../rustmp-ui" }
-rustmp-macros = { path = "../rustmp-macros", optional = true }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
+rustmp-foundation = { path = "../rustmp-foundation", version = "0.1.9" }
+rustmp-animation = { path = "../rustmp-animation", version = "0.1.9" }
+rustmp-ui = { path = "../rustmp-ui", version = "0.1.9" }
+rustmp-macros = { path = "../rustmp-macros", version = "0.1.9", optional = true }
 
 [dev-dependencies]
 rustmp = { path = "../rustmp" }

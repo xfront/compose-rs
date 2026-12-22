@@ -3,12 +3,14 @@ name = "rustmp-foundation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Foundation algorithms (scroll/pager/snap/velocity/shape/modifier/interaction) for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_foundation"
 
 [dependencies]
-rustmp-runtime = { path = "../rustmp-runtime" }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
 
 [dev-dependencies]
 rustmp = { path = "../rustmp" }

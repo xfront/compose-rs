@@ -3,14 +3,16 @@ name = "rustmp-platform"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Cross-platform winit/wgpu/valo single-surface host for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_platform"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
-rustmp-runtime = { path = "../rustmp-runtime" }
-rustmp-animation = { path = "../rustmp-animation" }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
+rustmp-animation = { path = "../rustmp-animation", version = "0.1.9" }
 winit = "0.30"
 wgpu = "30"
 valo = "0.27"

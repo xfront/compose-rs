@@ -3,15 +3,17 @@ name = "rustmp-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Desktop shell (multi-window, modal dialogs, system tray, valo rendering) for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_desktop"
 
 [dependencies]
-rustmp-runtime = {  path = "../rustmp-runtime" }
-rustmp-ui = { path = "../rustmp-ui" }
-rustmp-platform = { path = "../rustmp-platform" }
-rustmp-animation = { path = "../rustmp-animation" }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
+rustmp-ui = { path = "../rustmp-ui", version = "0.1.9" }
+rustmp-platform = { path = "../rustmp-platform", version = "0.1.9" }
+rustmp-animation = { path = "../rustmp-animation", version = "0.1.9" }
 log = "0.4"
 tokio = { version = "1", features = ["rt", "time"], optional = true }
 async-std = { version = "1", optional = true }

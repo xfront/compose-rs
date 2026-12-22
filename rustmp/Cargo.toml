@@ -3,6 +3,8 @@ name = "rustmp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "A Compose-inspired reactive UI framework in Rust (winit + valo + wgpu)"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp"
@@ -16,15 +18,15 @@ tokio = ["rustmp-runtime/tokio"]
 async-std = ["rustmp-runtime/async-std"]
 
 [dependencies]
-rustmp-runtime = { path = "../rustmp-runtime" }
-rustmp-foundation = { path = "../rustmp-foundation" }
-rustmp-macros = { path = "../rustmp-macros", optional = true }
-rustmp-ui = { path = "../rustmp-ui" }
-rustmp-extra = { path = "../rustmp-extra" }
-rustmp-animation = { path = "../rustmp-animation" }
-rustmp-material3 = { path = "../rustmp-material3" }
-rustmp-platform = { path = "../rustmp-platform" }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
+rustmp-foundation = { path = "../rustmp-foundation", version = "0.1.9" }
+rustmp-macros = { path = "../rustmp-macros", version = "0.1.9", optional = true }
+rustmp-ui = { path = "../rustmp-ui", version = "0.1.9" }
+rustmp-extra = { path = "../rustmp-extra", version = "0.1.9" }
+rustmp-animation = { path = "../rustmp-animation", version = "0.1.9" }
+rustmp-material3 = { path = "../rustmp-material3", version = "0.1.9" }
+rustmp-platform = { path = "../rustmp-platform", version = "0.1.9" }
 
 # 桌面壳绑定 winit/wgpu/valo；移动端与 wasm 由各自宿主通过 rustmp-platform 接入。
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos", target_arch = "wasm32")))'.dependencies]
-rustmp-desktop = { path = "../rustmp-desktop" }
+rustmp-desktop = { path = "../rustmp-desktop", version = "0.1.9" }

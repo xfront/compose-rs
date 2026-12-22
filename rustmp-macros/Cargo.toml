@@ -3,6 +3,8 @@ name = "rustmp-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Compose-style composable function macros for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_macros"

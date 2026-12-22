@@ -3,13 +3,15 @@ name = "rustmp-animation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Compose-style animation core and transitions for the rustmp UI framework"
+repository = "https://github.com/xfront/compose-rs"
 
 [lib]
 name = "rustmp_animation"
 
 [dependencies]
-rustmp-runtime = { path = "../rustmp-runtime" }
-rustmp-foundation = { path = "../rustmp-foundation" }
+rustmp-runtime = { path = "../rustmp-runtime", version = "0.1.9" }
+rustmp-foundation = { path = "../rustmp-foundation", version = "0.1.9" }
 
 [dev-dependencies]
 rustmp = { path = "../rustmp" }
